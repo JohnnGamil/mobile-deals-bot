@@ -17,16 +17,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
+      - name: Is the laptop running the bot?
+        id: laptop
+        env:
+          LAPTOP_SEEN: ${{ vars.LAPTOP_SEEN }}
+        run: |
+          age=$(( $(date +%s) - ${LAPTOP_SEEN:-0} ))
+          echo "laptop heartbeat ${age}s ago"
+          # laptop pings every 5 min; if seen in the last 20 min it does everything itself
+          if [ "$age" -lt 1200 ]; then echo "on=true" >> "$GITHUB_OUTPUT"; else echo "on=false" >> "$GITHUB_OUTPUT"; fi
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
+        if: steps.laptop.outputs.on != 'true'
         with:
           python-version: "3.13"
           cache: pip
 
       - run: pip install -r requirements.txt
+        if: steps.laptop.outputs.on != 'true'
 
       - name: Restore price database
+        if: steps.laptop.outputs.on != 'true'
         uses: actions/cache/restore@v4
         with:
           path: data/pricebot.db
@@ -34,6 +47,7 @@ jobs:
           restore-keys: pricebot-db-
 
       - name: Run the bot once
+        if: steps.laptop.outputs.on != 'true'
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           BOT_CONTACT: ${{ vars.BOT_CONTACT }}
@@ -47,7 +61,7 @@ jobs:
           python -m pricebot.cloud
 
       - name: Save price database
-        if: always()
+        if: always() && steps.laptop.outputs.on != 'true'
         uses: actions/cache/save@v4
         with:
           path: data/pricebot.db

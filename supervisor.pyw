@@ -6,6 +6,7 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -21,6 +22,28 @@ try:
 except OSError:
     sys.exit(0)
 
+# Heartbeat: tells the GitHub Actions copy that the laptop is on, so the cloud copy
+# stays quiet. When the laptop sleeps or shuts down, the heartbeat stops and the
+# cloud copy takes over within ~20 minutes.
+GH = r"C:\Program Files\GitHub CLI\gh.exe"
+REPO = "JohnnGamil/mobile-deals-bot"
+bot_running = threading.Event()
+
+
+def heartbeat():
+    while True:
+        if bot_running.is_set():
+            try:
+                subprocess.run([GH, "variable", "set", "LAPTOP_SEEN", "-R", REPO, "-b", str(int(time.time()))],
+                               capture_output=True, timeout=60,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            except Exception:
+                pass
+        time.sleep(300)
+
+
+threading.Thread(target=heartbeat, daemon=True).start()
+
 env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
 flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -30,7 +53,9 @@ while True:
     with open(LOG, "a", encoding="utf-8") as log:
         log.write(f"\n=== supervisor: starting bot {time.strftime('%Y-%m-%d %H:%M:%S')} ===\n")
         log.flush()
+        bot_running.set()
         code = subprocess.call([str(PYTHON), "-m", "pricebot"], cwd=HERE, stdout=log,
                                stderr=subprocess.STDOUT, env=env, creationflags=flags)
+        bot_running.clear()
         log.write(f"=== supervisor: bot exited with {code}, restarting in 30s ===\n")
     time.sleep(30)
