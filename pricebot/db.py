@@ -111,6 +111,18 @@ class DB:
     def product(self, key: str) -> sqlite3.Row | None:
         return self.con.execute("SELECT * FROM products WHERE key=?", (key,)).fetchone()
 
+    # ---------- small key/value state ----------
+    def meta_get(self, key: str, default: str = "") -> str:
+        self.con.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+        row = self.con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return row[0] if row else default
+
+    def meta_set(self, key: str, value) -> None:
+        self.con.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+        self.con.execute("INSERT INTO meta(key, value) VALUES(?,?) "
+                         "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, str(value)))
+        self.con.commit()
+
     # ---------- discount codes ----------
     def save_codes(self, codes: list[dict]) -> list[dict]:
         """Store the current codes; returns the ones we had never seen before."""

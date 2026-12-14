@@ -21,7 +21,7 @@ from .db import ALL_STORES, DB
 from .deals import DAY, DealInfo
 from .messages import HELP, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text
 from .scanner import Scanner
-from .stores import STORE_LABELS, Amazon, Jumia, Noon, Product, StoreBlocked, StoreUnavailable
+from .stores import STORE_LABELS, Amazon, Jumia, Noon, Phones7, Product, StoreBlocked, StoreUnavailable
 
 log = logging.getLogger(__name__)
 URL_RE = re.compile(r"https?://\S+")
@@ -37,6 +37,7 @@ class PriceBot:
             "amazon": Amazon(self.http, cfg.amazon_tag or None),
             "jumia": Jumia(self.http, cfg.bot_contact),
             "noon": Noon(self.http, cfg.bot_contact),
+            "phones7": Phones7(self.http, cfg.bot_contact),
         }
         self.app = Application.builder().token(cfg.bot_token).post_init(self._set_menu).build()
         self.scanner = Scanner(cfg, self.db, self.stores, self.send_deal)
@@ -181,7 +182,7 @@ class PriceBot:
                 if mine:
                     try:
                         await self.app.bot.send_message(u["chat_id"], codes_text(mine, "🆕🎟️ <b>كود خصم جديد ظهر!</b>"),
-                                                        parse_mode=ParseMode.HTML)
+                                                        parse_mode=ParseMode.HTML, disable_web_page_preview=True)
                     except Exception:
                         log.exception("code alert failed")
         await self.scanner.send_coupon_digests(self.send_coupons)
@@ -246,7 +247,8 @@ class PriceBot:
         stores = user["stores"].split(",")
         codes = [c for c in self.db.codes() if c["store"] in stores]
         if codes:
-            await u.message.reply_text(codes_text(codes), parse_mode=ParseMode.HTML)
+            await u.message.reply_text(codes_text(codes), parse_mode=ParseMode.HTML,
+                                       disable_web_page_preview=True)
         groups = self.scanner.coupon_groups()
         if not groups and not codes:
             await u.message.reply_text("مفيش كوبونات شغالة على الموبايلات دلوقتي. أول ما يظهر كوبون هبعتلك 🎟️")
@@ -270,6 +272,12 @@ class PriceBot:
                 lines.append("⏳ متوقف مؤقتاً: " + "، ".join(lr["blocked"]))
         else:
             lines.append("🔄 أول لفة شغالة دلوقتي...")
+        import os
+        if os.getenv("RUNNER") == "cloud":
+            lines.append("☁️ شغال دلوقتي من: <b>السحابة (GitHub)</b>، يعني اللابتوب مقفول. "
+                         "جوميا كاملة + نون وأمازون من phones7، والرد على الرسايل كل ربع ساعة.")
+        else:
+            lines.append("💻 شغال دلوقتي من: <b>اللابتوب</b>، يعني كل المتاجر والأكواد شغالة والرد فوري.")
         await u.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
 
     async def cmd_list(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:

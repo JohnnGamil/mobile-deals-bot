@@ -33,6 +33,8 @@ DEFAULT_CRAWL = [
     ("jumia", "/ar/flash-sales/", 3),
     ("noon", "/en/mobile-tablets/mobile-phones", 8),            # noon prices via eg.pricena.com
     ("noon", "/en/mobile-tablets/mobile-phones/brand/samsung", 3),
+    # noon + amazon prices via phones7.com: the only one of these that answers cloud servers
+    ("phones7", "/en/eg/prices/", 3),   # small coverage (~20 noon/amazon prices), checked hourly
     ("amazon", "هاتف سامسونج جالاكسي", 3),
     ("amazon", "ايفون", 2),
     ("amazon", "هاتف شاومي ريدمي", 2),

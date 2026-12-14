@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "*/15 * * * *"   # every 15 minutes (GitHub may start it a few minutes late)
   workflow_dispatch:
+    inputs:
+      force:
+        description: "Run even if the laptop is on (for testing)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write            # only for the monthly keep-alive commit below
@@ -25,7 +30,7 @@ jobs:
           age=$(( $(date +%s) - ${LAPTOP_SEEN:-0} ))
           echo "laptop heartbeat ${age}s ago"
           # laptop pings every 5 min; if seen in the last 20 min it does everything itself
-          if [ "$age" -lt 1200 ]; then echo "on=true" >> "$GITHUB_OUTPUT"; else echo "on=false" >> "$GITHUB_OUTPUT"; fi
+          if [ "$age" -lt 1200 ] && [ "${{ inputs.force }}" != "true" ]; then echo "on=true" >> "$GITHUB_OUTPUT"; else echo "on=false" >> "$GITHUB_OUTPUT"; fi
 
       - uses: actions/checkout@v4
 
@@ -53,7 +58,8 @@ jobs:
           BOT_CONTACT: ${{ vars.BOT_CONTACT }}
           AMAZON_TAG: ${{ vars.AMAZON_TAG }}
           DB_PATH: data/pricebot.db
-          POLL_SECONDS: "180"
+          POLL_SECONDS: ${{ inputs.force && '20' || '180' }}
+          RUNNER: cloud
           OWNER_CHAT_ID: ${{ vars.OWNER_CHAT_ID }}
           PYTHONIOENCODING: utf-8
         run: |

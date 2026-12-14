@@ -88,10 +88,13 @@ class Noon(Store):
             offer = it.select_one(".caption .offer")
             coupon, coupon_price = None, None
             if offer and "noon" in offer.get_text().lower():
-                coupon, coupon_price = parse_coupon(offer.get_text(" ", strip=True), price)
+                coupon, _ = parse_coupon(offer.get_text(" ", strip=True), price)
                 pct = re.search(r"(\d+)\s*%", offer.get_text())
                 if coupon and pct:
                     coupon = f"كوبون من نون: خصم {pct.group(1)}%"
+                # noon coupons have a maximum discount that Pricena doesn't show (OM30 took only
+                # EGP 25 off a 9,199 phone), so we never claim a price after the coupon here
+                coupon_price = None
             peers = []
             for b in it.select("button[data-storename]"):
                 name = b.get("data-storename", "").strip()

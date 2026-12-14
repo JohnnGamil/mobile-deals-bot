@@ -71,6 +71,8 @@ def deal_text(p: Product, d: DealInfo, reason: str = "") -> str:
         text, _, code = p.coupon.partition(" — الكود: ")
         code_txt = f" — الكود: <code>{html.escape(code)}</code>" if code else ""
         lines.append(f"🎟️ {html.escape(text)}{code_txt}{after}")
+        if not p.coupon_price:
+            lines.append("   ⚠️ الكوبون ده ليه حد أقصى مش مكتوب، وغالباً بيبقى صغير على الموبايلات. جربه في السلة الأول.")
     lines += compare_lines(p, d)
     lines.append(tax_line(d.tax))
     lines.append(f"🏪 {STORE_LABELS.get(p.store, p.store)}"
@@ -100,12 +102,24 @@ STORE_HOME = {"amazon": "https://www.amazon.eg", "noon": "https://www.noon.com/e
               "jumia": "https://www.jumia.com.eg"}
 
 
+# what a code really took off when tried in a real cart (Dec 2026)
+TRIED = {"OM30": "اتجرب على موبايل بـ 9,199: خصم 25 ج.م بس 👎"}
+
+
 def codes_text(codes, title: str = "🎟️ <b>أكواد الخصم الشغالة دلوقتي</b>") -> str:
     lines = [title, "(دوس على الكود عشان تنسخه)", ""]
     for c in codes:
-        lines.append(f"🏪 <b>{STORE_LABELS.get(c['store'], c['store'])}</b> — الكود: <code>{html.escape(c['code'])}</code>")
+        home = STORE_HOME.get(c["store"], "")
+        name = STORE_LABELS.get(c["store"], c["store"])
+        store = f'<a href="{home}">{name}</a>' if home else name
+        lines.append(f"🏪 <b>{store}</b> — الكود: <code>{html.escape(c['code'])}</code>")
         if c["details"]:
             lines.append(f"    {html.escape(c['details'][:200])}")
+        if c["code"] in TRIED:
+            lines.append(f"    🧪 {TRIED[c['code']]}")
+        elif "max" not in (c["details"] or "").lower():
+            lines.append("    ⚠️ الحد الأقصى للخصم مش مكتوب، جربه في السلة قبل ما تعتمد عليه.")
+        lines.append("")
     lines.append("\n⚠️ الأكواد دي من موقع Pricena: اتأكد من شروطها في صفحة الدفع قبل ما تكمّل.")
     return "\n".join(lines)
 

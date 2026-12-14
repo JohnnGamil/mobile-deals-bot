@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from typing import Awaitable, Callable
 
@@ -112,6 +113,16 @@ class Scanner:
             log.warning("discount codes failed: %s", e)
             return []
 
+    def code_info(self, store: str, coupon_text: str):
+        """-> (code, max discount in EGP or None) for the current code matching this coupon."""
+        import re
+        m = re.search(r"(\d+)\s*%", coupon_text or "")
+        for c in self.db.codes():
+            if c["store"] == store and (m is None or re.search(rf"\b{m.group(1)}\s*%", c["details"])):
+                cap = re.search(r"max(?:imum)?\s+discount\s+(?:of\s+)?(?:EGP|LE)?\s*([\d,]+)", c["details"], re.I)
+                return c["code"], (float(cap.group(1).replace(",", "")) if cap else None)
+        return None, None
+
     def code_for(self, store: str, coupon_text: str) -> str | None:
         """'كوبون من نون: خصم 10%' -> 'OM30' when a current code of that store gives that percent."""
         import re
@@ -126,8 +137,16 @@ class Scanner:
         self.new_codes = await self.refresh_codes()
         per_store: dict[str, list[tuple[str, int]]] = {}
         for store_name, target, pages in self.cfg.crawl:
-            if store_name in self.stores:
-                per_store.setdefault(store_name, []).append((target, pages))
+            store = self.stores.get(store_name)
+            if store is None:
+                continue
+            gap = getattr(store, "min_interval", 0)
+            if gap and started - float(self.db.meta_get(f"crawled:{store_name}", "0") or 0) < gap:
+                continue   # crawled recently enough
+            per_store.setdefault(store_name, []).append((target, pages))
+        for s in per_store:
+            if getattr(self.stores[s], "min_interval", 0):
+                self.db.meta_set(f"crawled:{s}", started)
         results = await asyncio.gather(*(self._crawl_store(self.stores[s], t) for s, t in per_store.items()))
         users = self.db.users()
         # the very first crawl only builds history: no "new item" alerts from an empty database
@@ -142,9 +161,12 @@ class Scanner:
                 seen.add(p.key)
                 counts["products"] += 1
                 if p.coupon and "الكود" not in p.coupon:
-                    code = self.code_for(p.store, p.coupon)
+                    code, cap = self.code_info(p.store, p.coupon)
                     if code:
                         p.coupon = f"{p.coupon} — الكود: {code}"
+                        pct = re.search(r"(\d+)\s*%", p.coupon)
+                        if cap and pct:   # real saving = percent of price, but never above the cap
+                            p.coupon_price = round(p.price - min(p.price * int(pct.group(1)) / 100, cap), 2)
                 self.db.record(p)
                 if p.category == "mobiles":
                     phones.append((p, analyze(self.db, p)))
@@ -254,6 +276,8 @@ class Scanner:
         users = users if users is not None else self.db.users()
         sent = 0
         for (store, coupon), phones in self.coupon_groups().items():
+            if not any(p.coupon_price for p in phones):
+                continue   # unknown cap: don't push it as a deal (it's still in /coupons)
             key = f"coupon:{store}:{coupon}"
             for u in users:
                 if store not in u["stores"].split(","):
