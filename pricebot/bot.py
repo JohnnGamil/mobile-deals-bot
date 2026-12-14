@@ -80,6 +80,7 @@ class PriceBot:
         a.add_handler(CallbackQueryHandler(self.on_button))
         a.add_handler(MessageHandler(filters.TEXT & filters.Regex(URL_RE) & ~filters.COMMAND, self.on_link))
         jq = a.job_queue
+        jq.run_repeating(self.heartbeat, 300, first=5, name="heartbeat")
         jq.run_daily(self.daily_digest, dtime(20, 0, tzinfo=ZoneInfo("Africa/Cairo")), name="daily")
         jq.run_repeating(self.crawl_job, self.cfg.crawl_minutes * 60, first=15,
                          name="crawl", job_kwargs={"max_instances": 1, "coalesce": True})
@@ -154,6 +155,24 @@ class PriceBot:
         ])
 
     # ---------- jobs ----------
+    async def heartbeat(self, c) -> None:
+        """Tell the GitHub Actions copy we are on, so it stays quiet (needs GH_TOKEN + GH_REPO)."""
+        import os
+        token, repo = os.getenv("GH_TOKEN", ""), os.getenv("GH_REPO", "")
+        if not (token and repo):
+            return
+        try:
+            r = await self.http.patch(
+                f"https://api.github.com/repos/{repo}/actions/variables/LAPTOP_SEEN",
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+                json={"name": "LAPTOP_SEEN", "value": str(int(time.time()))}, timeout=30)
+            if r.status_code == 404:   # variable not created yet
+                await self.http.post(f"https://api.github.com/repos/{repo}/actions/variables",
+                                     headers={"Authorization": f"Bearer {token}"},
+                                     json={"name": "LAPTOP_SEEN", "value": str(int(time.time()))}, timeout=30)
+        except Exception as e:
+            log.info("heartbeat failed: %s", e)
+
     async def crawl_job(self, c) -> None:
         await self.scanner.crawl_all()
         if self.scanner.new_codes:

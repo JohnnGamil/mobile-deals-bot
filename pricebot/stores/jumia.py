@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from bs4 import BeautifulSoup
 
-from .base import Product, Store, parse_price
+from .base import PARSER, Product, Store, parse_price
 
 BASE = "https://www.jumia.com.eg"
 MOBILE_CATEGORIES = {"Mobile Phones"}
@@ -44,7 +44,7 @@ class Jumia(Store):
         return out
 
     def parse_listing(self, html: str) -> list[Product]:
-        soup = BeautifulSoup(html, "lxml")
+        soup = BeautifulSoup(html, PARSER)
         out: list[Product] = []
         for art in soup.select("article.prd"):
             a = art.select_one("a.core")
@@ -73,7 +73,7 @@ class Jumia(Store):
 
     async def fetch(self, url: str) -> Product | None:
         html = await self._get(url)
-        soup = BeautifulSoup(html, "lxml")
+        soup = BeautifulSoup(html, PARSER)
         title = soup.select_one("h1")
         prc = soup.select_one("span.-b.-ltr.-tal.-fs24, .-fs24.-b")
         price = parse_price(prc.get_text()) if prc else None

@@ -65,3 +65,17 @@ C:\venvs\pricebot\Scripts\python -m pricebot
 - لو عايز البوت يرد فوراً طول الوقت، حطه على سيرفر مجاني زي Oracle Cloud Always Free (محتاج كارت للتأكيد بس، ومش بيخصم منه).
 
 أسرار ومتغيرات الريبو: `BOT_TOKEN` (secret)، و`BOT_CONTACT` و`OWNER_CHAT_ID` و`AMAZON_TAG` (variables).
+
+## الحل المجاني الكامل: موبايل قديم في البيت
+
+أمازون وPricena (نون والأكواد) بيرفضوا سيرفرات GitHub وأي سيرفر تاني في datacenter، بس بيشتغلوا عادي من نت البيت. عشان كده أحسن حاجة ببلاش 24 ساعة هي **موبايل أندرويد قديم متوصل بالشاحن والواي فاي**:
+
+1. نزّل **Termux** و**Termux:Boot** من F-Droid (مش من Play Store)، وافتح Termux:Boot مرة واحدة.
+2. من إعدادات الموبايل: Battery ← Termux ← **Unrestricted** (أو "عدم التحسين").
+3. في Termux الصق السطر ده واتبع الأسئلة:
+   ```
+   curl -fsSL https://raw.githubusercontent.com/JohnnGamil/mobile-deals-bot/main/termux_setup.sh | bash
+   ```
+4. **اقفل نسخة اللابتوب** (امسح `PriceBot.vbs` من `shell:startup`)، عشان ماينفعش نسختين يشتغلوا على نفس البوت.
+
+السحابة (GitHub) هتفضل احتياطي: لو الموبايل فصل، بتكمل هي بجوميا بس.

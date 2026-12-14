@@ -6,7 +6,7 @@ from urllib.parse import quote_plus
 
 from bs4 import BeautifulSoup
 
-from .base import Product, Store, looks_like_phone, parse_price
+from .base import PARSER, Product, Store, looks_like_phone, parse_price
 
 BASE = "https://www.amazon.eg"
 _ASIN_RE = re.compile(r"/(?:dp|gp/product|gp/aw/d)/([A-Z0-9]{10})")
@@ -91,7 +91,7 @@ class Amazon(Store):
         return self.parse_search(html)
 
     def parse_search(self, html: str) -> list[Product]:
-        soup = BeautifulSoup(html, "lxml")
+        soup = BeautifulSoup(html, PARSER)
         out: list[Product] = []
         for it in soup.select('div[data-component-type="s-search-result"]'):
             asin = it.get("data-asin")
@@ -135,7 +135,7 @@ class Amazon(Store):
         return self.parse_product(html, asin)
 
     def parse_product(self, html: str, asin: str) -> Product | None:
-        soup = BeautifulSoup(html, "lxml")
+        soup = BeautifulSoup(html, PARSER)
         title = soup.select_one("#productTitle")
         price_el = (
             soup.select_one("#corePrice_feature_div span.a-price:not(.a-text-price) span.a-offscreen")

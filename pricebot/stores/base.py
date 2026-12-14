@@ -141,3 +141,10 @@ class Store:
 
     def affiliate_url(self, product: Product) -> str:
         return product.url
+
+
+try:  # lxml is faster; phones (Termux) may not have it, html.parser works too
+    import lxml  # noqa: F401
+    PARSER = "lxml"
+except ImportError:
+    PARSER = "html.parser"

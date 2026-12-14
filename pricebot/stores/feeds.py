@@ -17,7 +17,7 @@ import re
 from bs4 import BeautifulSoup
 
 from .amazon import guess_brand, parse_coupon
-from .base import Product, Store, parse_price
+from .base import PARSER, Product, Store, parse_price
 
 BASE = "https://eg.pricena.com"
 _VARIATIONS = re.compile(r"\s*\[\d+\s+variations?\]\s*$", re.I)
@@ -69,7 +69,7 @@ class Noon(Store):
         return imgs
 
     def parse_listing(self, html: str) -> list[Product]:
-        soup = BeautifulSoup(html, "lxml")
+        soup = BeautifulSoup(html, PARSER)
         images = self._images(soup)
         out: list[Product] = []
         for it in soup.select(".item.desktop"):
@@ -121,7 +121,7 @@ CODE_STORES = {"amazon eg": "amazon", "amazon": "amazon", "noon": "noon", "jumia
 
 def parse_codes(html: str) -> list[dict]:
     """Pricena's discount codes page -> [{store, code, details}] for Amazon / Noon / Jumia."""
-    soup = BeautifulSoup(html, "lxml")
+    soup = BeautifulSoup(html, PARSER)
     out, seen = [], set()
     for box in soup.select('div.white-page[id^="offer-description-"]'):
         img = box.select_one("img[alt]")
