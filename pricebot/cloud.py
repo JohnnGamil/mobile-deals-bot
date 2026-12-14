@@ -1,0 +1,121 @@
+"""One scheduled run, for GitHub Actions (python -m pricebot.cloud).
+
+Each run (every 15 minutes):
+  1. answers the Telegram messages that arrived since the last run,
+  2. crawls all phones and sends deal / coupon alerts,
+  3. checks products tracked by link (every WATCH_MINUTES),
+  4. sends the daily digest after 20:00 Cairo time (once a day),
+  5. keeps answering Telegram messages for POLL_SECONDS, then exits.
+
+State (prices, users, the Telegram update offset) lives in the SQLite file,
+which the workflow keeps between runs with actions/cache.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import sys
+import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from telegram.error import Conflict, TimedOut
+
+from .config import Config
+
+log = logging.getLogger("pricebot.cloud")
+CAIRO = ZoneInfo("Africa/Cairo")
+
+
+def meta_get(db, key: str, default: str = "") -> str:
+    db.con.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+    row = db.con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    return row[0] if row else default
+
+
+def meta_set(db, key: str, value) -> None:
+    db.con.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+    db.con.execute("INSERT INTO meta(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                   (key, str(value)))
+    db.con.commit()
+
+
+async def pump_updates(bot, seconds: float) -> int:
+    """Fetch and handle Telegram updates for `seconds` (0 = just the pending ones)."""
+    app, db = bot.app, bot.db
+    handled = 0
+    deadline = time.time() + seconds
+    while True:
+        offset = int(meta_get(db, "update_offset", "0") or 0)
+        left = deadline - time.time()
+        try:
+            updates = await app.bot.get_updates(offset=offset or None, timeout=int(max(0, min(25, left))),
+                                                allowed_updates=["message", "callback_query"])
+        except (TimedOut, Conflict) as e:
+            log.warning("get_updates: %s", e)
+            updates = []
+        for u in updates:
+            try:
+                await app.process_update(u)
+            except Exception:
+                log.exception("update %s failed", u.update_id)
+            meta_set(db, "update_offset", u.update_id + 1)
+            handled += 1
+        if time.time() >= deadline:
+            return handled
+
+
+async def main() -> None:
+    logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO)
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    cfg = Config()
+    if not cfg.bot_token:
+        sys.exit("BOT_TOKEN is missing")
+    poll_seconds = float(os.getenv("POLL_SECONDS", "180"))
+
+    from .bot import PriceBot
+    bot = PriceBot(cfg)
+    app = bot.app
+    try:
+        bot.scanner.last_run = json.loads(meta_get(bot.db, "last_run", "{}") or "{}")
+    except ValueError:
+        pass
+    owner = os.getenv("OWNER_CHAT_ID", "").strip()
+    if owner.lstrip("-").isdigit():
+        bot.db.ensure_user(int(owner))   # the owner stays subscribed even on a fresh database
+    await app.initialize()            # no polling loop, no job queue: we drive everything here
+    try:
+        await app.bot.delete_webhook()
+        if meta_get(bot.db, "menu_set") != "1":
+            await bot._set_menu(app)
+            meta_set(bot.db, "menu_set", "1")
+
+        n = await pump_updates(bot, 0)
+        log.info("answered %d waiting messages", n)
+
+        await bot.crawl_job(None)
+        if bot.scanner.last_run:
+            meta_set(bot.db, "last_run", json.dumps(bot.scanner.last_run))
+
+        if time.time() - float(meta_get(bot.db, "last_watch", "0") or 0) >= cfg.watch_minutes * 60:
+            await bot.scanner.scan_watches()
+            meta_set(bot.db, "last_watch", time.time())
+
+        today = datetime.now(CAIRO)
+        if today.hour >= 20 and meta_get(bot.db, "digest_day") != today.strftime("%Y-%m-%d"):
+            await bot.daily_digest(None)
+            meta_set(bot.db, "digest_day", today.strftime("%Y-%m-%d"))
+
+        n = await pump_updates(bot, poll_seconds)
+        log.info("answered %d messages while polling", n)
+    finally:
+        await app.shutdown()
+        await bot.http.aclose()
+        bot.db.con.commit()
+        bot.db.con.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
