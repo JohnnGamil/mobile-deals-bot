@@ -1,0 +1,21 @@
+name: diag
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Which sites answer from a GitHub server
+        run: |
+          UA="PriceBotEG/1.0 (personal price-alert bot; +https://t.me/MobileDealsEG_bot)"
+          for u in \
+            "https://eg.pricena.com/en/mobile-tablets/mobile-phones" \
+            "https://eg.pricena.com/en/offers/discountcodes" \
+            "https://eg.pricena.com/robots.txt" \
+            "https://www.amazon.eg/s?k=samsung+galaxy&language=ar_AE" \
+            "https://www.jumia.com.eg/ar/mobile-phones/" \
+            "https://t.me/s/telegram" ; do
+            code=$(curl -s -o /tmp/b -w "%{http_code}" -A "$UA" -m 30 "$u")
+            echo "$code $(wc -c < /tmp/b) bytes  $u"
+            head -c 300 /tmp/b | tr '\n' ' '; echo; echo
+          done
+          curl -s https://ipinfo.io/org; echo
