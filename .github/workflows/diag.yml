@@ -4,21 +4,21 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Which sites answer from a GitHub server
+      - name: Which coupon sites answer from a GitHub server
         run: |
           UA="PriceBotEG/1.0 (personal price-alert bot; +https://t.me/MobileDealsEG_bot)"
           for u in \
-            "https://eg.pricena.com/en/mobile-tablets/mobile-phones" \
-            "https://eg.pricena.com/en/offers/discountcodes" \
-            "https://eg.pricena.com/robots.txt" \
-            "https://www.amazon.eg/s?k=samsung+galaxy&language=ar_AE" \
-            "https://www.jumia.com.eg/ar/mobile-phones/" \
-            "https://t.me/s/offerscommunityeg" \
-            "https://phones7.com/en/eg/stores/noon-en/" \
-            "https://phones7.com/en/eg/stores/amazon-en/" \
-            "https://phones7.com/en/samsung-galaxy-a57-price-in-egypt-en/" ; do
+            "https://codezmart.net/store/noon-egypt" \
+            "https://codezmart.net/store/amazon-egypt" \
+            "https://e5smley.com/store/noon" \
+            "https://e5smley.com/store/amazon" \
+            "https://couponji.com/stores/noon-egypt/" \
+            "https://couponji.com/stores/amazon-egypt/" \
+            "https://el-coupon.com/store/noon-egypt/" \
+            "https://couponyok.com/store/amazon-eg-coupons/" \
+            "https://code-khasem.com/ar-eg/coupons/amazon-egypt" \
+            "https://phones7.com/noon-coupon/" \
+            "https://www.jumia.com.eg/ar/sp-vouchers/" ; do
             code=$(curl -s -o /tmp/b -w "%{http_code}" -A "$UA" -m 30 "$u")
-            echo "$code $(wc -c < /tmp/b) bytes  $u"
-            head -c 300 /tmp/b | tr '\n' ' '; echo; echo
+            echo "RESULT $code $(wc -c < /tmp/b) $u"
           done
-          curl -s https://ipinfo.io/org; echo
