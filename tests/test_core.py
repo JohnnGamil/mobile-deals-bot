@@ -409,6 +409,20 @@ def test_model_key_variants():
     assert model_key("honor", "HONOR 600 5G 12+256 مع سماعات x7e") == "honor|honor6005g|256"
 
 
+def test_shared_copy_is_encrypted():
+    from pricebot import sync
+    os.environ["SYNC_KEY"] = "secret-a"
+    blob = sync._seal("SQLite format 3 ثلاجة".encode())
+    assert b"SQLite" not in blob and sync._open(blob).decode().endswith("ثلاجة")
+    os.environ["SYNC_KEY"] = "secret-b"
+    try:
+        sync._open(blob)
+        assert False, "opened with the wrong key"
+    except Exception as e:
+        assert not isinstance(e, AssertionError)
+    del os.environ["SYNC_KEY"]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

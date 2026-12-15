@@ -1,5 +1,8 @@
 """One shared database for the laptop copy and the cloud copy.
 
+The repository is public, so the shared file is encrypted with a key derived from
+BOT_TOKEN (a GitHub secret and in the laptop's .env): nobody else can read it.
+
 Both copies keep their own SQLite file and, around every run, exchange it through
 the repository's `data` branch (a single commit holding pricebot.db.gz, replaced
 each time). Nothing is overwritten blindly: the other side's file is *merged* in.
@@ -16,7 +19,6 @@ import gzip
 import json
 import logging
 import os
-import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -25,6 +27,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 BRANCH = "data"
+DATA_FILE = "pricebot.db.enc"   # gzip, then encrypted with a key made from BOT_TOKEN
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -57,7 +60,28 @@ def _workdir() -> Path:
 
 
 def enabled() -> bool:
-    return _remote() is not None
+    return _remote() is not None and bool(_secret())
+
+
+# ---------- encryption: the repository is public, the shared copy must not be readable ----------
+def _secret() -> str:
+    return os.getenv("SYNC_KEY", "") or os.getenv("BOT_TOKEN", "")
+
+
+def _fernet():
+    import base64
+    import hashlib
+    from cryptography.fernet import Fernet
+    key = hashlib.sha256(("pricebot-shared-db:" + _secret()).encode()).digest()
+    return Fernet(base64.urlsafe_b64encode(key))
+
+
+def _seal(raw: bytes) -> bytes:
+    return _fernet().encrypt(gzip.compress(raw, 6))
+
+
+def _open(blob: bytes) -> bytes:
+    return gzip.decompress(_fernet().decrypt(blob))
 
 
 # ---------- merge ----------
@@ -136,11 +160,16 @@ def fetch(merged_at: float) -> tuple[str, dict] | None:
     stamp = json.loads(_git(work, "show", "FETCH_HEAD:stamp.json").stdout or "{}")
     if stamp.get("saved_at", 0) <= merged_at:
         return None                       # already merged that one
-    blob = subprocess.run(["git", "-C", str(work), "show", "FETCH_HEAD:pricebot.db.gz"], capture_output=True,
-                          check=True, timeout=300, creationflags=NO_WINDOW).stdout
+    blob = subprocess.run(["git", "-C", str(work), "show", f"FETCH_HEAD:{DATA_FILE}"], capture_output=True,
+                          timeout=300, creationflags=NO_WINDOW).stdout
+    try:
+        raw = _open(blob)
+    except Exception:
+        log.warning("sync: the shared copy can't be opened (other key or old format), ignoring it")
+        return None
     fd, path = tempfile.mkstemp(suffix=".db")
     with os.fdopen(fd, "wb") as f:
-        f.write(gzip.decompress(blob))
+        f.write(raw)
     return path, stamp
 
 
@@ -184,12 +213,12 @@ def upload(snap: str, saved_at: float, runner: str) -> bool:
         out = sqlite3.connect(snap)
         out.execute("VACUUM")
         out.close()
-        with open(snap, "rb") as f, gzip.open(work / "pricebot.db.gz", "wb", compresslevel=6) as g:
-            shutil.copyfileobj(f, g)
+        with open(snap, "rb") as f:
+            (work / DATA_FILE).write_bytes(_seal(f.read()))
     finally:
         os.remove(snap)
     (work / "stamp.json").write_text(json.dumps({"saved_at": saved_at, "runner": runner}), encoding="utf-8")
-    _git(work, "add", "pricebot.db.gz", "stamp.json")
+    _git(work, "add", DATA_FILE, "stamp.json")
     tree = _git(work, "write-tree").stdout.strip()
     commit = _git(work, "commit-tree", tree, "-m", f"shared database ({runner})").stdout.strip()
     r = _git(work, "push", "-q", "-f", remote, f"{commit}:refs/heads/{BRANCH}", check=False)
@@ -197,7 +226,7 @@ def upload(snap: str, saved_at: float, runner: str) -> bool:
         log.warning("sync: push failed: %s", (r.stderr or "").strip()[:300])
         return False
     _git(work, "gc", "-q", "--prune=now", check=False)
-    log.info("sync: saved shared copy (%.1f MB)", (work / "pricebot.db.gz").stat().st_size / 1e6)
+    log.info("sync: saved shared copy (%.1f MB)", (work / DATA_FILE).stat().st_size / 1e6)
     return True
 
 
