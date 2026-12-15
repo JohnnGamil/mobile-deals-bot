@@ -136,6 +136,10 @@ class Store:
         """Crawl a category/listing target. Store-specific meaning of `target`."""
         return []
 
+    async def plan(self) -> list[tuple[str, int]]:
+        """Extra rotation targets the store finds by itself (sitemaps, catalog pages)."""
+        return []
+
     async def fetch(self, url: str) -> Product | None:
         raise NotImplementedError
 

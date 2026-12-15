@@ -159,19 +159,81 @@ def coupon_digest_text(store_label: str, coupon: str, phones, favorites=()) -> s
     return "\n".join(lines)
 
 
-HELP = """أهلاً بيك في بوت عروض الموبايلات 📱
+def _median(values: list[float]) -> float:
+    v = sorted(values)
+    n = len(v)
+    return v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2
 
-البوت بيلف لوحده كل نص ساعة على كل الموبايلات في جوميا وأمازون، ويسجل سعر كل موبايل. أول ما سعر موبايل ينزل نزول حقيقي عن اللي كان بيتباع بيه، أو يظهر عليه كوبون جامد، يبعتلك على طول.
-⭐ سامسونج ليها أولوية: بتتبعت حتى لو النزول أقل شوية.
-🎟️ أي كوبون جديد على الموبايلات بيوصلك أول ما يظهر، و🏆 كل يوم الساعة 8 بالليل بيوصلك ملخص أحسن 10 عروض.
+
+def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8) -> str:
+    """Answer to "how much is X": cheapest now, average, lowest ever, per store, the cheapest offers."""
+    prices = [r["last_price"] for r in rows]
+    stores = {}
+    for r in rows:
+        stores.setdefault(r["store"], r)          # rows are sorted cheapest first
+    lines = [f"🔎 <b>{html.escape(query)}</b> — لقيت {len(rows):,} منتج في {len(stores)} متجر", ""]
+    best = rows[0]
+    lines.append(f'💰 أرخص سعر دلوقتي: <b>{egp(best["last_price"])}</b> في {STORE_LABELS.get(best["store"], best["store"])}')
+    lines.append(f'    <a href="{html.escape(best["url"])}">{html.escape(best["title"][:80])}</a>')
+    if len(prices) > 1:
+        lines.append(f"📊 متوسط السعر دلوقتي: <b>{egp(sum(prices) / len(prices))}</b> "
+                     f"(نص المنتجات أرخص من {egp(_median(prices))})")
+    if stats30.get("avg"):
+        lines.append(f"📅 متوسط آخر 30 يوم: {egp(stats30['avg'])}")
+    if stats.get("all_time_low"):
+        when = time.strftime("%d/%m", time.localtime(stats["low_ts"]))
+        lines.append(f"📉 أقل سعر شفناه في أي وقت: <b>{egp(stats['all_time_low'])}</b> (يوم {when})")
+    if len(stores) > 1:
+        per = " · ".join(f"{STORE_LABELS.get(s, s)} {egp(r['last_price'])}" for s, r in
+                         sorted(stores.items(), key=lambda x: x[1]["last_price"]))
+        lines.append(f"🏪 أرخص في كل متجر: {per}")
+    lines += ["", "<b>أرخص العروض:</b>"]
+    for n, r in enumerate(rows[:limit], 1):
+        was = f" <s>{egp(r['last_list_price'])}</s>" if r["last_list_price"] and r["last_list_price"] > r["last_price"] else ""
+        lines.append(f'{n}. <a href="{html.escape(r["url"])}">{html.escape(r["title"][:70])}</a>\n'
+                     f'    <b>{egp(r["last_price"])}</b>{was} · {STORE_LABELS.get(r["store"], r["store"])}')
+    if len(rows) > 60:
+        lines.append("\n💡 النتايج كتير: زوّد كلمة عشان تضيّق البحث (الماركة، الموديل، السعة، المقاس).")
+    return "\n".join(lines)
+
+
+def keyword_alert_text(keyword: str, rows, previous: float | None, target: float | None) -> str:
+    best = rows[0]
+    head = (f"🎯 <b>{html.escape(keyword)}</b> وصل للسعر اللي طلبته!" if target and best["last_price"] <= target
+            else f"🔔 <b>{html.escape(keyword)}</b> رخص!")
+    lines = [head, "",
+             f'💰 <b>{egp(best["last_price"])}</b> في {STORE_LABELS.get(best["store"], best["store"])}'
+             + (f" (كان أرخص حاجة بـ {egp(previous)})" if previous else ""),
+             f'<a href="{html.escape(best["url"])}">{html.escape(best["title"][:90])}</a>']
+    if len(rows) > 1:
+        lines.append("\nوبعده:")
+        for r in rows[1:4]:
+            lines.append(f'• <a href="{html.escape(r["url"])}">{html.escape(r["title"][:60])}</a> — '
+                         f'{egp(r["last_price"])} · {STORE_LABELS.get(r["store"], r["store"])}')
+    return "\n".join(lines)
+
+
+HELP = """أهلاً بيك في بوت العروض 🛒
+
+البوت بيلف لوحده طول الوقت على <b>أمازون ونون وجوميا وبي تك ودريم 2000</b>، على كل الأقسام: موبايلات، لابتوبات، شاشات، أجهزة منزلية، سماعات وغيرهم. بيسجل سعر كل منتج، وأول ما حاجة تنزل نزول حقيقي (مش خصم وهمي) يبعتلك.
+📱 الموبايلات ليها أولوية، و⭐ سامسونج أكتر.
+
+<b>🔎 اعرف سعر أي حاجة:</b> اكتب اسمها وخلاص، زي:
+<code>ثلاجة توشيبا</code> أو <code>ايفون 16 برو</code> أو <code>قلاية هوائية</code>
+هقولك أرخص سعر دلوقتي، والمتوسط، وأقل سعر شفناه، وأرخص سعر في كل متجر.
+
+<b>🔔 خليني أتابعلك حاجة:</b>
+<code>/watch شاشة سامسونج 55</code> ← هبعتلك كل ما أرخص واحدة ترخص
+<code>/watch ايفون 16 برو 45000</code> ← هبعتلك أول ما توصل 45,000 أو أقل
 
 <b>الأوامر:</b>
-🏆 /top ← أحسن عروض الموبايلات دلوقتي
-🎟️ /coupons ← الكوبونات الشغالة على الموبايلات
-⭐ <code>/top samsung</code> ← أحسن عروض سامسونج بس
+🏆 /top ← أحسن عروض الموبايلات · <code>/top لابتوب</code> أو <code>/top تلفزيونات</code> أو <code>/top كله</code>
+🎟️ /coupons ← أكواد الخصم الشغالة (مترتبة من الأكبر)
+📋 /list ← اللي بتتابعه
 📉 /drop ← أقل نسبة نزول تستاهل تنبيه
+🧭 /scope ← تنبيهات لكل المنتجات ولا الموبايلات بس
 🏪 /stores ← اختار المتاجر
-📊 /status ← البوت بيراقب كام موبايل وآخر لفة امتى
+📊 /status ← البوت شغال من فين وبيراقب كام منتج
 ⏸️ /pause و ▶️ /resume ← وقف أو شغّل التنبيهات
 
-(لو عايز تتابع منتج معين: ابعت اللينك بتاعه، أو <code>/track لينك 15000</code>)"""
+🌙 كل يوم الساعة 8 بالليل: ملخص أحسن العروض."""

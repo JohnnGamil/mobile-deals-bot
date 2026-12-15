@@ -95,9 +95,9 @@ def analyze(db: DB, p: Product, now: int | None = None) -> DealInfo:
     info.is_all_time_low = info.all_time_low is not None and p.best_price < info.all_time_low
     if p.coupon_price and p.coupon_price < p.price:
         info.drop_with_coupon = max(0.0, pct(info.avg30 or info.prev or p.price, p.coupon_price))
-    from .verify import model_key, other_stores, tax_status
-    key = model_key(p.brand, p.title) if p.category == "mobiles" else None
+    from .verify import other_stores, product_key, tax_status
     row = db.product(p.key)
+    key = row["model_key"] if row is not None else product_key(p.brand, p.title, p.category)
     info.others = other_stores(db, p.store, key)
     if not info.others and row is not None and row["peers"]:
         # the source itself lists other shops for this exact phone (Pricena for noon)

@@ -19,10 +19,12 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, Con
 from .config import Config
 from .db import ALL_STORES, DB
 from .deals import DAY, DealInfo
-from .messages import HELP, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text
+from .catalog import SECTION_NAMES, find_section, normalize_brand
+from .messages import (HELP, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text,
+                       keyword_alert_text, price_text)
 from .scanner import Scanner
 from .stores.couponsites import CouponSites
-from .stores import STORE_LABELS, Amazon, Jumia, Noon, Phones7, Product, StoreBlocked, StoreUnavailable
+from .stores import STORE_LABELS, Amazon, BTech, Dream2000, Jumia, Noon, Phones7, Product, StoreBlocked, StoreUnavailable
 
 log = logging.getLogger(__name__)
 URL_RE = re.compile(r"https?://\S+")
@@ -39,10 +41,14 @@ class PriceBot:
             "jumia": Jumia(self.http, cfg.bot_contact),
             "noon": Noon(self.http, cfg.bot_contact),
             "phones7": Phones7(self.http, cfg.bot_contact),
+            "btech": BTech(self.http, cfg.bot_contact),
+            "dream2000": Dream2000(self.http, cfg.bot_contact),
             "couponsites": CouponSites(self.http, cfg.bot_contact),
         }
         self.app = Application.builder().token(cfg.bot_token).post_init(self._set_menu).build()
         self.scanner = Scanner(cfg, self.db, self.stores, self.send_deal)
+        self.scanner.keyword_notify = self.send_keyword_alert
+        self._queries: dict[str, str] = {}   # short id -> search text, for the "watch this" button
         self._register()
 
     # ---------- sending ----------
@@ -80,8 +86,12 @@ class PriceBot:
         a.add_handler(CommandHandler("drop", self.cmd_drop))
         a.add_handler(CommandHandler("pause", self.cmd_pause))
         a.add_handler(CommandHandler("resume", self.cmd_resume))
+        a.add_handler(CommandHandler(["price", "search", "s"], self.cmd_price))
+        a.add_handler(CommandHandler(["watch", "follow"], self.cmd_watch))
+        a.add_handler(CommandHandler("scope", self.cmd_scope))
         a.add_handler(CallbackQueryHandler(self.on_button))
         a.add_handler(MessageHandler(filters.TEXT & filters.Regex(URL_RE) & ~filters.COMMAND, self.on_link))
+        a.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self.on_text))
         jq = a.job_queue
         jq.run_repeating(self.heartbeat, 300, first=5, name="heartbeat")
         jq.run_daily(self.daily_digest, dtime(20, 0, tzinfo=ZoneInfo("Africa/Cairo")), name="daily")
@@ -148,8 +158,12 @@ class PriceBot:
     async def _set_menu(self, app) -> None:
         from telegram import BotCommand
         await app.bot.set_my_commands([
-            BotCommand("top", "أحسن عروض الموبايلات دلوقتي"),
-            BotCommand("coupons", "الكوبونات الشغالة على الموبايلات"),
+            BotCommand("top", "أحسن العروض دلوقتي (اكتب بعدها قسم: لابتوب، تلفزيونات...)"),
+            BotCommand("price", "اعرف سعر أي حاجة (أو اكتب اسمها على طول)"),
+            BotCommand("watch", "تابعلي منتج: /watch ثلاجة توشيبا 15000"),
+            BotCommand("list", "اللي بتتابعه"),
+            BotCommand("coupons", "أكواد الخصم الشغالة"),
+            BotCommand("scope", "تنبيهات لكل المنتجات ولا الموبايلات بس"),
             BotCommand("drop", "أقل نسبة نزول تستاهل تنبيه"),
             BotCommand("stores", "اختار المتاجر"),
             BotCommand("status", "حالة البوت"),
@@ -176,7 +190,25 @@ class PriceBot:
         except Exception as e:
             log.info("heartbeat failed: %s", e)
 
+    async def sync_job(self) -> None:
+        """Merge what the cloud copy saved, then save ours (laptop side)."""
+        import asyncio
+        import os
+        from . import sync
+        if not sync.enabled() or os.getenv("RUNNER") == "cloud":
+            return
+        try:
+            merged_at = float(self.db.meta_get("merged_remote_at", "0") or 0)
+            sync.apply(self.db, await asyncio.to_thread(sync.fetch, merged_at))
+            if sync.push_due(self.db):
+                snap, at = sync.snapshot(self.db)
+                if await asyncio.to_thread(sync.upload, snap, at, "laptop"):
+                    sync.mark_pushed(self.db, at)
+        except Exception:
+            log.exception("sync failed")
+
     async def crawl_job(self, c) -> None:
+        await self.sync_job()               # pick up what the cloud did while the laptop was off
         await self.scanner.crawl_all()
         if self.scanner.new_codes:
             for u in self.db.users():
@@ -188,15 +220,20 @@ class PriceBot:
                     except Exception:
                         log.exception("code alert failed")
         await self.scanner.send_coupon_digests(self.send_coupons)
+        await self.sync_job()
 
     async def daily_digest(self, c) -> None:
+        from datetime import datetime
+        self.db.meta_set("digest_day", datetime.now(ZoneInfo("Africa/Cairo")).strftime("%Y-%m-%d"))
         for u in self.db.users():
             try:
-                text, kb = self.top_message(None)
-                if kb:
-                    await self.app.bot.send_message(u["chat_id"], "🌙 ملخص النهارده\n\n" + text,
-                                                    parse_mode=ParseMode.HTML, reply_markup=kb,
-                                                    disable_web_page_preview=True)
+                sections = ["mobiles"] + ([None] if (u["scope"] or "all") == "all" else [])
+                for n, section in enumerate(sections):
+                    text, kb = self.top_message(None, section)
+                    if kb:
+                        await self.app.bot.send_message(u["chat_id"], ("🌙 ملخص النهارده\n\n" if n == 0 else "") + text,
+                                                        parse_mode=ParseMode.HTML, reply_markup=kb,
+                                                        disable_web_page_preview=True)
             except Exception:
                 log.exception("daily digest failed for %s", u["chat_id"])
 
@@ -207,13 +244,14 @@ class PriceBot:
         await self.app.bot.send_message(chat_id, text, parse_mode=ParseMode.HTML,
                                         reply_markup=Kb(rows), disable_web_page_preview=True)
 
-    def top_message(self, brand: str | None) -> tuple[str, Kb | None]:
-        deals = self.scanner.top_deals(brand, limit=10)
+    def top_message(self, brand: str | None, section: str | None = "mobiles") -> tuple[str, Kb | None]:
+        deals = self.scanner.top_deals(brand, limit=10, section=section)
+        what = "الموبايلات" if section == "mobiles" else ("كل المنتجات" if section is None else section)
         if not deals:
-            if not self.scanner.last_run:
-                return "⏳ البوت بيعمل أول لفة على المتاجر دلوقتي (حوالي دقيقتين). جرب /top كمان شوية.", None
-            return "مفيش عروض على الموبايلات دي دلوقتي. أول ما يظهر عرض هبعتلك 🔔", None
-        lines = [f"🏆 <b>أحسن عروض الموبايلات دلوقتي</b>" + (f" — {html.escape(brand)}" if brand else ""), ""]
+            if not self.scanner.last_run and not self.db.stats()["points"]:
+                return "⏳ البوت بيعمل أول لفة على المتاجر دلوقتي. جرب /top كمان شوية.", None
+            return f"مفيش عروض قوية في {what} دلوقتي. أول ما يظهر عرض هبعتلك 🔔", None
+        lines = [f"🏆 <b>أحسن عروض {what} دلوقتي</b>" + (f" — {html.escape(brand)}" if brand else ""), ""]
         rows = []
         for n, (p, d) in enumerate(deals, 1):
             save = self.scanner.saving_pct(p, d)
@@ -232,15 +270,21 @@ class PriceBot:
             cmp_txt = f"\n    🔎 {STORE_LABELS.get(other[0], other[0])}: {egp(other[1])}" if other else ""
             tax = {"paid": " · 🧾✅ مدفوع الضريبة", "unpaid": " · 🧾❌ مش مدفوع"}.get(d.tax or "", " · 🧾❓ الضريبة مش مكتوبة")
             lines.append(f'{n}. {star}<a href="{html.escape(p.url)}">{html.escape(p.title[:65])}</a>\n'
-                         f"    💰 <b>{egp(p.price)}</b> · {STORE_LABELS[p.store]}\n    {why}{tax}{cmp_txt}")
+                         f"    💰 <b>{egp(p.price)}</b> · {STORE_LABELS.get(p.store, p.store)}\n    {why}{tax}{cmp_txt}")
             rows.append([Btn(f"{n}. 🛒 {p.title[:28]}", url=self.stores[p.store].affiliate_url(p))])
         return "\n".join(lines), Kb(rows)
 
     async def cmd_top(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         self.db.ensure_user(u.effective_chat.id)
-        brand = (c.args[0].lower() if c.args else None)
-        brand = {"سامسونج": "samsung", "ايفون": "apple", "آيفون": "apple", "شاومي": "xiaomi"}.get(brand, brand)
-        text, kb = self.top_message(brand)
+        words = " ".join(c.args).strip()
+        section, brand = "mobiles", None
+        if words in ("كله", "الكل", "all", "كل"):
+            section = None
+        elif words:
+            section = find_section(words) or "mobiles"
+            if find_section(words) is None:
+                brand = normalize_brand(None, words) or words.lower()
+        text, kb = self.top_message(brand, section)
         await u.message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=kb,
                                    disable_web_page_preview=True)
 
@@ -263,12 +307,13 @@ class PriceBot:
         st = self.db.stats()
         lr = self.scanner.last_run
         lines = ["📊 <b>حالة البوت</b>",
-                 f"📱 موبايلات بنراقبها: {st['mobiles']:,}",
-                 f"📦 كل المنتجات: {st['products']:,}",
+                 f"📦 منتجات بنراقبها: {st['products']:,} (منهم {st['mobiles']:,} موبايل)",
+                 "🏪 " + " · ".join(f"{STORE_LABELS.get(s, s)} {n:,}" for s, n in
+                                   sorted(st["stores"].items(), key=lambda x: -x[1])),
                  f"🧾 قراءات أسعار محفوظة: {st['points']:,}"]
         if lr:
             mins = round((time.time() - lr["at"]) / 60)
-            lines.append(f"🔄 آخر لفة: من {mins} دقيقة ({lr['mobiles']} موبايل في {lr['seconds']} ثانية، "
+            lines.append(f"🔄 آخر لفة: من {mins} دقيقة ({lr['products']:,} منتج في {lr['seconds']} ثانية، "
                          f"{lr['alerts']} تنبيه)")
             if lr.get("blocked"):
                 lines.append("⏳ متوقف مؤقتاً: " + "، ".join(lr["blocked"]))
@@ -276,17 +321,18 @@ class PriceBot:
             lines.append("🔄 أول لفة شغالة دلوقتي...")
         import os
         if os.getenv("RUNNER") == "cloud":
-            lines.append("☁️ شغال دلوقتي من: <b>السحابة (GitHub)</b>، يعني اللابتوب مقفول. "
-                         "جوميا كاملة + نون وأمازون من phones7، والرد على الرسايل كل ربع ساعة.")
+            lines.append("☁️ شغال دلوقتي من: <b>السحابة (GitHub)</b> لأن اللابتوب مقفول: جوميا وبي تك ودريم 2000 "
+                         "كاملين، ونون وأمازون جزئياً، والرد على الرسايل كل ربع ساعة.")
         else:
-            lines.append("💻 شغال دلوقتي من: <b>اللابتوب</b>، يعني كل المتاجر والأكواد شغالة والرد فوري.")
+            lines.append("💻 شغال دلوقتي من: <b>اللابتوب</b>: كل المتاجر كاملة والرد فوري.")
         await u.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
 
     async def cmd_list(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         chat = u.effective_chat.id
         ws, ks = self.db.watches(chat), self.db.keywords(chat)
         if not ws and not ks:
-            await u.message.reply_text("مش متابع منتج معين. البوت بيراقب كل الموبايلات لوحده، وتقدر تشوف أحسنها بـ /top")
+            await u.message.reply_text("مش متابع حاجة لسه. جرب: <code>/watch ثلاجة توشيبا</code> أو ابعت لينك منتج.",
+                                       parse_mode=ParseMode.HTML)
             return
         rows, lines = [], []
         if ws:
@@ -298,7 +344,9 @@ class PriceBot:
         if ks:
             lines.append("\n<b>🔎 كلمات بتتابعها:</b>")
             for k in ks:
-                lines.append(f"• {html.escape(k['keyword'])}")
+                t = f" ← هدفك {egp(k['target'])}" if k["target"] else ""
+                b = f" (أرخص حاجة دلوقتي {egp(k['best'])})" if k["best"] else ""
+                lines.append(f"• {html.escape(k['keyword'])}{t}{b}")
                 rows.append([Btn(f"❌ {k['keyword'][:30]}", callback_data=f"rmk:{k['id']}")])
         await u.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=Kb(rows))
 
@@ -330,6 +378,81 @@ class PriceBot:
         self.db.set_user(u.effective_chat.id, paused=0)
         await u.message.reply_text("▶️ التنبيهات رجعت.")
 
+    # ---------- price search & keyword watches ----------
+    async def answer_price(self, u: Update, query: str) -> None:
+        query = query.strip()
+        if len(query) < 2:
+            await u.message.reply_text("اكتب اسم الحاجة اللي عايز تعرف سعرها، زي: <code>ثلاجة توشيبا</code>",
+                                       parse_mode=ParseMode.HTML)
+            return
+        user = self.db.ensure_user(u.effective_chat.id)
+        rows = [r for r in self.db.search(query) if r["store"] in user["stores"].split(",")]
+        if not rows:
+            await u.message.reply_text(
+                f"مش لاقي \"{html.escape(query)}\" في اللي البوت شافه في آخر 3 أيام 🤔\n"
+                "جرب كلمة تانية أو اكتبها بالعربي/الإنجليزي. البوت لسه بيلف على كل الأقسام، فممكن تظهر بعد شوية.\n"
+                f"وتقدر تقوله يتابعها ويبعتلك أول ما تظهر: <code>/watch {html.escape(query)}</code>",
+                parse_mode=ParseMode.HTML)
+            return
+        keys = [r["key"] for r in rows[:300]]
+        stats = self.db.price_stats(keys, 0)
+        stats30 = self.db.price_stats(keys, int(time.time()) - 30 * DAY)
+        qid = str(abs(hash(query)) % 10**8)
+        self._queries[qid] = query
+        self.db.meta_set(f"q:{qid}", query)   # the button may be pressed after a restart
+        kb = Kb([[Btn("🔔 تابعلي البحث ده", callback_data=f"kw:{qid}")],
+                 [Btn(f"🛒 أرخص واحد ({STORE_LABELS.get(rows[0]['store'], rows[0]['store'])})", url=rows[0]["url"])]])
+        await u.message.reply_text(price_text(query, rows, stats, stats30), parse_mode=ParseMode.HTML,
+                                   reply_markup=kb, disable_web_page_preview=True)
+
+    async def cmd_price(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
+        await self.answer_price(u, " ".join(c.args))
+
+    async def on_text(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
+        await self.answer_price(u, u.message.text)
+
+    def _add_keyword(self, chat: int, words: str, target: float | None) -> tuple[str, list]:
+        user = self.db.ensure_user(chat)
+        rows = self.scanner.keyword_matches(words, user["stores"])
+        self.db.add_keyword(chat, words, target, rows[0]["last_price"] if rows else None)
+        return words, rows
+
+    async def cmd_watch(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
+        text = " ".join(c.args).strip()
+        m = re.search(r"(\d[\d,]{2,})\s*(?:ج|جنيه|egp)?\s*$", text)
+        target = None
+        if m and len(text[:m.start()].strip()) >= 2:
+            target = float(m.group(1).replace(",", ""))
+            text = text[:m.start()].strip()
+        if len(text) < 2:
+            await u.message.reply_text("اكتب كده: <code>/watch ثلاجة توشيبا 15000</code> (السعر اختياري)",
+                                       parse_mode=ParseMode.HTML)
+            return
+        words, rows = self._add_keyword(u.effective_chat.id, text, target)
+        msg = [f"✅ هتابعلك: <b>{html.escape(words)}</b>"]
+        if rows:
+            msg.append(f'💰 أرخص حاجة دلوقتي: <b>{egp(rows[0]["last_price"])}</b> في '
+                       f'{STORE_LABELS.get(rows[0]["store"], rows[0]["store"])}')
+        else:
+            msg.append("لسه مش لاقيها، أول ما تظهر في أي متجر هبعتلك.")
+        msg.append(f"🎯 هبعتلك أول ما توصل {egp(target)} أو أقل" if target else "🔔 هبعتلك كل ما أرخص واحدة ترخص")
+        await u.message.reply_text("\n".join(msg), parse_mode=ParseMode.HTML)
+
+    async def send_keyword_alert(self, chat_id, k, rows, previous) -> None:
+        text = keyword_alert_text(k["keyword"], rows, previous, k["target"])
+        kb = Kb([[Btn(f"🛒 افتح على {STORE_LABELS.get(rows[0]['store'], rows[0]['store'])}", url=rows[0]["url"])]])
+        await self.app.bot.send_message(chat_id, text, parse_mode=ParseMode.HTML, reply_markup=kb,
+                                        disable_web_page_preview=True)
+
+    def scope_kb(self, chat: int) -> Kb:
+        cur = self.db.ensure_user(chat)["scope"] or "all"
+        return Kb([[Btn(("✅ " if cur == "all" else "") + "كل المنتجات", callback_data="sc:all")],
+                   [Btn(("✅ " if cur == "mobiles" else "") + "الموبايلات بس", callback_data="sc:mobiles")]])
+
+    async def cmd_scope(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
+        await u.message.reply_text("التنبيهات التلقائية تبقى على إيه؟\n(البحث والمتابعة شغالين على كل حاجة في الحالتين)",
+                                   reply_markup=self.scope_kb(u.effective_chat.id))
+
     # ---------- buttons ----------
     async def on_button(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         q = u.callback_query
@@ -357,6 +480,18 @@ class PriceBot:
             self.db.set_user(chat, stores=",".join(s for s in ALL_STORES.split(",") if s in on))
             await q.answer()
             await q.edit_message_reply_markup(self.stores_kb(chat))
+        elif action == "kw":
+            query = self._queries.get(arg) or self.db.meta_get(f"q:{arg}") or None
+            if not query:
+                await q.answer("ابعت البحث تاني الأول")
+                return
+            words, rows = self._add_keyword(chat, query, None)
+            await q.answer("✅ هبعتلك كل ما أرخص واحدة ترخص")
+        elif action == "sc":
+            self.db.ensure_user(chat)
+            self.db.set_user(chat, scope=arg)
+            await q.answer("تمام ✅")
+            await q.edit_message_reply_markup(self.scope_kb(chat))
         elif action == "dr":
             self.db.ensure_user(chat)
             self.db.set_user(chat, min_drop=int(arg))

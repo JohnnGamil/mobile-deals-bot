@@ -15,39 +15,71 @@ import time
 _ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
 
 _SERIES = re.compile(
-    r"\b(redmi note|note|smart|hot|spark|camon|pop|zero|nord|reno|find x|magic|nova|edge|pixel)\s*(\d{1,3}[a-z]?)\b")
+    r"\b(redmi note|note|smart|hot|spark|camon|pop|zero|nord|reno|find x|magic|nova|edge|pixel|redmi|poco|"
+    r"narzo|mate|pura|fold|flip|honor|oppo|vivo|realme|tecno)\s*(\d{1,3}[a-z]?)\b")
 _IPHONE = re.compile(r"(?:iphone|ايفون|آيفون)\s*(\d{1,2})\s*(pro max|pro|plus|air|mini|e)?")
 _MODEL = re.compile(r"\b([a-z]{1,2}\d{1,3}[a-z]{0,2})\b")
 _NOT_MODEL = re.compile(r"^(\d|[45]g$|gb$|mah$|hz$|ip\d|usb|nfc|lte|sim|esim)")
 _STORAGE = re.compile(r"(\d{2,4})\s*(?:gb|g\b|جيجا|جيجابايت|جيجا بايت)")
+_TB = re.compile(r"\b1\s*(?:tb|تيرا)")
+_RAM_SLASH = re.compile(r"\b\d{1,2}\s*[/+]\s*(\d{2,4})\b")
 _STORAGE_SIZES = {32, 64, 128, 256, 512, 1024}
 
 TAX_PAID = re.compile(r"مدفوع(?:ة)?\s*ال?ضريب|ضريبة مدفوعة|tax[\s-]*paid|customs[\s-]*paid|مدفوع الجمارك", re.I)
 TAX_UNPAID = re.compile(r"غير مدفوع|بدون ضريب|نسخة دولية|إصدار دولي|international version|global version|not tax", re.I)
+# the same name in Arabic listings
+_AR_WORDS = [("برو ماكس", " pro max"), ("بروماكس", " pro max"), ("برو", " pro"), ("بلس", " plus"), ("الترا", " ultra"),
+             ("ألترا", " ultra"), ("أولترا", " ultra"), ("لايت", " lite"), ("ماكس", " max"), ("نيو", " neo"),
+             ("ريدمي", "redmi"), ("نوت", "note"), ("رينو", "reno"), ("نوفا", "nova"), ("سبارك", "spark"),
+             ("كامون", "camon"), ("هوت", "hot"), ("سمارت", "smart"), ("بوكو", "poco"), ("ماجيك", "magic"),
+             ("ميت", "mate"), ("بورا", "pura"), ("ايفون", "iphone"), ("آيفون", "iphone"), ("أيفون", "iphone"),
+             ("اف اي", " fe"), ("هونر", "honor"), ("اوبو", "oppo"), ("أوبو", "oppo"), ("فيفو", "vivo"),
+             ("ريلمي", "realme"), ("تكنو", "tecno"), ("الجيل الخامس", " 5g ")]
+_FIVE_G = re.compile(r"(?<![a-z0-9])5g(?![a-z0-9])")
+# what follows the model number and changes the phone (and its price)
+_VARIANT = re.compile(r"^[\s\-]*(pro\s*max|pro\s*\+|pro\s+plus|pro|ultra|plus|\+|fe|lite|neo|prime|max|mini|s\b|i\b)")
+
+
+def _ascii_names(t: str) -> str:
+    for a, b in _AR_WORDS:
+        t = t.replace(a, b)
+    return t
 
 
 def model_key(brand: str | None, title: str) -> str | None:
-    """'Samsung جالاكسي A37 ... 256 جيجابايت' -> 'samsung|a37|256'"""
+    """'Samsung جالاكسي A37 ... 256 جيجابايت' -> 'samsung|a37|256', 'S26 FE' -> 's26fe'."""
     if not brand:
         return None
-    t = title.lower().translate(_ARABIC_DIGITS)
-    model = None
+    t = _ascii_names(title.lower().translate(_ARABIC_DIGITS))
+    model, end = None, 0
     m = _IPHONE.search(t)
     if m:
         model = "iphone" + m.group(1) + (m.group(2) or "").replace(" ", "")
     if model is None:
         m = _SERIES.search(t)
         if m:
-            model = m.group(1).replace(" ", "") + m.group(2)
+            model, end = m.group(1).replace(" ", "") + m.group(2), m.end()
     if model is None:
-        for tok in _MODEL.findall(t):
-            if not _NOT_MODEL.match(tok):
-                model = tok
+        for mm in _MODEL.finditer(t):
+            if not _NOT_MODEL.match(mm.group(1)):
+                model, end = mm.group(1), mm.end()
                 break
     if model is None:
         return None
-    sizes = [int(s) for s in _STORAGE.findall(t) if int(s) in _STORAGE_SIZES and int(s) >= 32]
+    if end:
+        v = _VARIANT.match(t[end:end + 20])
+        if v:
+            var = re.sub(r"\s+", "", v.group(1)).replace("+", "plus")
+            model += var
+    sizes = [int(s) for s in _STORAGE.findall(t) + _RAM_SLASH.findall(t) if int(s) in _STORAGE_SIZES and int(s) >= 32]
+    if _TB.search(t):
+        sizes.append(1024)
     storage = max(sizes) if sizes else 0
+    b = brand.lower()
+    one_version = b in ("apple", "google") or model.startswith(("fold", "flip", "pixel", "iphone")) or \
+        (b == "samsung" and not re.match(r"(a[012]\d|m\d|f\d)", model))   # Samsung: only cheap lines have 4G+5G
+    if not one_version and _FIVE_G.search(t) and not model.endswith("5g"):
+        model += "5g"   # the 4G and 5G versions of one model are different phones at different prices
     return f"{brand.lower()}|{model}|{storage}"
 
 
@@ -81,3 +113,31 @@ def same_store_min(db, store: str, key: str | None, max_age: int = 12 * 3600) ->
         (key, store, int(time.time()) - max_age),
     ).fetchone()
     return row[0] if row else None
+
+
+_GENERIC = re.compile(r"(?<![\w-])([a-z0-9]+(?:-[a-z0-9]+)*)(?![\w-])")
+_UNIT = re.compile(r"^\d+(gb|tb|mb|w|kw|mah|hz|l|ml|cm|mm|inch|in|k|hp|v|a|mp|fps|x|pcs|g|kg|m)$")
+
+
+def generic_key(brand: str | None, title: str) -> str | None:
+    """Model number for non-phone products: 'شاشة سامسونج UA55DU7000UXEG 55 بوصة' -> 'samsung|ua55du7000uxeg'.
+
+    Only tokens that mix letters and digits and are long enough to be a real model
+    number; sizes and units (55, 2200w, 128gb) never count."""
+    best = ""
+    for tok in _GENERIC.findall(title.lower().translate(_ARABIC_DIGITS)):
+        flat = tok.replace("-", "")
+        if len(flat) < 5 or _UNIT.match(flat) or not re.search(r"[a-z]", flat) or not re.search(r"\d", flat):
+            continue
+        if len(flat) > len(best):
+            best = flat
+    if not best:
+        return None
+    return f"{(brand or '').lower()}|{best}"
+
+
+def product_key(brand: str | None, title: str, category: str | None) -> str | None:
+    """Key that is the same for the same product on every store (None = can't tell)."""
+    if category == "mobiles":
+        return model_key(brand, title)
+    return generic_key(brand, title)

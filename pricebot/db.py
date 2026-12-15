@@ -7,7 +7,8 @@ import time
 
 from .stores import Product
 
-ALL_STORES = "amazon,jumia,noon"
+ALL_STORES = "amazon,jumia,noon,btech,dream2000"
+KEYS_VERSION = "4"   # bump when brand / section / model-key rules change: stored products get recomputed
 
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS products (
@@ -37,6 +38,11 @@ CREATE TABLE IF NOT EXISTS alerts (
     chat_id INTEGER, key TEXT, price REAL, ts INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_alerts ON alerts(chat_id, key, ts);
+CREATE TABLE IF NOT EXISTS tombstones (
+    kind TEXT, chat_id INTEGER, ref TEXT, ts INTEGER,
+    UNIQUE(kind, chat_id, ref, ts)
+);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS codes (
     store TEXT, code TEXT, details TEXT, first_seen INTEGER, last_seen INTEGER,
     PRIMARY KEY(store, code)
@@ -44,7 +50,8 @@ CREATE TABLE IF NOT EXISTS codes (
 """
 
 # store a new history point only if the price moved or the last point is this old
-HISTORY_HEARTBEAT = 6 * 3600
+HISTORY_HEARTBEAT = 6 * 3600          # phones
+HISTORY_HEARTBEAT_OTHER = 24 * 3600   # everything else: keeps the shared database small
 
 
 class DB:
@@ -54,37 +61,78 @@ class DB:
         self.con.executescript(SCHEMA)
         cols = {r["name"] for r in self.con.execute("PRAGMA table_info(products)")}
         for col, typ in (("brand", "TEXT"), ("category", "TEXT"), ("coupon", "TEXT"), ("coupon_price", "REAL"),
-                         ("model_key", "TEXT"), ("tax", "TEXT"), ("peers", "TEXT")):
+                         ("model_key", "TEXT"), ("tax", "TEXT"), ("peers", "TEXT"), ("norm", "TEXT")):
             if col not in cols:   # upgrade older databases
                 self.con.execute(f"ALTER TABLE products ADD COLUMN {col} {typ}")
         self.con.execute("CREATE INDEX IF NOT EXISTS idx_products_model ON products(model_key)")
+        self.con.execute("CREATE INDEX IF NOT EXISTS idx_products_seen ON products(last_seen)")
+        from .catalog import normalize_text
+        for r in self.con.execute("SELECT key, title FROM products WHERE norm IS NULL").fetchall():
+            self.con.execute("UPDATE products SET norm=? WHERE key=?", (normalize_text(r["title"]), r["key"]))
+        kcols = {r["name"] for r in self.con.execute("PRAGMA table_info(keywords)")}
+        if "target" not in kcols:
+            self.con.execute("ALTER TABLE keywords ADD COLUMN target REAL")
+            self.con.execute("ALTER TABLE keywords ADD COLUMN best REAL")   # cheapest price already reported
+        ucols = {r["name"] for r in self.con.execute("PRAGMA table_info(users)")}
+        if "scope" not in ucols:
+            self.con.execute("ALTER TABLE users ADD COLUMN scope TEXT DEFAULT 'all'")   # 'all' or 'mobiles'
+        if "changed" not in ucols:
+            self.con.execute("ALTER TABLE users ADD COLUMN changed INTEGER DEFAULT 0")  # settings changed at
+        # stores added later are switched on for everyone who had the original three
+        self.con.execute("UPDATE users SET stores=? WHERE stores='amazon,jumia,noon'", (ALL_STORES,))
+        if self.meta_get("keys_version") != KEYS_VERSION:
+            self._rekey()
+            self.meta_set("keys_version", KEYS_VERSION)
         self.con.commit()
+
+    def _rekey(self) -> None:
+        """Recompute brand, section and model key of stored products after the matching rules improved."""
+        from .catalog import looks_like_brand_phone, normalize_brand, section_for
+        from .verify import product_key
+        rows = self.con.execute("SELECT key, title, brand, category, last_price FROM products").fetchall()
+        for r in rows:
+            brand = normalize_brand(r["brand"], r["title"])
+            cat = r["category"]
+            if cat != "mobiles" and looks_like_brand_phone(brand, r["title"], r["last_price"] or 0):
+                cat = "mobiles"
+            elif cat != "mobiles":
+                cat = section_for(r["title"], None if cat == "أخرى" else cat) or "أخرى"
+            self.con.execute("UPDATE products SET brand=?, category=?, model_key=? WHERE key=?",
+                             (brand, cat, product_key(brand, r["title"], cat), r["key"]))
 
     # ---------- products & prices ----------
     def record(self, p: Product, now: int | None = None) -> None:
-        from .verify import model_key, tax_status
+        from .catalog import looks_like_brand_phone, normalize_brand, normalize_text, section_for
+        from .verify import product_key, tax_status
         now = now or int(time.time())
-        mkey = model_key(p.brand, p.title) if p.category == "mobiles" else None
+        p.brand = normalize_brand(p.brand, p.title)
+        if p.category != "mobiles" and looks_like_brand_phone(p.brand, p.title, p.price):
+            p.category = "mobiles"
+        if p.category != "mobiles":
+            p.category = section_for(p.title, p.category) or "أخرى"
+        mkey = product_key(p.brand, p.title, p.category)
         tax = tax_status(f"{p.title} {p.seller or ''}")
         self.con.execute(
             """INSERT INTO products(key, store, sku, title, url, image, last_price, last_list_price,
-                                   first_seen, last_seen, brand, category, coupon, coupon_price, model_key, tax, peers)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                                   first_seen, last_seen, brand, category, coupon, coupon_price, model_key, tax, peers,
+                                   norm)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(key) DO UPDATE SET title=excluded.title, url=excluded.url,
                  image=COALESCE(excluded.image, products.image), last_price=excluded.last_price,
                  last_list_price=excluded.last_list_price, last_seen=excluded.last_seen,
                  brand=COALESCE(excluded.brand, products.brand),
                  category=COALESCE(excluded.category, products.category), coupon=excluded.coupon,
                  coupon_price=excluded.coupon_price, model_key=excluded.model_key,
-                 tax=COALESCE(excluded.tax, products.tax), peers=excluded.peers""",
+                 tax=COALESCE(excluded.tax, products.tax), peers=excluded.peers, norm=excluded.norm""",
             (p.key, p.store, p.sku, p.title, p.url, p.image, p.price, p.list_price, now, now,
              (p.brand or "").lower() or None, p.category, p.coupon, p.coupon_price, mkey, tax,
-             json.dumps(p.peers, ensure_ascii=False) if p.peers else None),
+             json.dumps(p.peers, ensure_ascii=False) if p.peers else None, normalize_text(p.title)),
         )
         last = self.con.execute(
             "SELECT price, ts FROM prices WHERE key=? ORDER BY ts DESC LIMIT 1", (p.key,)
         ).fetchone()
-        if last is None or last["price"] != p.price or now - last["ts"] >= HISTORY_HEARTBEAT:
+        beat = HISTORY_HEARTBEAT if p.category == "mobiles" else HISTORY_HEARTBEAT_OTHER
+        if last is None or last["price"] != p.price or now - last["ts"] >= beat:
             self.con.execute("INSERT INTO prices(key, price, ts) VALUES(?,?,?)", (p.key, p.price, now))
         self.con.commit()
 
@@ -105,8 +153,54 @@ class DB:
         one = lambda q: self.con.execute(q).fetchone()[0]
         return {"products": one("SELECT COUNT(*) FROM products"),
                 "mobiles": one("SELECT COUNT(*) FROM products WHERE category='mobiles'"),
+                "stores": dict(self.con.execute("SELECT store, COUNT(*) FROM products GROUP BY store").fetchall()),
                 "points": one("SELECT COUNT(*) FROM prices"),
                 "users": one("SELECT COUNT(*) FROM users")}
+
+    def search(self, query: str, max_age: int = 3 * 86400, limit: int = 400) -> list[sqlite3.Row]:
+        """Products seen lately whose title contains every word of the query (any spelling)."""
+        from .catalog import is_part, matches, normalize_text, query_terms
+        terms = query_terms(query)
+        if not terms:
+            return []
+        # narrow down in SQL with the most specific word, then check every word in Python
+        anchor = max(terms, key=lambda g: max(len(x) for x in g))
+        likes = " OR ".join("norm LIKE ?" for _ in anchor)
+        rows = self.con.execute(
+            f"SELECT * FROM products WHERE last_seen>=? AND ({likes})",
+            [int(time.time()) - max_age, *[f"%{a}%" for a in anchor]]).fetchall()
+        out = [r for r in rows if matches(r["title"], terms)]
+        # unless parts are what was asked for, a fridge shelf is not "the cheapest fridge"
+        if not is_part(query):
+            whole = [r for r in out if not is_part(r["title"])]
+            out = whole or out
+        out.sort(key=lambda r: r["last_price"])
+        if len(out) >= 6:   # and nothing at a sixth of the typical price is the same kind of product
+            mid = out[len(out) // 2]["last_price"]
+            out = [r for r in out if r["last_price"] >= mid * 0.15]
+        return out[:limit]
+
+    def price_stats(self, keys: list[str], since: int) -> dict:
+        """Average and lowest price over a period for a set of products."""
+        if not keys:
+            return {}
+        q = ",".join("?" for _ in keys)
+        row = self.con.execute(
+            f"SELECT AVG(price), MIN(price), COUNT(*) FROM prices WHERE key IN ({q}) AND ts>=?",
+            [*keys, since]).fetchone()
+        low = self.con.execute(
+            f"SELECT key, price, ts FROM prices WHERE key IN ({q}) ORDER BY price LIMIT 1", keys).fetchone()
+        return {"avg": row[0], "min": row[1], "points": row[2],
+                "all_time_low": low["price"] if low else None, "low_ts": low["ts"] if low else None,
+                "low_key": low["key"] if low else None}
+
+    def prune(self, keep_days: int = 120) -> None:
+        """Drop very old history and products not seen for months, so the shared database stays small."""
+        cut = int(time.time()) - keep_days * 86400
+        self.con.execute("DELETE FROM prices WHERE ts<?", (cut,))
+        self.con.execute("DELETE FROM products WHERE last_seen<? AND key NOT IN (SELECT key FROM watches)", (cut,))
+        self.con.execute("DELETE FROM alerts WHERE ts<?", (cut,))
+        self.con.commit()
 
     def product(self, key: str) -> sqlite3.Row | None:
         return self.con.execute("SELECT * FROM products WHERE key=?", (key,)).fetchone()
@@ -160,20 +254,24 @@ class DB:
 
     def set_user(self, chat_id: int, **fields) -> None:
         for k, v in fields.items():
-            assert k in {"stores", "min_drop", "paused"}
-            self.con.execute(f"UPDATE users SET {k}=? WHERE chat_id=?", (v, chat_id))
+            assert k in {"stores", "min_drop", "paused", "scope"}
+            self.con.execute(f"UPDATE users SET {k}=?, changed=? WHERE chat_id=?", (v, int(time.time()), chat_id))
         self.con.commit()
 
     # ---------- watches ----------
     def add_watch(self, chat_id: int, key: str, target: float | None) -> None:
         self.con.execute(
             "INSERT INTO watches(chat_id, key, target, created) VALUES(?,?,?,?) "
-            "ON CONFLICT(chat_id, key) DO UPDATE SET target=excluded.target",
+            "ON CONFLICT(chat_id, key) DO UPDATE SET target=excluded.target, created=excluded.created",
             (chat_id, key, target, int(time.time())),
         )
         self.con.commit()
 
+    def _tombstone(self, kind: str, chat_id: int, ref: str) -> None:
+        self.con.execute("INSERT OR IGNORE INTO tombstones VALUES(?,?,?,?)", (kind, chat_id, ref, int(time.time())))
+
     def remove_watch(self, chat_id: int, key: str) -> bool:
+        self._tombstone("watch", chat_id, key)
         cur = self.con.execute("DELETE FROM watches WHERE chat_id=? AND key=?", (chat_id, key))
         self.con.commit()
         return cur.rowcount > 0
@@ -186,19 +284,29 @@ class DB:
         return self.con.execute(q + " WHERE w.chat_id=?", (chat_id,)).fetchall()
 
     # ---------- keywords ----------
-    def add_keyword(self, chat_id: int, kw: str) -> None:
+    def add_keyword(self, chat_id: int, kw: str, target: float | None = None, best: float | None = None) -> None:
         self.con.execute(
-            "INSERT OR IGNORE INTO keywords(chat_id, keyword, created) VALUES(?,?,?)",
-            (chat_id, kw, int(time.time())),
+            "INSERT INTO keywords(chat_id, keyword, created, target, best) VALUES(?,?,?,?,?) "
+            "ON CONFLICT(chat_id, keyword) DO UPDATE SET target=excluded.target, best=excluded.best, "
+            "created=excluded.created",
+            (chat_id, kw, int(time.time()), target, best),
         )
         self.con.commit()
 
+    def set_keyword_best(self, rowid: int, best: float) -> None:
+        self.con.execute("UPDATE keywords SET best=? WHERE rowid=?", (best, rowid))
+        self.con.commit()
+
     def remove_keyword(self, chat_id: int, kw: str) -> bool:
+        self._tombstone("keyword", chat_id, kw)
         cur = self.con.execute("DELETE FROM keywords WHERE chat_id=? AND keyword=?", (chat_id, kw))
         self.con.commit()
         return cur.rowcount > 0
 
     def remove_keyword_id(self, chat_id: int, rowid: int) -> bool:
+        row = self.con.execute("SELECT keyword FROM keywords WHERE chat_id=? AND rowid=?", (chat_id, rowid)).fetchone()
+        if row:
+            self._tombstone("keyword", chat_id, row["keyword"])
         cur = self.con.execute("DELETE FROM keywords WHERE chat_id=? AND rowid=?", (chat_id, rowid))
         self.con.commit()
         return cur.rowcount > 0

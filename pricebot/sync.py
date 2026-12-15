@@ -1,0 +1,221 @@
+"""One shared database for the laptop copy and the cloud copy.
+
+Both copies keep their own SQLite file and, around every run, exchange it through
+the repository's `data` branch (a single commit holding pricebot.db.gz, replaced
+each time). Nothing is overwritten blindly: the other side's file is *merged* in.
+- products: the row seen most recently wins
+- price history, alerts, codes: union
+- users, watches, keywords: union, minus what was deleted on either side (tombstones)
+
+So the laptop can be closed for a day: the cloud keeps the history going, and when
+the laptop is back it merges the cloud's day before saving its own work.
+"""
+from __future__ import annotations
+
+import gzip
+import json
+import logging
+import os
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+BRANCH = "data"
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _remote() -> str | None:
+    if os.getenv("SYNC_REMOTE"):          # a full URL or path (tests)
+        return os.getenv("SYNC_REMOTE")
+    repo = os.getenv("SYNC_REPO", "")
+    if not repo:
+        return None
+    token = os.getenv("SYNC_TOKEN", "") or os.getenv("GITHUB_TOKEN", "")
+    if token:
+        return f"https://x-access-token:{token}@github.com/{repo}.git"
+    return f"https://github.com/{repo}.git"   # the laptop's own git credentials
+
+
+def _git(work: Path, *args: str, check: bool = True, capture: bool = False) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(work), *args], check=check, timeout=300,
+                          capture_output=True, creationflags=NO_WINDOW,
+                          text=not capture if capture else True)
+
+
+def _workdir() -> Path:
+    work = Path(os.getenv("SYNC_DIR", Path(__file__).resolve().parent.parent / ".sync"))
+    work.mkdir(parents=True, exist_ok=True)
+    if not (work / ".git").exists():
+        _git(work, "init", "-q")
+        _git(work, "config", "user.name", "price-bot")
+        _git(work, "config", "user.email", "price-bot@users.noreply.github.com")
+    return work
+
+
+def enabled() -> bool:
+    return _remote() is not None
+
+
+# ---------- merge ----------
+MERGE_SQL = [
+    # newest view of each product wins
+    """INSERT INTO products({pcols}) SELECT {pcols} FROM r.products WHERE true
+       ON CONFLICT(key) DO UPDATE SET
+         title=excluded.title, url=excluded.url, image=COALESCE(excluded.image, products.image),
+         last_price=excluded.last_price, last_list_price=excluded.last_list_price,
+         first_seen=MIN(products.first_seen, excluded.first_seen), last_seen=excluded.last_seen,
+         brand=excluded.brand, category=excluded.category, coupon=excluded.coupon,
+         coupon_price=excluded.coupon_price, model_key=excluded.model_key, tax=excluded.tax,
+         peers=excluded.peers, norm=excluded.norm
+       WHERE excluded.last_seen > products.last_seen""",
+    """INSERT INTO prices(key, price, ts) SELECT key, price, ts FROM r.prices rp
+       WHERE NOT EXISTS (SELECT 1 FROM prices p WHERE p.key=rp.key AND p.ts=rp.ts)""",
+    """INSERT INTO alerts(chat_id, key, price, ts) SELECT chat_id, key, price, ts FROM r.alerts ra
+       WHERE NOT EXISTS (SELECT 1 FROM alerts a WHERE a.chat_id=ra.chat_id AND a.key=ra.key AND a.ts=ra.ts)""",
+    """INSERT INTO codes SELECT * FROM r.codes WHERE true
+       ON CONFLICT(store, code) DO UPDATE SET details=excluded.details,
+         last_seen=MAX(codes.last_seen, excluded.last_seen), first_seen=MIN(codes.first_seen, excluded.first_seen)""",
+    "INSERT OR IGNORE INTO users({ucols}) SELECT {ucols} FROM r.users",
+    "INSERT OR IGNORE INTO watches(chat_id, key, target, created) SELECT chat_id, key, target, created FROM r.watches",
+    """INSERT INTO keywords(chat_id, keyword, created, target, best)
+       SELECT chat_id, keyword, created, target, best FROM r.keywords WHERE true
+       ON CONFLICT(chat_id, keyword) DO UPDATE SET best=MIN(COALESCE(keywords.best, excluded.best),
+                                                            COALESCE(excluded.best, keywords.best))""",
+    """INSERT INTO meta(key, value) SELECT key, value FROM r.meta
+       WHERE key IN ('digest_day', 'crawled:couponsites', 'pruned', 'crawled:phones7') OR key LIKE 'q:%'
+       ON CONFLICT(key) DO UPDATE SET value=MAX(meta.value, excluded.value)""",
+    "INSERT OR IGNORE INTO tombstones(kind, chat_id, ref, ts) SELECT kind, chat_id, ref, ts FROM r.tombstones",
+    # what either side deleted stays deleted
+    """DELETE FROM watches WHERE EXISTS (SELECT 1 FROM tombstones t WHERE t.kind='watch'
+       AND t.chat_id=watches.chat_id AND t.ref=watches.key AND t.ts>=watches.created)""",
+    """DELETE FROM keywords WHERE EXISTS (SELECT 1 FROM tombstones t WHERE t.kind='keyword'
+       AND t.chat_id=keywords.chat_id AND t.ref=keywords.keyword AND t.ts>=keywords.created)""",
+    # user settings: keep the side that changed them last
+    """UPDATE users SET stores=(SELECT stores FROM r.users ru WHERE ru.chat_id=users.chat_id),
+              min_drop=(SELECT min_drop FROM r.users ru WHERE ru.chat_id=users.chat_id),
+              paused=(SELECT paused FROM r.users ru WHERE ru.chat_id=users.chat_id),
+              scope=(SELECT scope FROM r.users ru WHERE ru.chat_id=users.chat_id),
+              changed=(SELECT changed FROM r.users ru WHERE ru.chat_id=users.chat_id)
+       WHERE EXISTS (SELECT 1 FROM r.users ru WHERE ru.chat_id=users.chat_id
+                     AND COALESCE(ru.changed, 0) > COALESCE(users.changed, 0))""",
+]
+
+
+def merge_into(db, other_path: str) -> None:
+    """Merge another copy of the database into ours (same schema: open it with DB() first)."""
+    from .db import DB
+    DB(other_path).con.close()          # brings an older remote file up to the current schema
+    con = db.con
+    cols = lambda t: ", ".join(r[1] for r in con.execute(f"PRAGMA table_info({t})"))
+    names = {"pcols": cols("products"), "ucols": cols("users")}
+    con.execute("ATTACH DATABASE ? AS r", (other_path,))
+    try:
+        for sql in MERGE_SQL:
+            con.execute(sql.format(**names))
+        con.commit()
+    finally:
+        con.execute("DETACH DATABASE r")
+
+
+# ---------- exchange ----------
+def fetch(merged_at: float) -> tuple[str, dict] | None:
+    """Download the shared copy if it is newer than the one we merged last: (temp db path, stamp).
+    Touches no database, so it can run in a thread."""
+    remote = _remote()
+    if not remote:
+        return None
+    work = _workdir()
+    r = _git(work, "fetch", "-q", "--depth", "1", remote, BRANCH, check=False)
+    if r.returncode != 0:
+        log.info("sync: no shared copy yet (%s)", (r.stderr or "").strip()[:200])
+        return None
+    stamp = json.loads(_git(work, "show", "FETCH_HEAD:stamp.json").stdout or "{}")
+    if stamp.get("saved_at", 0) <= merged_at:
+        return None                       # already merged that one
+    blob = subprocess.run(["git", "-C", str(work), "show", "FETCH_HEAD:pricebot.db.gz"], capture_output=True,
+                          check=True, timeout=300, creationflags=NO_WINDOW).stdout
+    fd, path = tempfile.mkstemp(suffix=".db")
+    with os.fdopen(fd, "wb") as f:
+        f.write(gzip.decompress(blob))
+    return path, stamp
+
+
+def apply(db, fetched: tuple[str, dict] | None) -> bool:
+    if not fetched:
+        return False
+    path, stamp = fetched
+    try:
+        t = time.time()
+        merge_into(db, path)
+    finally:
+        os.remove(path)
+    db.meta_set("merged_remote_at", stamp.get("saved_at", 0))
+    log.info("sync: merged the %s copy from %s (%.1fs)", stamp.get("runner"),
+             time.strftime("%d/%m %H:%M", time.localtime(stamp.get("saved_at", 0))), time.time() - t)
+    return True
+
+
+def pull_merge(db) -> bool:
+    """Fetch the shared copy and merge it into ours. True if something was merged."""
+    return apply(db, fetch(float(db.meta_get("merged_remote_at", "0") or 0)))
+
+
+def snapshot(db) -> tuple[str, float]:
+    """Consistent copy of the database in a temp file (fast; call where the bot uses the db)."""
+    fd, snap = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    out = sqlite3.connect(snap)
+    db.con.backup(out)
+    out.close()
+    return snap, time.time()
+
+
+def upload(snap: str, saved_at: float, runner: str) -> bool:
+    """Compress and push a snapshot as the shared copy (slow; fine to run in a thread)."""
+    remote = _remote()
+    if not remote:
+        return False
+    work = _workdir()
+    try:
+        out = sqlite3.connect(snap)
+        out.execute("VACUUM")
+        out.close()
+        with open(snap, "rb") as f, gzip.open(work / "pricebot.db.gz", "wb", compresslevel=6) as g:
+            shutil.copyfileobj(f, g)
+    finally:
+        os.remove(snap)
+    (work / "stamp.json").write_text(json.dumps({"saved_at": saved_at, "runner": runner}), encoding="utf-8")
+    _git(work, "add", "pricebot.db.gz", "stamp.json")
+    tree = _git(work, "write-tree").stdout.strip()
+    commit = _git(work, "commit-tree", tree, "-m", f"shared database ({runner})").stdout.strip()
+    r = _git(work, "push", "-q", "-f", remote, f"{commit}:refs/heads/{BRANCH}", check=False)
+    if r.returncode != 0:
+        log.warning("sync: push failed: %s", (r.stderr or "").strip()[:300])
+        return False
+    _git(work, "gc", "-q", "--prune=now", check=False)
+    log.info("sync: saved shared copy (%.1f MB)", (work / "pricebot.db.gz").stat().st_size / 1e6)
+    return True
+
+
+PUSH_EVERY = 3600   # the merge is a union, so saving less often loses nothing; it only keeps the repo lean
+
+
+def push_due(db) -> bool:
+    return time.time() - float(db.meta_get("pushed_at", "0") or 0) >= PUSH_EVERY
+
+
+def mark_pushed(db, at: float) -> None:
+    db.meta_set("merged_remote_at", at)   # our own copy needs no merging back
+    db.meta_set("pushed_at", at)
+
+
+def push(db, runner: str) -> bool:
+    snap, at = snapshot(db)
+    ok = upload(snap, at, runner)
+    if ok:
+        mark_pushed(db, at)
+    return ok

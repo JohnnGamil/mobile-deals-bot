@@ -35,6 +35,9 @@ class Jumia(Store):
     async def crawl(self, target: str, pages: int) -> list[Product]:
         """target: a listing path such as '/ar/mobile-phones/' or '/ar/mobile-phones/samsung/'."""
         out: list[Product] = []
+        if "|" in target:   # one page of a section: "/ar/electronics/|7"
+            path, page = target.split("|", 1)
+            return self.parse_listing(await self._get(BASE + path + (f"?page={page}" if page != "1" else "")))
         for page in range(1, pages + 1):
             url = BASE + target + (f"?page={page}" if page > 1 else "")
             items = self.parse_listing(await self._get(url))

@@ -17,7 +17,7 @@ import re
 from bs4 import BeautifulSoup
 
 from .amazon import guess_brand, parse_coupon
-from .base import PARSER, Product, Store, parse_price
+from .base import PARSER, Product, Store, looks_like_phone, parse_price
 
 BASE = "https://eg.pricena.com"
 _VARIATIONS = re.compile(r"\s*\[\d+\s+variations?\]\s*$", re.I)
@@ -42,9 +42,12 @@ class Noon(Store):
     async def crawl(self, target: str, pages: int) -> list[Product]:
         """target: a Pricena category path, e.g. '/en/mobile-tablets/mobile-phones'."""
         out: list[Product] = []
+        if "|" in target:   # one page of a section: "/en/computers/laptops|3"
+            path, page = target.split("|", 1)
+            return self.parse_listing(await self._get(BASE + path + (f"/page/{page}" if page != "1" else "")), path)
         for page in range(1, pages + 1):
             url = BASE + target + (f"/page/{page}" if page > 1 else "")
-            items = self.parse_listing(await self._get(url))
+            items = self.parse_listing(await self._get(url), target)
             out += items
             if not items:
                 break
@@ -68,7 +71,7 @@ class Noon(Store):
                     imgs[node["url"]] = node.get("image", "")
         return imgs
 
-    def parse_listing(self, html: str) -> list[Product]:
+    def parse_listing(self, html: str, target: str = "/en/mobile-tablets/mobile-phones") -> list[Product]:
         soup = BeautifulSoup(html, PARSER)
         images = self._images(soup)
         out: list[Product] = []
@@ -110,7 +113,8 @@ class Noon(Store):
                 url=url,
                 image=images.get(url),
                 brand=guess_brand(title) or (title.split()[0].lower() if title else None),
-                category="mobiles",
+                category=("mobiles" if "mobile-phones" in target and looks_like_phone(title, price)
+                          else target.rstrip("/").split("/")[-1].replace("-", " ")),
                 coupon=coupon, coupon_price=coupon_price,
             ))
         return out

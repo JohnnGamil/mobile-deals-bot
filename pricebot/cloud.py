@@ -82,15 +82,21 @@ async def main() -> None:
         bot.scanner.last_run = json.loads(meta_get(bot.db, "last_run", "{}") or "{}")
     except ValueError:
         pass
+    from . import sync
+    if sync.enabled():
+        try:
+            sync.pull_merge(bot.db)          # what the laptop (or the last cloud run) saved
+        except Exception:
+            log.exception("sync pull failed")
     owner = os.getenv("OWNER_CHAT_ID", "").strip()
     if owner.lstrip("-").isdigit():
         bot.db.ensure_user(int(owner))   # the owner stays subscribed even on a fresh database
     await app.initialize()            # no polling loop, no job queue: we drive everything here
     try:
         await app.bot.delete_webhook()
-        if meta_get(bot.db, "menu_set") != "1":
+        if meta_get(bot.db, "menu_set") != "2":
             await bot._set_menu(app)
-            meta_set(bot.db, "menu_set", "1")
+            meta_set(bot.db, "menu_set", "2")
 
         n = await pump_updates(bot, 0)
         log.info("answered %d waiting messages", n)
@@ -111,6 +117,11 @@ async def main() -> None:
         n = await pump_updates(bot, poll_seconds)
         log.info("answered %d messages while polling", n)
     finally:
+        if sync.enabled() and sync.push_due(bot.db):
+            try:
+                sync.push(bot.db, "cloud")
+            except Exception:
+                log.exception("sync push failed")
         await app.shutdown()
         await bot.http.aclose()
         bot.db.con.commit()

@@ -1,0 +1,242 @@
+"""Brands, sections and search words shared by every store.
+
+Stores write the same thing in different ways (سامسونج / Samsung, انفنكس / Infinix,
+"Mobile Phones" / "موبايلات"), so everything is normalised here before saving:
+- brand  -> one lowercase English key ("samsung")
+- section -> one Arabic label ("تلفزيونات"); phones keep the internal value "mobiles"
+- search  -> every word of a query also matches its other spellings
+"""
+from __future__ import annotations
+
+import re
+
+_AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+
+# brand key -> spellings seen in titles (Arabic and English)
+BRANDS: dict[str, list[str]] = {
+    "samsung": ["samsung", "سامسونج", "سامسونغ", "galaxy", "جالاكسي", "جالكسي"],
+    "apple": ["apple", "iphone", "ipad", "macbook", "airpods", "ابل", "أبل", "آبل", "ايفون", "آيفون", "ايباد", "ماك بوك"],
+    "xiaomi": ["xiaomi", "redmi", "poco", "شاومي", "شياومي", "ريدمي", "بوكو"],
+    "oppo": ["oppo", "اوبو", "أوبو"],
+    "realme": ["realme", "ريلمي", "ريل مي"],
+    "vivo": ["vivo", "فيفو"],
+    "honor": ["honor", "هونر", "اونر", "هونور"],
+    "huawei": ["huawei", "هواوي"],
+    "infinix": ["infinix", "انفينكس", "انفنكس", "إنفينيكس", "انفينيكس"],
+    "tecno": ["tecno", "تكنو", "تيكنو"],
+    "itel": ["itel", "ايتل", "آيتل"],
+    "nokia": ["nokia", "نوكيا"],
+    "motorola": ["motorola", "موتورولا"],
+    "oneplus": ["oneplus", "ون بلس"],
+    "google": ["google", "pixel", "جوجل", "بكسل"],
+    "lg": ["lg", "ال جي", "إل جي"],
+    "sony": ["sony", "playstation", "سوني", "بلايستيشن", "بلاي ستيشن"],
+    "microsoft": ["microsoft", "xbox", "مايكروسوفت", "اكس بوكس"],
+    "nintendo": ["nintendo", "نينتندو"],
+    "lenovo": ["lenovo", "لينوفو"],
+    "hp": ["hp", "اتش بي", "إتش بي"],
+    "dell": ["dell", "ديل"],
+    "asus": ["asus", "اسوس", "أسوس"],
+    "acer": ["acer", "ايسر", "أيسر"],
+    "msi": ["msi", "ام اس اي"],
+    "toshiba": ["toshiba", "توشيبا"],
+    "sharp": ["sharp", "شارب"],
+    "tornado": ["tornado", "تورنيدو"],
+    "fresh": ["fresh", "فريش"],
+    "unionaire": ["unionaire", "يونيون اير", "يونيونير"],
+    "carrier": ["carrier", "كاريير"],
+    "midea": ["midea", "ميديا"],
+    "beko": ["beko", "بيكو"],
+    "white point": ["white point", "وايت بوينت"],
+    "zanussi": ["zanussi", "زانوسي"],
+    "ariston": ["ariston", "اريستون"],
+    "kiriazi": ["kiriazi", "كريازي"],
+    "philips": ["philips", "فيليبس"],
+    "braun": ["braun", "براون"],
+    "tefal": ["tefal", "تيفال"],
+    "moulinex": ["moulinex", "مولينكس"],
+    "kenwood": ["kenwood", "كينوود"],
+    "black+decker": ["black+decker", "black & decker", "black and decker", "بلاك اند ديكر"],
+    "sokany": ["sokany", "سوكاني"],
+    "jbl": ["jbl", "جي بي ال"],
+    "anker": ["anker", "انكر"],
+    "tcl": ["tcl", "تي سي ال"],
+    "hisense": ["hisense", "هايسنس"],
+    "canon": ["canon", "كانون"],
+    "nikon": ["nikon", "نيكون"],
+    "d-link": ["d-link", "dlink", "دي لينك"],
+    "tp-link": ["tp-link", "tplink", "تي بي لينك"],
+    "garmin": ["garmin", "جارمن"],
+    "amazfit": ["amazfit", "امازفيت"],
+}
+_BRAND_RE = [(key, re.compile(r"(?<![\w؀-ۿ])(" + "|".join(map(re.escape, words)) + r")(?![\w؀-ۿ])", re.I))
+             for key, words in BRANDS.items()]
+
+
+def normalize_brand(brand: str | None, title: str = "") -> str | None:
+    """'سامسونج' / 'Samsung' / a title with Galaxy -> 'samsung'."""
+    for i, text in enumerate((brand or "", title or "")):
+        for key, rx in _BRAND_RE:
+            # in titles "1.5 HP" is an air conditioner's power, not the brand
+            if key == "hp" and i == 1 and not re.match(r"\s*(hp|اتش بي|إتش بي)\b", text, re.I):
+                continue
+            if rx.search(text):
+                return key
+    b = (brand or "").strip().lower()
+    return b or None
+
+
+# section label -> words (title or store category). Order matters: first match wins.
+SECTIONS: list[tuple[str, list[str]]] = [
+    ("إكسسوارات موبايل", ["جراب", "كفر", "اسكرينة", "اسكرين", "حماية شاشة", "screen protector", "case cover",
+                          "شاحن", "charger", "كابل", "cable", "باور بانك", "power bank", "حامل موبايل"]),
+    ("ساعات ذكية", ["smart watch", "smartwatch", "ساعة ذكية", "ساعه ذكيه", "galaxy watch", "apple watch", "smart band",
+                    "سوار ذكي", "wearables"]),
+    ("سماعات وصوتيات", ["سماعة", "سماعات", "headphone", "earbuds", "earphone", "airpods", "speaker", "مكبر صوت",
+                        "ساوند بار", "soundbar", "audio"]),
+    ("تابلت", ["tablet", "تابلت", "ipad", "ايباد", "اي باد", "اى باد", "galaxy tab", "tab s", "tab a", "e-reader",
+               "تاب "]),
+    ("لابتوب وكمبيوتر", ["laptop", "لابتوب", "لاب توب", "notebook", "macbook", "كمبيوتر", "desktop", "all-in-one",
+                          "computing", "computers", "laptops", "شاشة كمبيوتر", "monitor", "طابعة", "printer",
+                          "كيبورد", "keyboard", "ماوس", "mouse", "هارد", "ssd", "فلاشة", "راوتر", "router",
+                          "واي فاي", "wifi", "wi-fi", "اكسس بوينت", "access point", "mesh", "سويتش شبكة",
+                          "كارت شبكة", "ups", "محول usb", "hdmi", "usb-c", "محطة ارساء", "docking", "hub",
+                          "باركود", "routers", "networking", "computer accessories"]),
+    ("ألعاب وبلايستيشن", ["playstation", "بلايستيشن", "بلاي ستيشن", "ps5", "ps4", "xbox", "nintendo", "gaming",
+                          "جيمينج", "دراع", "controller", "video games", "consoles"]),
+    ("تلفزيونات", ["تلفزيون", "تليفزيون", "شاشة سمارت", "شاشه سمارت", "smart tv", " tv ", "television", "tv-video",
+                   "tvs", "led tv", "qled", "oled", "بوصة", "بوصه", "شاشة ال اي دي", "projector", "بروجكتور"]),
+    ("تكييفات ومراوح", ["تكييف", "مكيف", "air conditioner", "split ac", "climate", "air-conditioners",
+                        "مبرد هواء", "air cooler", "مروحة", "مروحه", "fan", "دفاية", "دفايه"]),
+    ("ثلاجات وديب فريزر", ["ثلاجة", "ثلاجه", "refrigerator", "fridge", "ديب فريزر", "freezer", "مبرد مياه",
+                           "كولدير", "water dispenser"]),
+    ("غسالات", ["غسالة", "غساله", "washing machine", "washer", "مجفف", "dryer", "dishwasher", "غسالة اطباق"]),
+    ("بوتاجازات وأفران", ["بوتاجاز", "بوتجاز", "cooker", "فرن", "oven", "ميكروويف", "microwave", "سخان",
+                          "heater", "شفاط", "hood", "مسطح", "hob"]),
+    ("أجهزة مطبخ صغيرة", ["قلاية", "air fryer", "خلاط", "blender", "كبة", "chopper", "محضرة", "food processor",
+                          "كاتل", "غلاية", "kettle", "ماكينة قهوة", "coffee", "عجان", "mixer", "توستر", "toaster",
+                          "مكواة", "iron", "kitchen appliances", "اير فراير", "ايرفراير", "مقلاة هوائية",
+                          "هاند بلندر", "مفرمة", "مضرب", "محضر طعام", "معالج طعام", "عصارة", "juicer",
+                          "حلة ضغط", "حله ضغط", "pressure cooker", "قهوة", "اسبريسو", "espresso", "ساندوتش",
+                          "air fryer", "kitchen", "small home appliances"]),
+    ("مكانس وتنظيف", ["مكنسة", "مكنسه", "vacuum", "مكنسة روبوت"]),
+    ("عناية شخصية", ["ماكينة حلاقة", "shaver", "trimmer", "مزيل شعر", "epilator", "سشوار", "hair dryer",
+                     "مكواة شعر", "straightener", "عطر", "perfume", "personal care", "health-beauty"]),
+    ("كاميرات", ["camera", "كاميرا", "lens", "عدسة", "drone", "درون", "gopro", "جرس باب", "ميكروفون",
+                 "microphone"]),
+    ("أدوات منزلية ومفروشات", ["مرتبة", "مرتبه", "مخدة", "ملاية", "مفرش", "حلل", "طقم حلل", "اطباق", "كوب",
+                                "ترمس", "مناديل", "home", "kitchen dining", "bedding", "furniture"]),
+    ("ملابس وأحذية", ["حذاء", "كوتشي", "شوز", "جوارب", "شراب", "سويت شيرت", "تيشيرت", "بنطلون", "جاكيت",
+                      "jacket", "shoes", "sneakers", "fashion", "شنطة", "شنطه", "bag"]),
+    ("رياضة وألعاب أطفال", ["لعبة", "العاب اطفال", "toys", "مكعبات", "دراجة", "عجلة", "تمارين", "fitness",
+                            "sports", "dumbbell", "دمبل"]),
+    ("سوبرماركت وتجميل", ["شامبو", "جل استحمام", "كريم", "صابون", "makeup", "مكياج", "grocery", "بلسم", "مزيل عرق"]),
+]
+
+
+def _section_pattern(words: list[str]) -> re.Pattern:
+    parts = []
+    for w in words:
+        w = w.strip().lower()
+        if w.isascii():   # English: whole words only ("fan" is not "fantastic", "ups" is not "cups")
+            parts.append(r"(?<![a-z0-9])" + re.escape(w) + r"(?![a-z0-9])")
+        else:
+            parts.append(re.escape(w))
+    return re.compile("|".join(parts))
+
+
+_SECTION_RES = [(label, _section_pattern(words)) for label, words in SECTIONS]
+
+
+PARTS_SECTION = "قطع غيار وحوامل"
+
+
+def section_for(title: str, store_category: str | None = None) -> str | None:
+    text = f" {(title or '').lower()} | {(store_category or '').lower().replace('-', ' ')} "
+    for label, rx in _SECTION_RES:
+        if rx.search(text):
+            if label != "إكسسوارات موبايل" and is_part(title):
+                return PARTS_SECTION
+            return label
+    return PARTS_SECTION if is_part(title) else None
+
+
+SECTION_NAMES = ["موبايلات"] + [s for s, _ in SECTIONS] + ["قطع غيار وحوامل"]
+SECTION_ALIASES = {"موبايل": "mobiles", "موبايلات": "mobiles", "تليفونات": "mobiles", "phones": "mobiles"}
+
+
+def find_section(word: str) -> str | None:
+    """'لابتوب' -> 'لابتوب وكمبيوتر', 'موبايلات' -> 'mobiles'."""
+    w = (word or "").strip().lower()
+    if not w:
+        return None
+    if w in SECTION_ALIASES:
+        return SECTION_ALIASES[w]
+    for label, words in SECTIONS:
+        if w in label or any(w == x.strip() for x in words):
+            return label
+    return None
+
+
+# ---------- search ----------
+_TOKEN = re.compile(r"[\w؀-ۿ+]+")
+_AR_NORMAL = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ة": "ه", "ى": "ي"})
+_SYNONYMS: dict[str, set[str]] = {}
+for _words in BRANDS.values():
+    _group = {w.lower().translate(_AR_NORMAL) for w in _words if " " not in w}
+    for _w in _group:
+        _SYNONYMS.setdefault(_w, set()).update(_group)
+for _a, _b in [("لابتوب", "laptop"), ("تلفزيون", "tv"), ("تليفزيون", "tv"), ("شاشه", "tv"), ("موبايل", "phone"),
+               ("ثلاجه", "refrigerator"), ("غساله", "washing"), ("تكييف", "air conditioner"), ("سماعه", "headphones"),
+               ("ساعه", "watch"), ("جيجا", "gb"), ("قلايه", "fryer"), ("مكنسه", "vacuum")]:
+    _SYNONYMS.setdefault(_a, set()).update({_a, _b})
+    _SYNONYMS.setdefault(_b, set()).update({_a, _b})
+
+
+def normalize_text(text: str) -> str:
+    return (text or "").lower().translate(_AR_DIGITS).translate(_AR_NORMAL)
+
+
+def query_terms(query: str) -> list[set[str]]:
+    """'سامسونج A55 256' -> [{'samsung','سامسونج',...}, {'a55'}, {'256'}]: every group must match."""
+    terms = []
+    for tok in _TOKEN.findall(normalize_text(query)):
+        if len(tok) < 2 and not tok.isdigit():
+            continue
+        terms.append(_SYNONYMS.get(tok, {tok}) | {tok})
+    return terms
+
+
+def _has(t: str, alt: str) -> bool:
+    if alt.isdigit():   # numbers are whole numbers: "55" is not the "55" inside "g55c" or "1550"
+        return re.search(r"(?<![0-9a-z])" + alt + r"(?![0-9a-z])", t) is not None
+    return alt in t
+
+
+def matches(title: str, terms: list[set[str]]) -> bool:
+    t = normalize_text(title)
+    return all(any(_has(t, alt) for alt in group) for group in terms)
+
+
+# parts and add-ons that share the name of what they fit ("رف ثلاجة توشيبا", "حامل شاشة 55 بوصة")
+PARTS = re.compile(r"^\W*(?:[a-z]+\s+){0,2}(?:طقم\s+)?(رف|رفوف|طقم رفوف|حامل|ستاند|قاعدة|ريموت|جراب|كفر|غطاء|واقي|اسكرينة|لاصق|فلتر|"
+                   r"قطعة غيار|قطع غيار|كابل|وصلة|شاحن|خرطوم|سلة|درج|جوان|موتور|مروحة تبريد|ترابيزة|تربيزه|طاولة|"
+                   r"mount|bracket|remote|cover|case|filter|shelf|stand|holder)\b", re.I)
+
+
+def is_part(title: str) -> bool:
+    return PARTS.search(normalize_text(title)) is not None
+
+
+PHONE_BRANDS = {"samsung", "apple", "xiaomi", "oppo", "realme", "vivo", "honor", "huawei", "infinix", "tecno",
+                "nokia", "motorola", "poco", "itel", "oneplus", "google", "zte", "nothing"}
+_STORAGE = re.compile(r"\d{2,4}\s*(gb|tb|جيجا|جيجابايت|جيجا بايت|تيرا)", re.I)
+_NOT_PHONE = re.compile(r"ipad|اي باد|اى باد|ايباد|tab\b|تاب\b|تابلت|tablet|watch|ساعة|ساعه|buds|سماع|laptop|لابتوب|"
+                        r"book|كمبيوتر|جراب|كفر|شاحن|كابل|ذراع|حامل|اسكرين|واقي|بطاقة ذاكرة|ميموري|memory|فلاشة|"
+                        r"هارد|ssd|راوتر|router|tv|تلفزيون|شاشة|شاشه|pad\b|باد\b", re.I)
+
+
+def looks_like_brand_phone(brand: str | None, title: str, price: float) -> bool:
+    """A phone a store didn't label: a phone maker's name, a storage size, and none of the other things they make."""
+    return ((brand or "") in PHONE_BRANDS and price >= 1500 and bool(_STORAGE.search(title))
+            and not _NOT_PHONE.search(title))

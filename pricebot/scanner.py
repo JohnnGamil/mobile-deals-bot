@@ -17,7 +17,7 @@ from .config import Config
 from .db import DB
 from .deals import DealInfo, analyze
 from .stores import Product, Store, StoreBlocked, StoreUnavailable
-from .verify import model_key
+from .verify import product_key
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +33,7 @@ class Scanner:
         self.cfg, self.db, self.stores, self.notify = cfg, db, stores, notify
         self.last_run: dict = {}
         self.new_codes: list[dict] = []
+        self.keyword_notify = None   # set by the bot: (chat_id, keyword_row, matches, previous_best)
 
     def store_for_url(self, url: str) -> Store | None:
         return next((s for s in self.stores.values() if s.owns(url)), None)
@@ -54,7 +55,9 @@ class Scanner:
         return base - self.cfg.favorite_bonus if fav else base
 
     def reason_for(self, p: Product, d: DealInfo, min_drop: float, allow_new: bool = True) -> str | None:
-        """Why this phone deserves an alert at this user's level, or None."""
+        """Why this product deserves an alert at this user's level, or None."""
+        if p.category != "mobiles":
+            return self.reason_other(p, d, min_drop)
         thr = self.threshold(min_drop, p)
         star = "⭐ " if (p.brand or "").lower() in self.cfg.favorite_brands else ""
         if d.is_deal(thr):
@@ -70,11 +73,26 @@ class Scanner:
                 return f"{star}🎟️ كوبون خصم"
         return None
 
+    def reason_other(self, p: Product, d: DealInfo, min_drop: float) -> str | None:
+        """Everything that is not a phone: stricter, so a big catalog doesn't flood the chat.
+        Only real drops against our own history, or a verified gap against other stores."""
+        if p.price < self.cfg.other_min_price or d.fake_discount:
+            return None
+        thr = max(min_drop, self.cfg.other_min_drop)
+        label = p.category or "منتج"
+        if d.is_deal(thr):
+            return f"📉 نزول حقيقي في السعر ({label})"
+        if d.vs_others is not None and d.vs_others >= thr + 5 and len(d.others or []) >= 1:
+            return f"🏷️ أرخص من باقي المتاجر بـ {d.vs_others:.0f}% ({label})"
+        return None
+
     async def handle(self, p: Product, d: DealInfo, users, sent_to: dict, allow_new: bool) -> int:
         sent = 0
         for u in users:
             chat = u["chat_id"]
             if p.store not in u["stores"].split(",") or sent_to.get(chat, 0) >= MAX_ALERTS_PER_RUN:
+                continue
+            if p.category != "mobiles" and (u["scope"] if "scope" in u.keys() else "all") != "all":
                 continue
             reason = self.reason_for(p, d, u["min_drop"], allow_new)
             if reason and await self._alert(chat, p, d, reason):
@@ -85,18 +103,37 @@ class Scanner:
         return sent
 
     # ---------- crawling ----------
-    async def _crawl_store(self, store: Store, targets: list[tuple[str, int]]) -> list[Product]:
+    async def _crawl_store(self, store: Store, targets: list[tuple[str, int]],
+                           rotation: list[tuple[str, int]] | None = None, budget: float = 0) -> list[Product]:
+        """The store's fixed targets, then its rotation from the saved cursor until the time budget is used."""
         found: list[Product] = []
-        for target, pages in targets:
+        started = time.time()
+
+        async def one(target: str, pages: int) -> bool:
             if store.blocked:
-                log.info("%s paused (blocked), skipping the rest of its targets", store.label)
-                break
+                return False
             try:
-                found += await store.crawl(target, pages)
+                found.extend(await store.crawl(target, pages))
             except (StoreBlocked, StoreUnavailable):
-                break
+                return False
             except Exception as e:
                 log.warning("crawl %s %s failed: %s", store.name, target, e)
+            return True
+
+        for target, pages in targets:
+            if not await one(target, pages):
+                log.info("%s paused (blocked), skipping the rest of its targets", store.label)
+                return found
+        if rotation and budget:
+            cur_key = f"cursor:{store.name}"
+            i = int(self.db.meta_get(cur_key, "0") or 0) % len(rotation)
+            done = 0
+            while done < len(rotation) and time.time() - started < budget:
+                if not await one(*rotation[i]):
+                    break
+                i, done = (i + 1) % len(rotation), done + 1
+            self.db.meta_set(cur_key, i)
+            log.info("%s: %d rotation targets this run, next starts at %d/%d", store.label, done, i, len(rotation))
         return found
 
     async def refresh_codes(self) -> list[dict]:
@@ -145,19 +182,24 @@ class Scanner:
     async def crawl_all(self) -> dict:
         started = time.time()
         self.new_codes = await self.refresh_codes()
-        per_store: dict[str, list[tuple[str, int]]] = {}
-        for store_name, target, pages in self.cfg.crawl:
-            store = self.stores.get(store_name)
-            if store is None:
+        jobs = []
+        for name, store in self.stores.items():
+            plan = self.cfg.plan.get(name)
+            if plan is None:
                 continue
             gap = getattr(store, "min_interval", 0)
-            if gap and started - float(self.db.meta_get(f"crawled:{store_name}", "0") or 0) < gap:
-                continue   # crawled recently enough
-            per_store.setdefault(store_name, []).append((target, pages))
-        for s in per_store:
-            if getattr(self.stores[s], "min_interval", 0):
-                self.db.meta_set(f"crawled:{s}", started)
-        results = await asyncio.gather(*(self._crawl_store(self.stores[s], t) for s, t in per_store.items()))
+            if gap:
+                if started - float(self.db.meta_get(f"crawled:{name}", "0") or 0) < gap:
+                    continue   # crawled recently enough
+                self.db.meta_set(f"crawled:{name}", started)
+            rotation = list(plan.get("rotate", []))
+            if not store.blocked:
+                try:
+                    rotation += await store.plan()
+                except Exception as e:
+                    log.warning("plan %s failed: %s", name, e)
+            jobs.append(self._crawl_store(store, list(plan.get("always", [])), rotation, self.cfg.store_budget))
+        results = await asyncio.gather(*jobs)
         users = self.db.users()
         # the very first crawl only builds history: no "new item" alerts from an empty database
         warm = self.db.stats()["points"] > 0
@@ -178,13 +220,19 @@ class Scanner:
                         if cap and pct:   # real saving = percent of price, but never above the cap
                             p.coupon_price = round(p.price - min(p.price * int(pct.group(1)) / 100, cap), 2)
                 self.db.record(p)
-                if p.category == "mobiles":
-                    phones.append((p, analyze(self.db, p)))
-        counts["mobiles"] = len(phones)
-        phones.sort(key=lambda x: -(x[1].best_drop if x[1].has_history else x[1].claimed_discount))
+                phones.append((p, analyze(self.db, p)))
+        counts["mobiles"] = sum(1 for p, _ in phones if p.category == "mobiles")
+        fav = self.cfg.favorite_brands
+        phones.sort(key=lambda x: -((x[1].best_drop if x[1].has_history else x[1].claimed_discount)
+                                    + (5 if x[0].category == "mobiles" else 0)
+                                    + (5 if (x[0].brand or "") in fav else 0)))
         sent_to: dict = {}
         for p, d in phones:
             counts["alerts"] += await self.handle(p, d, users, sent_to, warm)
+        counts["alerts"] += await self.scan_keywords(sent_to)
+        if time.time() - float(self.db.meta_get("pruned", "0") or 0) > 86400:
+            self.db.prune()
+            self.db.meta_set("pruned", time.time())
         counts["seconds"] = round(time.time() - started)
         counts["blocked"] = [s.label for s in self.stores.values() if s.blocked]
         self.last_run = {**counts, "at": int(time.time())}
@@ -227,9 +275,10 @@ class Scanner:
                     await self._alert(w["chat_id"], p, d, "👀 منتج بتتابعه سعره نزل")
 
     # ---------- best current phone deals, for /top and digests ----------
-    def _current_phones(self, brand: str | None = None) -> list[Product]:
+    def _current_phones(self, brand: str | None = None, section: str | None = "mobiles",
+                        hours: int = 6) -> list[Product]:
         out = []
-        for r in self.db.recent(int(time.time()) - 6 * 3600, "mobiles"):
+        for r in self.db.recent(int(time.time()) - hours * 3600, section):
             if brand and (r["brand"] or "") != brand:
                 continue
             out.append(Product(store=r["store"], sku=r["sku"], title=r["title"], price=r["last_price"],
@@ -251,9 +300,13 @@ class Scanner:
         cross = max(0.0, d.vs_others or 0.0)
         return round(max(d.best_drop if d.has_history else 0, claimed, coupon, cross), 1)
 
-    def top_deals(self, brand: str | None = None, limit: int = 10) -> list[tuple[Product, DealInfo]]:
+    def top_deals(self, brand: str | None = None, limit: int = 10,
+                  section: str | None = "mobiles") -> list[tuple[Product, DealInfo]]:
         out = []
-        for p in self._current_phones(brand):
+        hours = 6 if section == "mobiles" else 30   # other sections are refreshed by rotation, less often
+        for p in self._current_phones(brand, section, hours):
+            if section != "mobiles" and p.price < self.cfg.other_min_price:
+                continue
             d = analyze(self.db, p)
             score = self.saving_pct(p, d)
             if score > 0:
@@ -261,13 +314,54 @@ class Scanner:
         out.sort(key=lambda x: -x[0])
         result, titles = [], set()
         for _, p, d in out:   # the same phone in several colours shows up once
-            t = (p.store, model_key(p.brand, p.title) or p.title.rsplit("-", 1)[0].strip())
+            t = (p.store, product_key(p.brand, p.title, p.category) or p.title.rsplit("-", 1)[0].strip())
             if t not in titles:
                 titles.add(t)
                 result.append((p, d))
             if len(result) >= limit:
                 break
         return result
+
+    # ---------- keyword watches: "تابعلي ثلاجة توشيبا 18 قدم" ----------
+    def keyword_matches(self, keyword: str, stores: str | None = None) -> list:
+        rows = self.db.search(keyword, max_age=2 * 86400)
+        if stores:
+            allowed = stores.split(",")
+            rows = [r for r in rows if r["store"] in allowed]
+        return rows
+
+    async def scan_keywords(self, sent_to: dict | None = None) -> int:
+        """Tell users when the cheapest product matching their words gets cheaper (or hits their price)."""
+        if self.keyword_notify is None:
+            return 0
+        users = {u["chat_id"]: u for u in self.db.users()}
+        sent = 0
+        for k in self.db.keywords():
+            u = users.get(k["chat_id"])
+            if u is None:
+                continue
+            rows = self.keyword_matches(k["keyword"], u["stores"])
+            if not rows:
+                continue
+            cheapest = rows[0]
+            price = cheapest["last_price"]
+            best, target = k["best"], k["target"]
+            hit_target = target and price <= target and (best is None or best > target)
+            dropped = best is not None and price < best * 0.97
+            if best is None:
+                self.db.set_keyword_best(k["id"], price)
+            elif hit_target or dropped:
+                if self.db.should_alert(k["chat_id"], f"kw:{k['id']}:{cheapest['key']}", price):
+                    try:
+                        await self.keyword_notify(k["chat_id"], k, rows, best)
+                        self.db.mark_alert(k["chat_id"], f"kw:{k['id']}:{cheapest['key']}", price)
+                        sent += 1
+                    except Exception:
+                        log.exception("keyword alert failed")
+                self.db.set_keyword_best(k["id"], price)
+            elif price > best * 1.05:
+                self.db.set_keyword_best(k["id"], price)   # it went back up: the next drop counts again
+        return sent
 
     # ---------- coupons ----------
     def coupon_groups(self) -> dict[tuple[str, str], list[Product]]:

@@ -11,7 +11,7 @@ on:
         default: false
 
 permissions:
-  contents: write            # only for the monthly keep-alive commit below
+  contents: write            # the shared database (data branch) and the keep-alive commit
 
 concurrency:
   group: price-bot           # never two runs at once: they would share one Telegram bot
@@ -62,6 +62,11 @@ jobs:
           RUNNER: cloud
           OWNER_CHAT_ID: ${{ vars.OWNER_CHAT_ID }}
           PYTHONIOENCODING: utf-8
+          STORE_BUDGET: ${{ inputs.force && '120' || '420' }}
+          # one shared database with the laptop, kept on the "data" branch
+          SYNC_REPO: ${{ github.repository }}
+          SYNC_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SYNC_DIR: ${{ runner.temp }}/sync
         run: |
           mkdir -p data
           python -m pricebot.cloud

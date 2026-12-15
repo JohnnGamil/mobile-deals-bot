@@ -69,12 +69,12 @@ class Amazon(Store):
         return len(t) < 20000 and ("bm-verify" in t or "captcha" in t.lower() or "/_sec/" in t)
 
     async def crawl(self, target: str, pages: int) -> list[Product]:
-        """target: a search phrase, e.g. 'هاتف سامسونج جالاكسي'. Keeps phones only."""
+        """target: a search phrase, e.g. 'هاتف سامسونج جالاكسي' or 'قلاية هوائية'."""
         out: list[Product] = []
         for page in range(1, pages + 1):
             html = await self._get(f"{BASE}/s?k={quote_plus(target)}&page={page}&language=ar_AE")
             items = self.parse_search(html)
-            out += [p for p in items if p.category == "mobiles"]
+            out += items
             if len(items) < 10:
                 break
         return out

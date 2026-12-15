@@ -231,6 +231,184 @@ def test_top_and_coupon_groups():
     assert got == [(1, "كوبون من نون: خصم 10%", 1)]
 
 
+def _prod(store, sku, title, price, list_price=None, category=None):
+    return Product(store=store, sku=sku, title=title, price=price, url=f"https://{store}.test/{sku}",
+                   list_price=list_price, category=category)
+
+
+def test_catalog_brand_section_and_key():
+    from pricebot.catalog import normalize_brand, section_for, query_terms, matches
+    from pricebot.verify import generic_key
+    assert normalize_brand("انفنكس") == "infinix" and normalize_brand(None, "Galaxy A55") == "samsung"
+    assert normalize_brand(None, "تكييف شارب 1.5 HP بارد") == "sharp"          # HP here is horsepower
+    assert section_for("ثلاجة توشيبا 18 قدم نوفروست") == "ثلاجات وديب فريزر"
+    assert section_for("شاشة سامسونج 55 بوصة") == "تلفزيونات"
+    assert generic_key("samsung", "شاشة سامسونج 55 بوصة UA55DU7000UXEG") == "samsung|ua55du7000uxeg"
+    assert generic_key("x", "قلاية 2200 وات 9.5 لتر 128GB") is None              # units are not models
+    assert matches("سامسونج جالكسي A55 سعة 256 جيجا", query_terms("samsung a55 256"))
+    assert not matches("سامسونج جالكسي A35", query_terms("samsung a55"))
+
+
+def test_search_and_price_stats():
+    db = DB(":memory:")
+    now = int(time.time())
+    db.record(_prod("jumia", "1", "ثلاجة توشيبا 16 قدم نوفروست GR-RT500", 21000), now - 3 * DAY)
+    db.record(_prod("jumia", "1", "ثلاجة توشيبا 16 قدم نوفروست GR-RT500", 19500), now)
+    db.record(_prod("btech", "b1", "Toshiba Refrigerator 16 ft GR-RT500", 20500), now)
+    db.record(_prod("btech", "b2", "غسالة توشيبا 8 كيلو", 15000), now)
+    rows = db.search("ثلاجه توشيبا")
+    assert [r["store"] for r in rows] == ["jumia", "btech"]              # Arabic finds the English one too, cheapest first
+    assert db.search("toshiba gr-rt500")[0]["last_price"] == 19500
+    st = db.price_stats([r["key"] for r in db.search("توشيبا")], 0)
+    assert st["all_time_low"] == 15000 and st["points"] == 4
+    # same model number on two stores -> cross-store comparison works outside phones too
+    p = _prod("jumia", "1", "ثلاجة توشيبا 16 قدم نوفروست GR-RT500", 19500)
+    d = analyze(db, p)
+    assert d.others and d.others[0][0] == "btech" and d.vs_others > 0
+
+
+def test_other_products_alert_rules():
+    db = DB(":memory:")
+    cfg = Config()
+    cfg.channel_id = ""
+    sent = []
+
+    async def notify(chat, p, d, reason):
+        sent.append((p.title, reason))
+    sc = Scanner(cfg, db, {}, notify)
+    db.ensure_user(1)
+    now = int(time.time())
+    fridge = "ثلاجة توشيبا 16 قدم GR-RT500"
+    for i, price in enumerate([20000, 20000, 20000]):
+        db.record(_prod("jumia", "f", fridge, price), now - (4 - i) * DAY)
+    cheap = "جراب موبايل سيليكون"
+    for i in range(3):
+        db.record(_prod("jumia", "c", cheap, 300), now - (4 - i) * DAY)
+
+    async def run():
+        users = db.users()
+        for title, sku, price in [(fridge, "f", 17000), (cheap, "c", 100)]:
+            p = _prod("jumia", sku, title, price)
+            db.record(p)
+            await sc.handle(p, analyze(db, p), users, {}, True)
+    asyncio.run(run())
+    assert len(sent) == 0                                   # fridge -15% < 25%, case is too cheap
+    db.con.execute("DELETE FROM prices WHERE key='jumia:f' AND price=17000")
+
+    async def run2():
+        p = _prod("jumia", "f", fridge, 14000)
+        db.record(p)
+        await sc.handle(p, analyze(db, p), db.users(), {}, True)
+    asyncio.run(run2())
+    assert len(sent) == 1 and "ثلاجات" in sent[0][1]
+    db.set_user(1, scope="mobiles")
+    db.con.execute("DELETE FROM alerts")
+
+    async def run3():
+        p = _prod("jumia", "f", fridge, 13000)
+        db.record(p)
+        await sc.handle(p, analyze(db, p), db.users(), {}, True)
+    asyncio.run(run3())
+    assert len(sent) == 1                                   # this user wants phones only now
+
+
+def test_keyword_watch():
+    db = DB(":memory:")
+    sc = Scanner(Config(), db, {}, None)
+    got = []
+
+    async def kw_notify(chat, k, rows, prev):
+        got.append((k["keyword"], rows[0]["last_price"], prev))
+    sc.keyword_notify = kw_notify
+    db.ensure_user(5)
+    db.record(_prod("jumia", "t1", "شاشة سامسونج 55 بوصة UA55DU7000", 20000))
+    db.add_keyword(5, "شاشة سامسونج 55", None, None)
+    asyncio.run(sc.scan_keywords())
+    assert got == [] and db.keywords(5)[0]["best"] == 20000      # first look just remembers the price
+    db.record(_prod("btech", "t2", "Samsung 55 inch TV UA55DU7000 شاشة سامسونج", 18500))
+    asyncio.run(sc.scan_keywords())
+    assert got == [("شاشة سامسونج 55", 18500, 20000)]
+    asyncio.run(sc.scan_keywords())
+    assert len(got) == 1                                          # nothing new
+    db.add_keyword(5, "شاشة سامسونج 55", 18000, 18500)
+    db.record(_prod("jumia", "t1", "شاشة سامسونج 55 بوصة UA55DU7000", 17900))
+    asyncio.run(sc.scan_keywords())
+    assert got[-1][1] == 17900                                    # hit the target
+
+
+def test_rotation_cursor_and_budget():
+    db = DB(":memory:")
+    cfg = Config()
+    calls = []
+
+    class Rot(Store):
+        name, label = "jumia", "Rot"
+        def __init__(self):
+            super().__init__(None)
+        def owns(self, url):
+            return False
+        async def crawl(self, target, pages):
+            calls.append(target)
+            return []
+    sc = Scanner(cfg, db, {}, None)
+    rot = [(f"/c|{i}", 1) for i in range(5)]
+
+    async def run(budget):
+        return await sc._crawl_store(Rot(), [("/always", 1)], rot, budget)
+    asyncio.run(run(100))
+    assert calls == ["/always"] + [t for t, _ in rot]            # big budget: whole rotation once
+    calls.clear()
+    db.meta_set("cursor:jumia", 3)
+    asyncio.run(run(1e-9))                                       # tiny budget: at least one step
+    assert calls[0] == "/always" and calls[1:2] in ([], ["/c|3"])
+
+
+def test_merge_two_copies():
+    import tempfile
+    from pricebot import sync
+    with tempfile.TemporaryDirectory() as tmp:
+        a, b = DB(os.path.join(tmp, "a.db")), DB(os.path.join(tmp, "b.db"))
+        now = int(time.time())
+        a.record(_prod("jumia", "1", "ثلاجة", 100), now - 100)
+        b.record(_prod("jumia", "1", "ثلاجة", 90), now)           # newer on b
+        b.record(_prod("btech", "2", "غسالة", 50), now)
+        a.ensure_user(1); b.ensure_user(1)
+        b.set_user(1, min_drop=35)                                 # changed on b
+        a.add_keyword(1, "شاشة", None, None)
+        b.add_keyword(1, "شاشة", None, None)
+        time.sleep(1.1)
+        b.remove_keyword(1, "شاشة")                               # deleted on b
+        b.con.commit()
+        b.con.close()
+        sync.merge_into(a, os.path.join(tmp, "b.db"))
+        assert a.product("jumia:1")["last_price"] == 90
+        assert a.product("btech:2") is not None
+        assert len(a.history("jumia:1", 0)) == 2
+        assert a.user(1)["min_drop"] == 35
+        assert a.keywords(1) == []
+        sync.merge_into(a, os.path.join(tmp, "b.db"))             # merging twice changes nothing
+        assert len(a.history("jumia:1", 0)) == 2
+        a.con.close()
+
+
+def test_model_key_variants():
+    from pricebot.catalog import normalize_brand
+    from pricebot.verify import model_key
+    same = [("سامسونج جالاكسي A17  - 8 جيجابايت / 256 جيجابايت / أزرق فاتح", "Samsung Galaxy A17 8GB RAM 256GB", "samsung|a17|256"),
+            ("ابل ايفون 18 برو ماكس  - 512GB / Black", "Apple iPhone 18 Pro Max 512GB", "apple|iphone18promax|512"),
+            ("شاومي بوكو C95 برو - 6GB / 128GB / Black", "Xiaomi Poco C95 Pro 6/128 Black", "xiaomi|c95pro|128"),
+            ("ريدمي 17 5G  - 6 جيجا بايت / 256 جيجا بايت", "Xiaomi Redmi 17 5G 6GB 256GB", "xiaomi|redmi175g|256"),
+            ("سامسونج جالاكسي S26 FE - 5G - 8 جيجا بايت / 256 جيجا بايت", "Samsung Galaxy S26 FE 5G 256GB", "samsung|s26fe|256"),
+            ("شاومي ريدمي نوت 17 برو بلس 5G 512 جيجا", "Xiaomi Redmi Note 17 Pro+ 5G 512GB", "xiaomi|redminote17proplus5g|512"),
+            ("انفنكس هوت 60 برو 256 جيجا", "Infinix Hot 60 Pro 256GB", "infinix|hot60pro|256"),
+            ("Samsung Galaxy S26 Ultra 1TB", "سامسونج جالاكسي S26 الترا 1 تيرا", "samsung|s26ultra|1024")]
+    for a, b, key in same:
+        assert model_key(normalize_brand(None, a), a) == key == model_key(normalize_brand(None, b), b), (a, b)
+    assert model_key("samsung", "Samsung Galaxy S26 256GB") == "samsung|s26|256"   # not the FE / Ultra
+    assert model_key("samsung", "Galaxy A17 5G 256GB") != model_key("samsung", "Galaxy A17 4G 256GB")
+    assert model_key("honor", "HONOR 600 5G 12+256 مع سماعات x7e") == "honor|honor6005g|256"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
