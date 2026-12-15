@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import html
+import re
 import time
 
 from .deals import DAY, DealInfo
@@ -102,25 +103,45 @@ STORE_HOME = {"amazon": "https://www.amazon.eg", "noon": "https://www.noon.com/e
               "jumia": "https://www.jumia.com.eg"}
 
 
+_CAP = re.compile(r"(?:max(?:imum)?\s+discount\s+(?:of\s+)?(?:EGP|LE)?\s*|(?:حتى|بحد أقصى|حد أقصى)\s*)([\d,]+)\s*(?:جنيه|ج\.?م|EGP|LE)?", re.I)
+
+
+def code_cap(details: str) -> float | None:
+    """Biggest saving a code allows, when the description says it ('حتى 50 جنيه', 'Max discount EGP 750')."""
+    m = _CAP.search(details or "")
+    if not m:
+        return None
+    v = float(m.group(1).replace(",", ""))
+    return v if v >= 5 else None   # 'حتى 10%' style matches are percents, not money
+
+
+def _code_rank(c) -> tuple:
+    cap = code_cap(c["details"])
+    return (cap is None, -(cap or 0))
+
+
 # what a code really took off when tried in a real cart (Dec 2026)
 TRIED = {"OM30": "اتجرب على موبايل بـ 9,199: خصم 25 ج.م بس 👎"}
 
 
 def codes_text(codes, title: str = "🎟️ <b>أكواد الخصم الشغالة دلوقتي</b>") -> str:
-    lines = [title, "(دوس على الكود عشان تنسخه)", ""]
-    for c in codes:
+    lines = [title, "(دوس على الكود عشان تنسخه — مترتبين من أكبر خصم حقيقي)", ""]
+    for c in sorted(codes, key=_code_rank):
         home = STORE_HOME.get(c["store"], "")
         name = STORE_LABELS.get(c["store"], c["store"])
         store = f'<a href="{home}">{name}</a>' if home else name
         lines.append(f"🏪 <b>{store}</b> — الكود: <code>{html.escape(c['code'])}</code>")
         if c["details"]:
             lines.append(f"    {html.escape(c['details'][:200])}")
+        cap = code_cap(c["details"])
         if c["code"] in TRIED:
             lines.append(f"    🧪 {TRIED[c['code']]}")
-        elif "max" not in (c["details"] or "").lower():
+        elif cap:
+            lines.append(f"    💰 أقصى توفير: <b>{egp(int(cap))}</b>")
+        else:
             lines.append("    ⚠️ الحد الأقصى للخصم مش مكتوب، جربه في السلة قبل ما تعتمد عليه.")
         lines.append("")
-    lines.append("\n⚠️ الأكواد دي من موقع Pricena: اتأكد من شروطها في صفحة الدفع قبل ما تكمّل.")
+    lines.append("\n⚠️ الأكواد دي جاية من مواقع كوبونات (Pricena وcodezmart وcode-khasem). اتأكد من الخصم في صفحة الدفع قبل ما تكمّل. أكواد البنوك محتاجة كارت البنك ده.")
     return "\n".join(lines)
 
 

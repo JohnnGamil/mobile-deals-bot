@@ -21,6 +21,7 @@ from .db import ALL_STORES, DB
 from .deals import DAY, DealInfo
 from .messages import HELP, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text
 from .scanner import Scanner
+from .stores.couponsites import CouponSites
 from .stores import STORE_LABELS, Amazon, Jumia, Noon, Phones7, Product, StoreBlocked, StoreUnavailable
 
 log = logging.getLogger(__name__)
@@ -38,6 +39,7 @@ class PriceBot:
             "jumia": Jumia(self.http, cfg.bot_contact),
             "noon": Noon(self.http, cfg.bot_contact),
             "phones7": Phones7(self.http, cfg.bot_contact),
+            "couponsites": CouponSites(self.http, cfg.bot_contact),
         }
         self.app = Application.builder().token(cfg.bot_token).post_init(self._set_menu).build()
         self.scanner = Scanner(cfg, self.db, self.stores, self.send_deal)

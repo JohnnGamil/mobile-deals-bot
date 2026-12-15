@@ -102,16 +102,26 @@ class Scanner:
     async def refresh_codes(self) -> list[dict]:
         """Read the discount codes page once per crawl; returns codes seen for the first time."""
         from .stores.feeds import fetch_codes
+        found: list[dict] = []
         noon = self.stores.get("noon")
-        if noon is None or noon.blocked:
+        if noon is not None and not noon.blocked:
+            try:
+                found += await fetch_codes(noon)          # Pricena: bank codes with caps (home internet only)
+            except Exception as e:
+                log.warning("pricena codes failed: %s", e)
+        sites = self.stores.get("couponsites")
+        last = float(self.db.meta_get("crawled:couponsites", "0") or 0)
+        if sites is not None and time.time() - last > 3 * 3600:   # coupon sites change slowly
+            try:
+                found += await sites.codes()
+                self.db.meta_set("crawled:couponsites", time.time())
+            except Exception as e:
+                log.warning("coupon sites failed: %s", e)
+        if not found:
             return []
-        try:
-            had_codes = bool(self.db.codes(max_age=10**9))
-            new = self.db.save_codes(await fetch_codes(noon))
-            return new if had_codes else []   # first run: just remember them, no flood
-        except Exception as e:
-            log.warning("discount codes failed: %s", e)
-            return []
+        had_codes = bool(self.db.codes(max_age=10**9))
+        new = self.db.save_codes(found)
+        return new if had_codes else []   # first run: just remember them, no flood
 
     def code_info(self, store: str, coupon_text: str):
         """-> (code, max discount in EGP or None) for the current code matching this coupon."""
@@ -119,8 +129,8 @@ class Scanner:
         m = re.search(r"(\d+)\s*%", coupon_text or "")
         for c in self.db.codes():
             if c["store"] == store and (m is None or re.search(rf"\b{m.group(1)}\s*%", c["details"])):
-                cap = re.search(r"max(?:imum)?\s+discount\s+(?:of\s+)?(?:EGP|LE)?\s*([\d,]+)", c["details"], re.I)
-                return c["code"], (float(cap.group(1).replace(",", "")) if cap else None)
+                from .messages import code_cap
+                return c["code"], code_cap(c["details"])
         return None, None
 
     def code_for(self, store: str, coupon_text: str) -> str | None:
