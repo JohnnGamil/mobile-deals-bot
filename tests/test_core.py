@@ -918,6 +918,43 @@ def test_twob_listing_learns_more_pages():
     assert t._last[SECTIONS[0]] == 8 and len(asyncio.run(t.plan())) >= 8
 
 
+def test_night_alerts_wait_for_the_morning():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from pricebot.bot import PriceBot
+    sent = []
+
+    class FakeTg:
+        async def send_message(self, chat, text, **kw):
+            sent.append((chat, text))
+
+        async def send_photo(self, chat, photo, **kw):
+            sent.append((chat, kw.get("caption")))
+
+    b = PriceBot.__new__(PriceBot)
+    b.db = DB(":memory:")
+    b.app = type("A", (), {"bot": FakeTg()})()
+    b.stores = {"btech": Store(None)}
+    b.db.ensure_user(5)
+    p = _prod("btech", "w1", "غسالة توشيبا 8 كيلو", 9000)
+    b.db.record(p)
+    d = analyze(b.db, p)
+    PriceBot.is_night = staticmethod(lambda now=None: True)
+    try:
+        asyncio.run(b.send_deal(5, p, d, "📉 نزول حقيقي"))
+        assert sent == [] and b.db.con.execute("SELECT COUNT(*) FROM held").fetchone()[0] == 1
+        b.db.set_user(5, night=0)
+        asyncio.run(b.send_deal(5, p, d, "📉 نزول حقيقي"))
+        assert len(sent) == 1                       # night mode off: straight away
+    finally:
+        PriceBot.is_night = staticmethod(lambda now=None: (now or datetime.now(ZoneInfo("Africa/Cairo"))).hour < 8)
+    sent.clear()
+    b.db.record(_prod("btech", "w1", "غسالة توشيبا 8 كيلو", 9900))   # went back up by morning
+    assert asyncio.run(b.morning_digest()) == 1
+    assert "صباح الخير" in sent[0][1] and "رجع غلي" in sent[0][1]
+    assert b.db.con.execute("SELECT COUNT(*) FROM held").fetchone()[0] == 0
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

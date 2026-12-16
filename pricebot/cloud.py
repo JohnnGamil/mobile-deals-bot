@@ -128,6 +128,8 @@ async def main() -> None:
             meta_set(bot.db, "last_watch", time.time())
 
         today = datetime.now(CAIRO)
+        if not quiet and today.hour >= 8:
+            await bot.morning_digest()        # alerts held overnight (none: nothing is sent)
         if not quiet and today.hour >= 20 and meta_get(bot.db, "digest_day") != today.strftime("%Y-%m-%d"):
             await bot.daily_digest(None)
             meta_set(bot.db, "digest_day", today.strftime("%Y-%m-%d"))

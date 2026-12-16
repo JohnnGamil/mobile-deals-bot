@@ -68,7 +68,17 @@ class PriceBot:
              Btn("📈 تاريخ السعر", callback_data=f"hist:{p.key}")],
         ])
 
+    @staticmethod
+    def is_night(now=None) -> bool:
+        from datetime import datetime
+        return (now or datetime.now(ZoneInfo("Africa/Cairo"))).hour < 8
+
     async def send_deal(self, chat_id, p: Product, d: DealInfo, reason: str = "") -> None:
+        if isinstance(chat_id, int) and chat_id > 0 and self.is_night():
+            u = self.db.con.execute("SELECT night FROM users WHERE chat_id=?", (chat_id,)).fetchone()
+            if u is not None and (u["night"] is None or u["night"]):
+                self.db.hold(chat_id, p.key, p.best_price, reason)    # sent with the morning summary
+                return
         row = self.db.con.execute("SELECT key, model_key FROM products WHERE key=?", (p.key,)).fetchone()
         verdict = self.db.price_verdict(self.db.model_keys(row), p.price) if row else None
         text = deal_text(p, d, reason, verdict)
@@ -91,6 +101,7 @@ class PriceBot:
         a.add_handler(CommandHandler("top", self.cmd_top))
         a.add_handler(CommandHandler("week", self.cmd_week))
         a.add_handler(CommandHandler("new", self.cmd_new))
+        a.add_handler(CommandHandler("night", self.cmd_night))
         a.add_handler(CommandHandler("compare", self.cmd_compare))
         a.add_handler(CommandHandler("coupons", self.cmd_coupons))
         a.add_handler(CommandHandler("status", self.cmd_status))
@@ -111,6 +122,7 @@ class PriceBot:
         a.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self.on_text))
         jq = a.job_queue
         jq.run_repeating(self.heartbeat, 300, first=5, name="heartbeat")
+        jq.run_daily(self.morning_digest, dtime(8, 0, tzinfo=ZoneInfo("Africa/Cairo")), name="morning")
         jq.run_daily(self.daily_digest, dtime(20, 0, tzinfo=ZoneInfo("Africa/Cairo")), name="daily")
         jq.run_daily(self.weekly_report, dtime(20, 5, tzinfo=ZoneInfo("Africa/Cairo")), days=(5,), name="weekly")
         jq.run_repeating(self.crawl_job, self.cfg.crawl_minutes * 60, first=15,
@@ -207,6 +219,7 @@ class PriceBot:
             BotCommand("price", "اعرف سعر أي حاجة (أو اكتب اسمها على طول)"),
             BotCommand("week", "ملخص الأسبوع: أكبر تخفيضات حقيقية واللي غلي"),
             BotCommand("new", "موبايلات جديدة نزلت السوق"),
+            BotCommand("night", "التنبيهات بالليل: تستنى للصبح ولا فورًا"),
             BotCommand("compare", "قارن حاجتين: /compare S26 FE و A57"),
             BotCommand("watch", "تابعلي منتج: /watch ثلاجة توشيبا 15000"),
             BotCommand("list", "اللي بتتابعه"),
@@ -414,6 +427,45 @@ class PriceBot:
                 except Exception:
                     log.exception("launch alert failed for %s", u["chat_id"])
         return sent
+
+    async def morning_digest(self, c=None) -> int:
+        """☀️ the alerts held overnight, in one message, each with its price now (and a note if the deal ended)."""
+        sent = 0
+        for chat, rows in self.db.take_held().items():
+            seen, lines = set(), []
+            for r in rows:
+                if r["key"] in seen:
+                    continue
+                seen.add(r["key"])
+                now_p = r["coupon_price"] or r["last_price"]
+                ended = now_p > r["held_price"] * 1.03
+                lines.append(f'{len(lines) + 1}. <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 70))}</a>\n'
+                             f'    {html.escape(r["reason"] or "")}\n'
+                             f'    💰 <b>{now_p:,.0f} ج.م</b> في {STORE_LABELS.get(r["store"], r["store"])}'
+                             + (f" ⚠️ رجع غلي (كان {r['held_price']:,.0f})" if ended else ""))
+                if len(lines) >= 12:
+                    break
+            if not lines:
+                continue
+            more = len({r["key"] for r in rows}) - len(lines)
+            text = ("☀️ <b>صباح الخير! دي العروض اللي ظهرت وانت نايم</b>\n\n" + "\n\n".join(lines)
+                    + (f"\n\n… و{more} كمان" if more > 0 else "")
+                    + "\n\n🌙 التنبيهات بالليل بتستنى للصبح. عايزها فورًا؟ /night")
+            try:
+                await self.app.bot.send_message(chat, text, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+                sent += 1
+            except Exception:
+                log.exception("morning digest failed for %s", chat)
+        return sent
+
+    def night_kb(self, chat: int) -> Kb:
+        on = self.db.ensure_user(chat)["night"]
+        on = 1 if on is None else on
+        return Kb([[Btn(("✅ " if on else "") + "🌙 استنى للصبح (من 12 بالليل لـ 8)", callback_data="nt:1")],
+                   [Btn(("✅ " if not on else "") + "⚡ ابعت فورًا حتى بالليل", callback_data="nt:0")]])
+
+    async def cmd_night(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
+        await u.message.reply_text("التنبيهات اللي بتظهر بالليل تعمل فيها إيه؟", reply_markup=self.night_kb(u.effective_chat.id))
 
     async def weekly_report(self, c=None, force_chat: int | None = None) -> int:
         """Friday evening: the week's real drops, rises and cheapest store. Once a week (laptop or cloud)."""
@@ -933,6 +985,11 @@ class PriceBot:
                 return
             words, rows = self._add_keyword(chat, query, None)
             await q.answer("✅ هبعتلك كل ما أرخص واحدة ترخص")
+        elif action == "nt":
+            self.db.ensure_user(chat)
+            self.db.set_user(chat, night=int(arg))
+            await q.answer("تمام ✅")
+            await q.edit_message_reply_markup(self.night_kb(chat))
         elif action == "sc":
             self.db.ensure_user(chat)
             self.db.set_user(chat, scope=arg)

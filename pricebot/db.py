@@ -80,6 +80,9 @@ class DB:
         ucols = {r["name"] for r in self.con.execute("PRAGMA table_info(users)")}
         if "scope" not in ucols:
             self.con.execute("ALTER TABLE users ADD COLUMN scope TEXT DEFAULT 'all'")   # 'all' or 'mobiles'
+        if "night" not in ucols:      # 1: alerts between midnight and 8 AM wait for the morning
+            self.con.execute("ALTER TABLE users ADD COLUMN night INTEGER DEFAULT 1")
+        self.con.execute("CREATE TABLE IF NOT EXISTS held (chat_id INTEGER, key TEXT, price REAL, reason TEXT, ts INTEGER)")
         if "changed" not in ucols:
             self.con.execute("ALTER TABLE users ADD COLUMN changed INTEGER DEFAULT 0")  # settings changed at
         # stores added later are switched on for everyone who had the original three
@@ -561,6 +564,24 @@ class DB:
             (int(time.time()) - max_age,)).fetchall()
 
     # ---------- users ----------
+    # ---------- alerts held overnight ----------
+    def hold(self, chat_id: int, key: str, price: float, reason: str) -> None:
+        self.con.execute("INSERT INTO held(chat_id, key, price, reason, ts) VALUES(?,?,?,?,?)",
+                         (chat_id, key, price, reason, int(time.time())))
+        self.con.commit()
+
+    def take_held(self) -> dict[int, list[sqlite3.Row]]:
+        """Every held alert, by chat, with the product as it is now; the table is emptied."""
+        rows = self.con.execute(
+            """SELECT h.chat_id, h.price AS held_price, h.reason, h.ts AS held_at, p.* FROM held h
+               JOIN products p ON p.key = h.key ORDER BY h.ts""").fetchall()
+        self.con.execute("DELETE FROM held")
+        self.con.commit()
+        out: dict[int, list] = {}
+        for r in rows:
+            out.setdefault(r["chat_id"], []).append(r)
+        return out
+
     def ensure_user(self, chat_id: int) -> sqlite3.Row:
         self.con.execute(
             "INSERT OR IGNORE INTO users(chat_id, joined) VALUES(?,?)", (chat_id, int(time.time()))
@@ -576,7 +597,7 @@ class DB:
 
     def set_user(self, chat_id: int, **fields) -> None:
         for k, v in fields.items():
-            assert k in {"stores", "min_drop", "paused", "scope"}
+            assert k in {"stores", "min_drop", "paused", "scope", "night"}
             self.con.execute(f"UPDATE users SET {k}=?, changed=? WHERE chat_id=?", (v, int(time.time()), chat_id))
         self.con.commit()
 
