@@ -24,7 +24,7 @@ from . import installments
 from .db import ALL_STORES, DB
 from .deals import DAY, DealInfo
 from .catalog import short_title, SECTION_NAMES, find_section, normalize_brand
-from .messages import (monthly_text, installment_map_text, HELP, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text,
+from .messages import (market_text, monthly_text, installment_map_text, HELP, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text,
                        keyword_alert_text, price_text, budget_text)
 from .scanner import Scanner
 from .stores.couponsites import CouponSites
@@ -107,6 +107,7 @@ class PriceBot:
         a.add_handler(CommandHandler("night", self.cmd_night))
         a.add_handler(CommandHandler("bank", self.cmd_bank))
         a.add_handler(CommandHandler("taqseet", self.cmd_taqseet))
+        a.add_handler(CommandHandler("index", self.cmd_index))
         a.add_handler(CommandHandler("compare", self.cmd_compare))
         a.add_handler(CommandHandler("coupons", self.cmd_coupons))
         a.add_handler(CommandHandler("status", self.cmd_status))
@@ -225,6 +226,7 @@ class PriceBot:
             BotCommand("week", "ملخص الأسبوع: أكبر تخفيضات حقيقية واللي غلي"),
             BotCommand("new", "موبايلات جديدة نزلت السوق"),
             BotCommand("night", "التنبيهات بالليل: تستنى للصبح ولا فورًا"),
+            BotCommand("index", "مؤشر أسعار الموبايلات: غليت ولا رخصت، وحسب الماركة"),
             BotCommand("taqseet", "خريطة التقسيط: أقوى موبايل بكل مبلغ في الشهر بدون فوايد"),
             BotCommand("bank", "بنكك: عشان أقولك تقسط بكارتك لحد كام شهر بدون فوايد"),
             BotCommand("compare", "قارن حاجتين: /compare S26 FE و A57"),
@@ -617,6 +619,18 @@ class PriceBot:
                          + ("النهارده" if days == 0 else f"من {days} يوم"))
         await u.effective_message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML,
                                              disable_web_page_preview=True)
+
+    async def cmd_index(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
+        from . import market
+        idx = await asyncio.to_thread(market.index, self.db)
+        text = market_text(idx)
+        png = await asyncio.to_thread(market.index_chart, idx["series"]) if idx["series"] else None
+        if png and len(text) <= 1024:
+            await u.message.reply_photo(png, caption=text, parse_mode=ParseMode.HTML)
+            return
+        if png:
+            await u.message.reply_photo(png)
+        await u.message.reply_text(text, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
     async def cmd_taqseet(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         user = self.db.ensure_user(u.effective_chat.id)

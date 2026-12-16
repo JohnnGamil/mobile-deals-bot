@@ -298,6 +298,36 @@ def budget_text(budget, section: str | None, models: list[dict], limit: int = 10
     return "\n".join(lines)
 
 
+def market_text(idx: dict, limit: int = 4) -> str:
+    """/index: did phone prices go up or down, by brand, and the biggest movers."""
+    if not idx["windows"]:
+        return "📊 لسه مفيش تاريخ أسعار كفاية عشان أحسب المؤشر، جرب بعد يوم."
+    lines = ["📊 <b>مؤشر أسعار الموبايلات في مصر</b>",
+             "(كل موبايل بنتابعه مقارن بسعره هو نفسه في نفس المتجر، مش متوسط عام)", ""]
+    for label, days, median, mean, n, up, down in idx["windows"]:
+        arrow = "🔺" if mean > 0.05 else ("🔻" if mean < -0.05 else "➖")
+        word = "غليت" if mean > 0.05 else ("رخصت" if mean < -0.05 else "ثابتة تقريبًا")
+        lines.append(f"{arrow} <b>{label}</b>: الأسعار {word} ({mean:+.2f}%) · "
+                     f"{down:,} نزل · {up:,} زاد · من {n:,} عرض")
+    if idx["brands"]:
+        lines += ["", f"🏷️ <b>حسب الماركة</b> ({idx['windows'][-1][0]}):"]
+        for b, ch, n in idx["brands"]:
+            arrow = "🔺" if ch > 0.05 else ("🔻" if ch < -0.05 else "➖")
+            lines.append(f"   {arrow} {html.escape(b.title())}: {ch:+.2f}% ({n} عرض)")
+    downs = [m for m in idx["movers"] if m[2] < m[1]][:limit]
+    ups = [m for m in reversed(idx["movers"]) if m[2] > m[1]][:limit]
+    for title, group in (("💚 <b>أكتر حاجات نزلت</b>", downs), ("🔴 <b>أكتر حاجات غليت</b>", ups)):
+        if group:
+            lines += ["", title]
+            for r, old, new in group:
+                lines.append(f'   • <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 50))}</a> '
+                             f'{egp(old)} ← <b>{egp(new)}</b> ({(new / old - 1) * 100:+.0f}%) · '
+                             f'{STORE_LABELS.get(r["store"], r["store"])}')
+    if idx["since"] and time.time() - idx["since"] < 7 * 86400:
+        lines += ["", "ℹ️ البوت بيسجل الأسعار من أيام قليلة، فالأسبوع والشهر هيظهروا لوحدهم أول ما يبقى فيه تاريخ كفاية."]
+    return "\n".join(lines)
+
+
 def installment_map_text(tiers, bank: str | None = None) -> str:
     """/taqseet: the strongest phone you can split at 0% for each monthly amount."""
     card = f" بكارتك <b>{html.escape(bank)}</b>" if bank else ""
@@ -379,6 +409,7 @@ HELP = """أهلاً بيك في بوت العروض 🛒
 🏦 /bank ← اختار بنك كارتك، وأقولك جنب كل عرض تقسيط بكارتك لحد كام شهر بدون فوايد
 📅 <code>موبايل قسطه 2000 في الشهر</code> ← أقوى موبايلات تقسطها بدون فوايد بالمبلغ ده في الشهر
 🗺️ /taqseet ← خريطة التقسيط: أقوى موبايل تقسطه بدون فوايد بكل مبلغ في الشهر
+📊 /index ← مؤشر أسعار الموبايلات: السوق بيغلى ولا بيرخص، وحسب كل ماركة، وأكتر حاجات نزلت وغليت
 🔍 في أي شات اكتب <code>@MobileDealsEG_bot A26</code> وابعت السعر لصاحبك
 🔔 ابعت لينك منتج خلصان وهقولك أول ما يرجع
 🎟️ /coupons ← أكواد الخصم الشغالة (مترتبة من الأكبر)

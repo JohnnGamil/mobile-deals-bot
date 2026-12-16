@@ -1197,6 +1197,26 @@ def test_installment_map():
     assert [m["months"] for m in nbe[7000]] == [6]        # 36000 over 6 months on that card
 
 
+def test_market_index():
+    from pricebot import market
+    from pricebot.messages import market_text
+    db = DB(":memory:")
+    now = int(time.time())
+    for i in range(40):
+        brand = "Samsung" if i % 2 else "Xiaomi"
+        old = 10000 + i * 100
+        new = old * (0.9 if brand == "Xiaomi" else 1.0)          # Xiaomi got 10% cheaper, Samsung didn't move
+        db.record(_prod("jumia", f"s{i}", f"{brand} Phone Model{i} 128GB", old, category="mobiles"), now - 2 * DAY)
+        db.record(_prod("jumia", f"s{i}", f"{brand} Phone Model{i} 128GB", new, category="mobiles"), now - 3600)
+    db.record(_prod("jumia", "new", "Xiaomi Brand New 128GB", 500, category="mobiles"), now - 3600)   # new: not counted
+    idx = market.index(db, now=now)
+    label, days, median, mean, n, up, down = idx["windows"][0]
+    assert days == 1 and n == 40 and down == 20 and up == 0 and abs(mean + 5) < 0.01
+    brands = dict((b, ch) for b, ch, _ in idx["brands"])
+    assert abs(brands["xiaomi"] + 10) < 0.01 and abs(brands["samsung"]) < 0.01
+    assert "رخصت" in market_text(idx) and len(idx["series"]) >= 3
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
