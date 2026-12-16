@@ -45,7 +45,7 @@ _VARIANT = re.compile(r"^[\s\-]*(pro\s*xl|pro\s*fold|pro\s*max|pro\s*\+|pro\s+pl
 def _ascii_names(t: str) -> str:
     for a, b in _AR_WORDS:
         t = t.replace(a, b)
-    return t
+    return re.sub(r"(\d)\s*سي(?![\u0600-\u06ff])", r"\1c", t)     # "ريدمي 15 سي" = Redmi 15C
 
 
 def model_key(brand: str | None, title: str) -> str | None:

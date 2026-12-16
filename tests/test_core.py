@@ -821,6 +821,19 @@ def test_short_title_drops_filler():
     assert long.endswith("…") and len(long) <= 41 and not long[:-1].endswith(" ")
 
 
+def test_bigger_storage_tip_and_arabic_c_suffix():
+    from pricebot.verify import model_key
+    assert model_key("xiaomi", "شاومي ريدمي 15 سي 256GB") == "xiaomi|redmi15c|256"
+    db = DB(":memory:")
+    for st, sku, t, pr in (("jumia", "1", "Samsung Galaxy A57 128GB", 20000), ("btech", "2", "Samsung Galaxy A57 256GB", 21000),
+                           ("jumia", "3", "Samsung Galaxy A57 512GB", 30000), ("jumia", "4", "Samsung Galaxy A57 Pro 256GB", 20500)):
+        db.record(_prod(st, sku, t, pr, category="mobiles"))
+    row = db.product("jumia:1") or db.con.execute("SELECT * FROM products WHERE sku='1'").fetchone()
+    tip = db.storage_tip(row)
+    assert tip and tip["size"] == 256 and tip["extra"] == 1000 and tip["row"]["store"] == "btech"
+    assert db.storage_tip(row, ["jumia"]) is None          # only the 512 there, and that's 50% more
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

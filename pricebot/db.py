@@ -10,7 +10,7 @@ import time
 from .stores import Product
 
 ALL_STORES = "amazon,jumia,noon,btech,dream2000,vodafone,alsheikh"
-KEYS_VERSION = "12"
+KEYS_VERSION = "13"
 KEEP_DAYS = 120    # price history kept
 GONE_DAYS = 21     # a non-phone product not seen this long is gone from the store (full rotation takes ~3 days)   # bump when brand / section / model-key rules change: stored products get recomputed
 
@@ -424,6 +424,29 @@ class DB:
         out = [{"base": base, "first": first[base], "stores": sorted(g["stores"]), "row": g["low"]}
                for base, g in groups.items() if first[base] >= since and len(g["stores"]) >= min_stores]
         return sorted(out, key=lambda x: -x["first"])
+
+    def storage_tip(self, row, stores: list[str] | None = None, max_extra: float = 0.10) -> dict | None:
+        """The next bigger storage of the same phone, when it costs at most `max_extra` more than this one."""
+        mk = row["model_key"] or ""
+        parts = mk.split("|")
+        if row["category"] != "mobiles" or len(parts) < 3 or not parts[2].isdigit() or parts[2] == "0":
+            return None
+        size, price = int(parts[2]), row["last_price"]
+        suffix = "|".join(parts[3:])
+        best = None
+        for r in self.con.execute(
+                "SELECT * FROM products WHERE model_key LIKE ? AND last_seen>=? AND last_price>0",
+                (f"{parts[0]}|{parts[1]}|%", int(time.time()) - 3 * 86400)):
+            p2 = r["model_key"].split("|")
+            if len(p2) < 3 or not p2[2].isdigit() or int(p2[2]) <= size or "|".join(p2[3:]) != suffix:
+                continue
+            if stores and r["store"] not in stores:
+                continue
+            if best is None or (int(p2[2]), r["last_price"]) < (int(best["model_key"].split("|")[2]), best["last_price"]):
+                best = r
+        if best is None or best["last_price"] > price * (1 + max_extra):
+            return None
+        return {"row": best, "size": int(best["model_key"].split("|")[2]), "extra": best["last_price"] - price}
 
     def model_keys(self, row) -> list[str]:
         """Every listing of the same model (any store) when its model is known, else just this one."""

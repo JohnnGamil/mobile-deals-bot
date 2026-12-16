@@ -772,6 +772,13 @@ class PriceBot:
                  [Btn(f"🛒 أرخص واحد ({STORE_LABELS.get(rows[0]['store'], rows[0]['store'])})", url=rows[0]["url"])]])
         verdict = self.db.price_verdict(self.db.model_keys(rows[0]), rows[0]["last_price"])
         text = price_text(query, rows, stats, stats30, verdict=verdict)
+        tip = self.db.storage_tip(rows[0], user["stores"].split(","))
+        if tip:
+            size = f"{tip['size'] // 1024}TB" if tip["size"] >= 1024 else f"{tip['size']}GB"
+            extra = (f"وأرخص بـ {-tip['extra']:,.0f} ج.م" if tip["extra"] < -1 else "بنفس السعر"
+                     if tip["extra"] <= 1 else f"بفرق {tip['extra']:,.0f} ج.م بس")
+            text += (f'\n\n💡 نسخة الـ <b>{size}</b> {extra}: <a href="{html.escape(tip["row"]["url"])}">'
+                     f'{tip["row"]["last_price"]:,.0f} ج.م في {STORE_LABELS.get(tip["row"]["store"], tip["row"]["store"])}</a>')
         if fixed:
             text = f"🤔 قصدك: <b>{html.escape(fixed)}</b>؟\n\n" + text
         await u.message.reply_text(text, parse_mode=ParseMode.HTML,
