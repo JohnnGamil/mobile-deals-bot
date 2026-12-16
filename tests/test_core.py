@@ -1717,6 +1717,13 @@ def test_old_cheapest_price_is_refreshed_from_its_page():
         row = db.product(old.key)
         assert row["last_price"] == 10447 and now - row["last_seen"] < 60     # same row, fresh, real price
         assert db.stale_best_offers(now=time.time()) == []
+        # a Shopify store's whole catalogue comes from products.json: its pages are never opened (429s)
+        db.record(_prod("kimo", "k1", "Samsung Galaxy A26 8/256 GB", 11000, category="mobiles"), time.time() - 20 * 3600)
+        db.record(_prod("twob", "b3", "Samsung Galaxy A26 8/256 GB", 11500, category="mobiles"), time.time() - 600)
+        class Never(Fake):
+            async def fetch(self, u): raise AssertionError("opened a Shopify page")
+        sc.stores = {"kimo": Never()}
+        assert asyncio.run(sc.refresh_stale_best()) == []
         db.con.close()
 
 

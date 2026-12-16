@@ -418,12 +418,18 @@ class Scanner:
         log.info("crawl done: %s", self.last_run)
         return self.last_run
 
+    # Shopify stores: the whole catalogue comes from products.json every crawl, and their pages rate-limit
+    # (Kimo answered 429 to a refresh right after its crawl); noon/phones7 pages are never fetched
+    NO_PAGE_REFRESH = frozenset({"kimo", "tradeline", "dream2000", "alsheikh", "noon", "phones7"})
+
     async def refresh_stale_best(self, per_store: int = 6) -> list[Product]:
         """Open the product page of each cheapest-of-its-model offer the crawl didn't reach for 6+ hours (a few
         per store per crawl, at the store's usual pace), so an old price never shows as today's cheapest."""
         by_store: dict[str, list] = {}
         for r in self.db.stale_best_offers():
             store = self.stores.get(r["store"])
+            if r["store"] in self.NO_PAGE_REFRESH:
+                continue
             if store is None or store.blocked or not store.owns(r["url"]):
                 continue                     # e.g. an Amazon price read from Pricena: no page of our own to open
             cap = 2 if r["store"] == "amazon" else per_store     # Amazon pauses the bot easily: just a couple
@@ -432,9 +438,11 @@ class Scanner:
 
         async def one_store(name: str, rows) -> list[Product]:
             store, out = self.stores[name], []
-            for r in rows:
+            for n, r in enumerate(rows):
                 if store.blocked:
                     break
+                if n:
+                    await asyncio.sleep(getattr(store, "SHOPIFY_GAP", 0) or 4.0)   # the store's own pace
                 try:
                     p = await store.fetch(r["url"])
                 except Exception as e:
@@ -455,7 +463,7 @@ class Scanner:
         done = await asyncio.gather(*(one_store(n, rows) for n, rows in by_store.items()))
         got = [p for ps in done for p in ps]
         if by_store:
-            log.info("refreshed %d old cheapest prices (%s)", sum(map(len, by_store.values())),
+            log.info("refreshed %d of %d old cheapest prices (%s)", len(got), sum(map(len, by_store.values())),
                      ", ".join(f"{n} {len(v)}" for n, v in by_store.items()))
         return got
 
