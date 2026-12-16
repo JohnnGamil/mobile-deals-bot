@@ -57,6 +57,9 @@ async def _gh(*args: str, timeout: float = 30) -> object:
     return json.loads(out or b"null")
 
 
+RECHECK_S = 10
+
+
 def run_is_answering(jobs: list[dict]) -> bool:
     """Could this (unfinished) cloud run be polling Telegram now or in a moment?"""
     if not jobs:
@@ -90,7 +93,12 @@ async def cloud_is_answering() -> bool | None:
                 continue
             jobs = await _gh(f"repos/{repo}/actions/runs/{run['id']}/jobs")
             if run_is_answering((jobs or {}).get("jobs", [])):
-                return True
+                # a run that just started looks like this for a second or two (its laptop check done, its
+                # stand-by step not started yet): ask again before handing Telegram over for nothing
+                await asyncio.sleep(RECHECK_S)
+                jobs = await _gh(f"repos/{repo}/actions/runs/{run['id']}/jobs")
+                if run_is_answering((jobs or {}).get("jobs", [])):
+                    return True
         return False
     except Exception as e:
         log.info("handoff: can't ask GitHub about cloud runs (%s)", e)

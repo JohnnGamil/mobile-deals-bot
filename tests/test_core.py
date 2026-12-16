@@ -1723,6 +1723,24 @@ def test_arabic_model_letters_in_search():
     assert not matches("Samsung Galaxy S26 Ultra", query_terms("اس 25"))
 
 
+def test_handoff_rechecks_a_run_that_just_started():
+    import asyncio
+    from pricebot import handoff
+    started = [{"status": "in_progress", "steps": [{"name": handoff.CHECK_STEP, "status": "completed", "conclusion": "success"},
+                                                     {"name": handoff.STANDBY_STEP, "status": "pending", "conclusion": None}]}]
+    standing_by = [{"status": "in_progress", "steps": [{"name": handoff.CHECK_STEP, "status": "completed", "conclusion": "success"},
+                                                         {"name": handoff.STANDBY_STEP, "status": "in_progress", "conclusion": None}]}]
+    answers = iter([{"workflow_runs": [{"id": 1, "status": "in_progress"}]}, {"jobs": started}, {"jobs": standing_by}])
+    async def fake_gh(path): return next(answers)
+    old = (handoff._gh, handoff.RECHECK_S)
+    handoff._gh, handoff.RECHECK_S = fake_gh, 0
+    try:
+        os.environ.setdefault("SYNC_REPO", "x/y")
+        assert asyncio.run(handoff.cloud_is_answering()) is False      # it was only about to stand by
+    finally:
+        handoff._gh, handoff.RECHECK_S = old
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
