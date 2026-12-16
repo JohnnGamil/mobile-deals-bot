@@ -1593,6 +1593,8 @@ def test_xiaomi_note_is_redmi_note():
     a = model_key("xiaomi", "شاومي نوت 17 برو بشريحتين اتصال، 256 جيجابايت، 12 جيجا رام، شبكة الجيل الخامس - سماوي")
     b = model_key("xiaomi", "Xiaomi Redmi Note 17 Pro 5G 12/256 GB")
     assert a == b == "xiaomi|redminote17pro5g|256", (a, b)
+    assert model_key("xiaomi", "Xiaomi Redmi Note 17 Pro Max 12/256GB") == model_key("xiaomi", "Redmi Note 17 Pro Max 5G 256GB")
+    assert model_key("xiaomi", "Redmi Note 17 Pro 8/256GB") != model_key("xiaomi", "Redmi Note 17 Pro 5G 8/256GB")  # Pro has a 4G
 
 
 def test_shopify_stores_share_one_gate():

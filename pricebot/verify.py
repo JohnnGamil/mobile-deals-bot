@@ -83,7 +83,9 @@ def model_key(brand: str | None, title: str) -> str | None:
     one_version = b in ("apple", "google") or model.startswith(("fold", "flip", "pixel", "iphone")) or \
         (b == "samsung" and not re.match(r"(a[01]\d|m[01]\d|f[01]\d)(?!\d)", model))   # Samsung: only A0x/A1x/M1x/F1x have 4G+5G
     if not one_version and _FIVE_G.search(t) and not model.endswith("5g"):
-        model += "5g"   # the 4G and 5G versions of one model are different phones at different prices
+        model += "5g"
+    elif b == "xiaomi" and re.fullmatch(r"redminote\d+(promax|proplus)", model):
+        model += "5g"   # the Redmi Note Pro Max / Pro+ come only as 5G: a title without "5G" is the same phone   # the 4G and 5G versions of one model are different phones at different prices
     return f"{brand.lower()}|{model}|{storage}"
 
 
