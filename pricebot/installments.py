@@ -150,7 +150,8 @@ def _months_word(n: int) -> str:
 COMMON = (3, 6, 9, 12, 18, 24, 30, 36)
 
 
-BANKS = ("CIB", "بنك مصر", "البنك الأهلي", "الإمارات دبي الوطني", "QNB", "أبوظبي التجاري")
+BANKS = ("CIB", "بنك مصر", "البنك الأهلي", "الإمارات دبي الوطني", "QNB", "أبوظبي التجاري", "أبوظبي الإسلامي",
+         "بنك الكويت الوطني", "بنك قناة السويس")
 
 
 def bank_months(plan, bank: str | None) -> int | None:
@@ -181,7 +182,7 @@ def line(plan, price: float, short: bool = False, where: str | None = None, bank
     others = [m for m in opts if m != months and m in COMMON][-4:]
     per = providers_of(plan)
     if per:
-        text += "\n    لحد كام شهر حسب البنك: " + " · ".join(f"{n} {m}" for n, m in per[:5])
+        text += "\n    لحد كام شهر حسب البنك أو الشركة: " + " · ".join(f"{n} {m}" for n, m in per[:5])
     if mine:
         text += f"\n    🏦 بكارتك {bank}: لحد <b>{_months_word(mine)}</b> = <b>{price / mine:,.0f} ج.م</b> في الشهر"
     elif bank and per:

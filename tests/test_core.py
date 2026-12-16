@@ -998,7 +998,7 @@ def test_interest_free_installments():
     vf = I.best([("بنك مصر", 18), ("CIB", 18), ("الإمارات دبي الوطني", 24), ("CIB", 6)])
     assert vf[:3] == ("الإمارات دبي الوطني", 24, (6, 18, 24)) and dict(vf[3])["CIB"] == 18
     assert I.decode(I.encode(vf)) == vf
-    assert "حسب البنك: الإمارات دبي الوطني 24 · CIB 18 · بنك مصر 18" in I.line(vf, 51000)
+    assert "حسب البنك أو الشركة: الإمارات دبي الوطني 24 · CIB 18 · بنك مصر 18" in I.line(vf, 51000)
     assert I.mobilaty_plan("تقسيط بنك مصر (0% رسوم شراء، 0% فوائد) — 6 شهور, تقسيط بنك مصر (0% رسوم شراء، 0% فوائد) — 12 شهر") == ("بنك مصر", 12, (6, 12), ())
     assert I.decode(I.encode(("أورنج", 24, (6, 12, 18, 24)))) == ("أورنج", 24, (6, 12, 18, 24), ())
     assert I.decode("بنك مصر|12") == ("بنك مصر", 12, (12,), ())            # plans saved before the lengths list
@@ -1104,6 +1104,19 @@ def test_my_bank_installments():
     db.ensure_user(5)
     db.set_user(5, bank="CIB")
     assert db.user(5)["bank"] == "CIB"
+
+
+def test_orange_banks():
+    from pricebot import installments as I
+    from pricebot.stores.orange import zero_lengths, _plan
+    data = {"PremierInstallments": [{"Title": "Orange Taqseet", "Durations": [{"Months": 24, "AdminFees": 0, "Interest": 0}]}],
+            "BankInstallments": [{"Title": "CIB", "Durations": [{"Months": 18, "AdminFees": 0, "Interest": 0}]},
+                                 {"Title": "National Bank of Egypt", "Durations": [{"Months": 6, "AdminFees": 0, "Interest": 0},
+                                                                                   {"Months": 12, "AdminFees": 5, "Interest": 0}]}]}
+    L = zero_lengths(data)
+    assert sorted(L) == [6, 18, 24] and dict(L.per) == {"تقسيط أورنج": 24, "CIB": 18, "البنك الأهلي": 6}
+    plan = I.decode(I.encode(_plan({"InstallmentPrice": {"Price": 2125, "Month": 24}}, 51000, L)))
+    assert plan[0] == "تقسيط أورنج" and I.bank_months(plan, "CIB") == 18 and I.bank_months(plan, "البنك الأهلي") == 6
 
 
 if __name__ == "__main__":

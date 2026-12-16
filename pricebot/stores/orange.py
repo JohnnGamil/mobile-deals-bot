@@ -42,21 +42,40 @@ def _plan(item: dict, price: float, lengths=()) -> tuple | None:
     except (TypeError, ValueError):
         return None
     if monthly and months and installments.adds_up(monthly, months, price):
-        return ("أورنج", months, tuple(sorted({m for m in lengths if m <= months} | {months})))
+        per = tuple((n, min(m, months)) for n, m in getattr(lengths, "per", ()))
+        name = "، ".join([n for n, m in per if m == months][:3]) or "أورنج"
+        return (name, months, tuple(sorted({m for m in lengths if m <= months} | {months})), per)
     return None
 
 
-def zero_lengths(data: dict) -> set[int]:
+_PROVIDERS = {"orange taqseet": "تقسيط أورنج", "cib": "CIB", "national bank of egypt": "البنك الأهلي",
+              "nbk": "بنك الكويت الوطني", "banque misr": "بنك مصر", "adib": "أبوظبي الإسلامي",
+              "kfh": "بيت التمويل الكويتي", "bank nxt": "بنك نكست", "emirates nbd": "الإمارات دبي الوطني",
+              "suez canal bank": "بنك قناة السويس", "valu": "فاليو", "tru": "ترو", "forsa": "فرصة", "seven": "Seven",
+              "klivvr": "كليفر", "halan": "حالًا", "souhoola": "سهولة", "qnb": "QNB", "adcb": "أبوظبي التجاري"}
+
+
+class Lengths(set):
+    """The shop's interest-free lengths, with each bank's / company's longest one in .per."""
+    per: tuple = ()
+
+
+def zero_lengths(data: dict) -> Lengths:
     """Installments/GetProductDetailsInstallments: every length some provider offers with 0 fees and 0 interest."""
-    out = set()
+    out, longest = Lengths(), {}
     for group in (data or {}).values():
         for prov in group if isinstance(group, list) else []:
+            title = (prov.get("Title") or "").strip()
+            name = _PROVIDERS.get(title.lower(), title) or "أورنج"
             for d in prov.get("Durations") or []:
                 try:
                     if float(d.get("AdminFees") or 0) == 0 and float(d.get("Interest") or 0) == 0:
-                        out.add(int(d.get("Months")))
+                        m = int(d.get("Months"))
+                        out.add(m)
+                        longest[name] = max(longest.get(name, 0), m)
                 except (TypeError, ValueError):
                     continue
+    out.per = tuple(sorted(longest.items(), key=lambda x: (-x[1], x[0])))
     return out
 
 
@@ -79,7 +98,7 @@ class Orange(Store):
         self._pages = 19
         self._phone_cursor = 0
         self._read_all = False
-        self._lengths: tuple[float, set[int]] = (0.0, set())
+        self._lengths: tuple[float, set[int]] = (0.0, Lengths())
 
     async def lengths(self) -> set[int]:
         """The shop's interest-free lengths, read at most every 6 hours."""
@@ -89,7 +108,7 @@ class Orange(Store):
                 data = json.loads(await self._get(f"{API}/Installments/GetProductDetailsInstallments"))
                 got = zero_lengths(data.get("Data") or {})
             except Exception:
-                got = got or set()
+                got = got or Lengths()
             self._lengths = (time.time(), got)
         return got
 
