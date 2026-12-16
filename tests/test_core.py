@@ -1808,6 +1808,26 @@ def test_price_reply_says_when_a_price_is_old():
     assert seen_ago({}, now) == ""
 
 
+def test_a_drop_that_is_going_back_up_is_no_deal():
+    import tempfile
+    from pricebot.deals import analyze
+    with tempfile.TemporaryDirectory() as tmp:
+        db = DB(os.path.join(tmp, "t.db"))
+        now = int(time.time())
+        p = _prod("jumia", "x7d", "Honor X7d 5G 8/256 GB", 30000, category="mobiles")
+        for h in (60, 50, 40, 30):
+            db.record(_prod("jumia", "x7d", "Honor X7d 5G 8/256 GB", 30000, category="mobiles"), now - h * 3600)
+        db.record(_prod("jumia", "x7d", "Honor X7d 5G 8/256 GB", 18155, category="mobiles"), now - 20 * 3600)
+        rising = _prod("jumia", "x7d", "Honor X7d 5G 8/256 GB", 18399, category="mobiles")
+        db.record(rising, now)
+        d = analyze(db, rising, now)
+        assert d.drop_vs_avg == 0 and d.best_drop < 5                       # was "-33%" against the 30,000 days
+        low = _prod("jumia", "x7d", "Honor X7d 5G 8/256 GB", 18000, category="mobiles")
+        db.record(low, now + 60)
+        assert analyze(db, low, now + 60).drop_vs_avg > 25                   # a new low still counts
+        db.con.close()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

@@ -107,6 +107,9 @@ def analyze(db: DB, p: Product, now: int | None = None) -> DealInfo:
         points=len(past) if span >= MIN_SPAN else min(len(past), MIN_POINTS - 1),
     )
     info.drop_vs_avg = max(0.0, pct(info.avg30, p.price))
+    recent = [r["price"] for r in past if r["ts"] >= now - 2 * DAY]
+    if recent and p.price > min(recent) * 1.005:
+        info.drop_vs_avg = 0.0     # it fell earlier and is going back up now: that drop isn't today's deal
     info.drop_vs_prev = max(0.0, pct(info.prev, p.price))
     info.is_all_time_low = info.all_time_low is not None and p.best_price < info.all_time_low
     if p.coupon_price and p.coupon_price < p.price:
