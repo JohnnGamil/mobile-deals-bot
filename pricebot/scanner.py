@@ -496,10 +496,19 @@ class Scanner:
 
     # ---------- best current phone deals, for /top and digests ----------
     def _current_phones(self, brand: str | None = None, section: str | None = "mobiles",
-                        hours: int = 6) -> list[Product]:
+                        hours: int = 6, only_possible_deals: bool = False) -> list[Product]:
         out = []
+        moved = None
+        if only_possible_deals:
+            # a deal needs a price that moved, a "was" price, a coupon, or the same product elsewhere; one query
+            # finds the listings whose price changed, so the other ~20,000 skip the analysis entirely
+            moved = {k for (k,) in self.db.con.execute("SELECT key FROM prices GROUP BY key HAVING COUNT(*)>1")}
         for r in self.db.recent(int(time.time()) - hours * 3600, section):
             if brand and (r["brand"] or "") != brand:
+                continue
+            if moved is not None and r["key"] not in moved and not r["model_key"] and not r["peers"] \
+                    and not (r["last_list_price"] and r["last_list_price"] > r["last_price"]) \
+                    and not (r["coupon_price"] and r["coupon_price"] < r["last_price"]) and not r["coupon"]:
                 continue
             out.append(Product(store=r["store"], sku=r["sku"], title=r["title"], price=r["last_price"],
                                url=r["url"], list_price=r["last_list_price"], image=r["image"],
@@ -549,7 +558,7 @@ class Scanner:
                   section: str | None = "mobiles") -> list[tuple[Product, DealInfo]]:
         out = []
         hours = 6 if section == "mobiles" else 30   # other sections are refreshed by rotation, less often
-        for p in self._current_phones(brand, section, hours):
+        for p in self._current_phones(brand, section, hours, only_possible_deals=section is None):
             if section != "mobiles" and p.price < self.cfg.other_min_price:
                 continue
             d = analyze(self.db, p)
