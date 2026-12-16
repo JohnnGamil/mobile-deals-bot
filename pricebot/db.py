@@ -818,6 +818,13 @@ class DB:
 
     OUT_OF_STOCK_AGE = 3 * DAY_S
 
+    def model_market(self, model_key: str, max_age: float = 2 * DAY_S) -> dict | None:
+        """{'stores', 'low', 'high'} of a phone model's current offers, or None."""
+        r = self.con.execute("SELECT COUNT(DISTINCT store), MIN(last_price), MAX(last_price) FROM products "
+                             "WHERE model_key=? AND oos_at IS NULL AND last_seen>?",
+                             (model_key, time.time() - max_age)).fetchone()
+        return {"stores": r[0], "low": r[1], "high": r[2]} if r and r[0] else None
+
     def stale_best_offers(self, older_than: float = 6 * 3600, window: float = 2 * DAY_S,
                           now: float | None = None) -> list:
         """Phone offers that are the cheapest of their model (what the app and /price show first) but that the

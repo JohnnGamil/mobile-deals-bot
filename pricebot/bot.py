@@ -25,7 +25,7 @@ from . import installments
 from .db import ALL_STORES, DB
 from .deals import DAY, DealInfo
 from .catalog import short_title, SECTION_NAMES, find_section, normalize_brand
-from .messages import (trending_text, weekly_market_text, fake_text, ranking_text, installment_digest_text, market_text, monthly_text, installment_map_text, HELP, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text,
+from .messages import (seen_ago, trending_text, weekly_market_text, fake_text, ranking_text, installment_digest_text, market_text, monthly_text, installment_map_text, HELP, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text,
                        keyword_alert_text, price_text, budget_text)
 from .scanner import Scanner
 from .stores.couponsites import CouponSites
@@ -295,12 +295,25 @@ class PriceBot:
                 continue
             seen.add(ident)
             tax = {"paid": " · 🧾✅ مدفوع الضريبة", "unpaid": " · 🧾❌ مش مدفوع الضريبة"}.get(r["tax"] or "", "")
+            market = self.db.model_market(r["model_key"]) if r["model_key"] else None
+            where = ""
+            if market and market["stores"] > 1:
+                where = ("✅ أرخص سعر في " if r["last_price"] <= market["low"] else
+                         f"⚠️ في أرخص منه بـ {egp(market['low'])}، من ") + \
+                        f"{market['stores']} متاجر (أغلاهم {egp(market['high'])})\n"
             text = (f'🛒 <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 150))}</a>\n'
-                    f"💰 <b>{egp(r['last_price'])}</b> في {label}{tax}\n"
+                    f"💰 <b>{egp(r['last_price'])}</b> في {label}{tax}{seen_ago(r)}\n{where}"
                     f"🤖 من @{(self.app.bot.username or 'MobileDealsEG_bot')}")
+            kb = None
+            if self.cfg.webapp_url:
+                from . import webpublish
+                # the model key's words ("samsung a57 256") find it in the app; a store's long title would not
+                find = " ".join(w for w in (r["model_key"] or "").split("|")[1:3] if w and w != "0") or words
+                kb = Kb([[Btn("📱 كل الأسعار", url=webpublish.link(self.cfg.webapp_url, find))]])
             results.append(InlineQueryResultArticle(
-                id=str(len(results)), title=f"{egp(r['last_price'])} · {label}",
-                description=short_title(r["title"], 100), thumbnail_url=r["image"] or None,
+                id=str(len(results)), title=f"{egp(r['last_price'])} · {label}"
+                + (" · ✅ الأرخص" if market and market["stores"] > 1 and r["last_price"] <= market["low"] else ""),
+                description=short_title(r["title"], 100), thumbnail_url=r["image"] or None, reply_markup=kb,
                 input_message_content=InputTextMessageContent(text, parse_mode=ParseMode.HTML)))
             if len(results) >= 10:
                 break
