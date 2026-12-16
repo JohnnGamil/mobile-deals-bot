@@ -342,7 +342,7 @@ def ranking_text(rank: dict, fakes: list[tuple] | None = None) -> str:
         mark = medals[n] if n < 3 else f"{n + 1}."
         line = (f"{mark} <b>{STORE_LABELS.get(store, store)}</b>: الأرخص في {share:.0f}% من موبايلاته "
                 f"({wins + ties} من {carried})، وفي المتوسط أغلى من أرخص سعر بـ {gap:.1f}%")
-        if store in fake and fake[store][1]:
+        if store in fake and fake[store][0]:
             line += f" · 🎭 {fake[store][0] / fake[store][1] * 100:.0f}% من خصوماته الكبيرة وهمية"
         lines.append(line)
     lines += ["", "💡 ده متوسط: لموبايل معين اكتب اسمه وأنا أقولك أرخص متجر ليه بالظبط."]
