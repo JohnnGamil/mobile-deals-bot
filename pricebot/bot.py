@@ -181,7 +181,7 @@ class PriceBot:
             self.db.add_watch(chat, p.key, target)
             self.db.meta_set(f"oos:{p.key}", "1")
             msg = [f"😕 <b>{html.escape(short_title(p.title, 150))}</b>",
-                   f"خلصان دلوقتي على {store.label} (سعره هناك {egp(p.price)})",
+                   f"خلصان دلوقتي على {store.label}" + (f" (سعره هناك {egp(p.price)})" if p.price else ""),
                    "🔔 هتابعهولك وأول ما يرجع متاح هبعتلك على طول."]
             row = self.db.product(p.key)
             others = []

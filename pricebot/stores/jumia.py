@@ -95,6 +95,11 @@ class Jumia(Store):
 
     async def fetch(self, url: str) -> Product | None:
         html = await self._get(url)
+        if "oos=1" in getattr(self, "last_url", "") and "oos=1" not in url:
+            # Jumia sends a sold-out product's page to its category ("?oos=1"): the listing is gone for now
+            slug = url.split("?")[0].rstrip("/").split("/")[-1].rsplit(".", 1)[0]
+            return Product(store=self.name, sku=slug.split("-")[-1], title=slug.rsplit("-", 1)[0].replace("-", " "),
+                           price=0.0, url=url.split("?")[0], in_stock=False)
         soup = BeautifulSoup(html, PARSER)
         title = soup.select_one("h1")
         prc = soup.select_one("span.-b.-ltr.-tal.-fs24, .-fs24.-b")

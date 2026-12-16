@@ -137,6 +137,7 @@ class Store:
             if self.on_block:
                 self.on_block(self.blocked_until, self.block_streak)
             raise StoreBlocked(self.label)
+        self.last_url = str(getattr(r, "url", url))   # where the store sent us (a sold-out page may redirect)
         if self.block_streak and r.status_code < 400:      # it answers again: back to the short pause
             self.block_streak = 0
             if self.on_block:

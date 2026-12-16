@@ -1902,6 +1902,18 @@ def test_price_text_names_ram_when_stores_differ():
     assert "رام 4)" not in same
 
 
+def test_jumia_sold_out_redirect():
+    import asyncio
+    from pricebot.stores.jumia import Jumia
+    j = Jumia.__new__(Jumia)
+    async def get(url, extra_headers=None):
+        j.last_url = "https://www.jumia.com.eg/ar/android-phones/?oos=1"
+        return "<html>a category page</html>"
+    j._get = get
+    p = asyncio.run(j.fetch("https://www.jumia.com.eg/ar/xiaomi-redmi-note-15-5g-256gb8gb-purple-134147172.html"))
+    assert p is not None and not p.in_stock and p.sku == "134147172" and p.store == "jumia"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
