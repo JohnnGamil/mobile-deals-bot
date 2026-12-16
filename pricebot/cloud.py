@@ -52,7 +52,7 @@ async def pump_updates(bot, seconds: float) -> int:
         left = deadline - time.time()
         try:
             updates = await app.bot.get_updates(offset=offset or None, timeout=int(max(0, min(25, left))),
-                                                allowed_updates=["message", "callback_query"])
+                                                allowed_updates=["message", "callback_query", "inline_query"])
         except Conflict:
             # someone else (the laptop) is polling: it has the bot, stop asking for this run
             log.warning("get_updates: another copy is answering Telegram; not polling for the rest of this run")

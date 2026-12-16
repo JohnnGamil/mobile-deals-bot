@@ -100,6 +100,8 @@ class PriceBot:
         a.add_handler(CommandHandler("health", self.cmd_health))
         a.add_error_handler(self.on_error)
         a.add_handler(CallbackQueryHandler(self.on_button))
+        from telegram.ext import InlineQueryHandler
+        a.add_handler(InlineQueryHandler(self.on_inline))
         a.add_handler(MessageHandler(filters.TEXT & filters.Regex(URL_RE) & ~filters.COMMAND, self.on_link))
         a.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self.on_text))
         jq = a.job_queue
@@ -205,6 +207,39 @@ class PriceBot:
             BotCommand("pause", "وقف التنبيهات"),
             BotCommand("resume", "شغّل التنبيهات"),
         ])
+
+    # ---------- @bot search from any chat ----------
+    async def on_inline(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
+        """'@MobileDealsEG_bot S26 FE' in any chat: the cheapest offers, one tap to send one."""
+        from telegram import InlineQueryResultArticle, InputTextMessageContent
+        q = u.inline_query
+        words = (q.query or "").strip()
+        if len(words) < 2:
+            await q.answer([], cache_time=5, is_personal=False)
+            return
+        rows = [r for r in self.db.search(words) if r["last_price"]][:40]
+        if not rows:
+            fixed = self.db.corrected(words)
+            if fixed:
+                rows = self.db.search(fixed)[:40]
+        results, seen = [], set()
+        for r in sorted(rows, key=lambda r: r["last_price"]):
+            label = STORE_LABELS.get(r["store"], r["store"])
+            ident = (r["store"], r["model_key"] or r["title"][:45], r["last_price"])
+            if ident in seen:
+                continue
+            seen.add(ident)
+            tax = {"paid": " · 🧾✅ مدفوع الضريبة", "unpaid": " · 🧾❌ مش مدفوع الضريبة"}.get(r["tax"] or "", "")
+            text = (f'🛒 <a href="{html.escape(r["url"])}">{html.escape(r["title"][:150])}</a>\n'
+                    f"💰 <b>{egp(r['last_price'])}</b> في {label}{tax}\n"
+                    f"🤖 من @{(self.app.bot.username or 'MobileDealsEG_bot')}")
+            results.append(InlineQueryResultArticle(
+                id=str(len(results)), title=f"{egp(r['last_price'])} · {label}",
+                description=r["title"][:100], thumbnail_url=r["image"] or None,
+                input_message_content=InputTextMessageContent(text, parse_mode=ParseMode.HTML)))
+            if len(results) >= 10:
+                break
+        await q.answer(results, cache_time=300, is_personal=False)
 
     # ---------- price history ----------
     async def send_history(self, chat: int, key: str) -> None:
