@@ -289,10 +289,16 @@ function renderList() {
   searchProducts(q);
   if (!items.length && q.trim().length >= 2) { $("#list").innerHTML = ""; return; }
   $("#list").innerHTML = items.length ? items.map((m, i) => {
-    const best = m.o[0], plan = m.o.map(o => cardMonths(decode(o.i), bank)).reduce((a, b) => Math.max(a, b), 0);
+    const best = m.o[0];
+    // the longest 0% plan for your card and where it is: often NOT the cheapest store at the top
+    const inst = m.o.map(o => ({o, mo: cardMonths(decode(o.i), bank)})).filter(x => x.mo)
+      .sort((a, b) => b.mo - a.mo || a.o.p - b.o.p)[0];
+    const plan = inst ? inst.mo : 0;
+    const where = inst ? (inst.o === best ? " (في نفس المتجر الأرخص)"
+      : ` في <bdi>${esc(LABEL[inst.o.s] || inst.o.s)}</bdi> بـ ${fmt(inst.o.p)} (${fmt(inst.o.p / inst.mo)} في الشهر)`) : "";
     return `<article class="card model" data-i="${D.models.indexOf(m)}" tabindex="0">
       <div class="top"><h3>${esc(m.t)}</h3><span class="price">${fmt(best.p)} <small>ج.م</small></span></div>
-      <div class="sub">${m.o.length > 1 ? `في ${m.o.length} متاجر · أغلاهم بـ ${fmt(m.o.at(-1).p)}` : "في متجر واحد"}${plan ? ` · 💳 ${bank ? `بكارت ${esc(bank)} ` : ""}لحد ${monthsWord(plan)} بدون فوايد` : (bank && m.o.some(o => o.i) ? ` · 💳 مفيش تقسيط بدون فوايد بكارت ${esc(bank)}` : "")}</div>
+      <div class="sub">${m.o.length > 1 ? `في ${m.o.length} متاجر · أغلاهم بـ ${fmt(m.o.at(-1).p)}` : "في متجر واحد"}${plan ? `<br>💳 ${bank ? `بكارت ${esc(bank)} ` : ""}لحد ${monthsWord(plan)} بدون فوايد${where}` : (bank && m.o.some(o => o.i) ? ` · 💳 مفيش تقسيط بدون فوايد بكارت ${esc(bank)}` : "")}</div>
       ${m.o.length > 1 ? ladder(m.o) : ""}<div class="more"></div></article>`;
   }).join("") : `<p class="empty">مفيش موبايل بالاسم ده في آخر يومين. جرّب اسم أقصر، زي A57 أو S26.</p>`;
 }
