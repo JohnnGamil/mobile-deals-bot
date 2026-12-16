@@ -43,6 +43,7 @@
   .chips { display: flex; gap: 6px; overflow-x: auto; padding: 8px 0 0; scrollbar-width: none; }
   .chips button { flex: none; border: 1px solid var(--line); background: transparent; border-radius: 999px;
                   padding: 4px 12px; font-size: 13px; color: var(--hint); cursor: pointer; }
+  .sortchip { border-style: dashed !important; }
   .chips button[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
 
   main { padding: 0 16px; }
@@ -151,6 +152,13 @@
   <div class="search">
     <input id="q" type="search" placeholder="ابحث عن موبايل أو أي منتج: S26، ثلاجة، لابتوب…" autocomplete="off">
     <div class="chips" id="brands"></div>
+    <div class="chips" id="budget">
+      <button data-k="0-10000" aria-pressed="false">أقل من 10 آلاف</button>
+      <button data-k="10000-20000" aria-pressed="false">10 – 20 ألف</button>
+      <button data-k="20000-40000" aria-pressed="false">20 – 40 ألف</button>
+      <button data-k="40000-" aria-pressed="false">أكتر من 40 ألف</button>
+      <button data-sort="1" class="sortchip">↕️ <span id="sortname">الأشهر</span></button>
+    </div>
     <label class="mycard">💳 بنك كارتك <select id="bank2"><option value="">أي بنك أو شركة</option></select></label>
   </div>
   <main id="list"></main>
@@ -317,11 +325,17 @@ function sinceSaved(m) {
   return d < 0 ? `<div class="since v-low">⭐ نزل ${fmt(-d)} ج.م من ساعة ما حفظته (${when})</div>`
                : `<div class="since v-high">⭐ زاد ${fmt(d)} ج.م من ساعة ما حفظته (${when})</div>`;
 }
-let onlyFavs = false;
+let onlyFavs = false, budget = "", sortBy = 0;
+const SORTS = ["الأشهر", "الأرخص الأول", "أكبر فرق بين المتاجر"];
 function renderList() {
   const q = $("#q").value, bank = localStorage.bank || "";
   const fv = favs();
-  const items = D.models.filter(m => (!onlyFavs || fv[m.id]) && (!brand || m.b === brand) && matches(m, q)).slice(0, 60);
+  const [lo, hi] = budget ? budget.split("-").map(x => +x || 0) : [0, 0];
+  const inBudget = m => !budget || (m.o[0].p >= lo && (!hi || m.o[0].p < hi));
+  let items = D.models.filter(m => (!onlyFavs || fv[m.id]) && (!brand || m.b === brand) && inBudget(m) && matches(m, q));
+  if (sortBy === 1) items = items.slice().sort((a, b) => a.o[0].p - b.o[0].p);
+  if (sortBy === 2) items = items.filter(m => m.o.length > 1).sort((a, b) => (b.o.at(-1).p - b.o[0].p) / b.o.at(-1).p - (a.o.at(-1).p - a.o[0].p) / a.o.at(-1).p);
+  items = items.slice(0, 60);
   if (onlyFavs && !items.length) {
     $("#list").innerHTML = `<p class="empty">لسه ماحفظتش موبايلات. دوس ☆ جنب اسم أي موبايل، وهيفضل هنا وتشوف سعره نزل ولا زاد.</p>`;
     $("#more").innerHTML = ""; return;
@@ -597,14 +611,23 @@ document.addEventListener("click", e => {
   if (dealBtn) { dealKind = dealBtn.dataset.d; renderDeals(); return; }
   const catBtn = e.target.closest(".cats button");
   if (catBtn) { searchCat = +catBtn.dataset.c; showHits(searchSeq); return; }
-  const chip = e.target.closest(".chips button");
+  const bud = e.target.closest("#budget button");
+  if (bud) {
+    if (bud.dataset.sort) { sortBy = (sortBy + 1) % SORTS.length; $("#sortname").textContent = SORTS[sortBy]; }
+    else {
+      budget = bud.dataset.k === budget ? "" : bud.dataset.k;
+      document.querySelectorAll("#budget button[data-k]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === budget)));
+    }
+    renderList(); return;
+  }
+  const chip = e.target.closest("#brands button");
   if (chip && chip.dataset.b === "⭐") {
     onlyFavs = !onlyFavs; brand = "";
-    document.querySelectorAll(".chips button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.b === "⭐" && onlyFavs)));
+    document.querySelectorAll("#brands button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.b === "⭐" && onlyFavs)));
     renderList(); return;
   }
   if (chip) { onlyFavs = false; brand = chip.dataset.b === brand ? "" : chip.dataset.b;
-    document.querySelectorAll(".chips button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.b === brand))); renderList(); }
+    document.querySelectorAll("#brands button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.b === brand))); renderList(); }
   const tab = e.target.closest("nav button");
   if (tab) {
     document.querySelectorAll("nav button").forEach(b => b.setAttribute("aria-selected", String(b === tab)));
