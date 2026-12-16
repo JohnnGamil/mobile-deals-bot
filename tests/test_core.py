@@ -1622,6 +1622,19 @@ def test_shopify_stores_share_one_gate():
     assert all(y - x >= 0.28 for x, y in zip(times, times[1:])), times     # never two Shopify requests together
 
 
+def test_app_drop_is_same_store_only():
+    from pricebot import webexport
+    db = DB(":memory:")
+    now = int(time.time())
+    db.record(_prod("jumia", "a", "Samsung Galaxy A17 5G 8/256 GB", 18999, category="mobiles"), now - 30 * 3600)
+    db.record(_prod("jumia", "a", "Samsung Galaxy A17 5G 8/256 GB", 17799, category="mobiles"), now - 3600)
+    db.record(_prod("btech", "b", "Samsung Galaxy A17 5G 8/256 GB", 19500, category="mobiles"), now - 3600)  # new today
+    m = webexport.build(db, now)["models"][0]
+    offers = {o["s"]: o for o in m["o"]}
+    assert offers["jumia"]["y"] == 18999 and offers["btech"]["y"] is None   # no "yesterday" for a new listing
+    assert all("_k" not in o for o in m["o"])
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

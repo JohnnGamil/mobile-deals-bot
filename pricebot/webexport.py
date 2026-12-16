@@ -37,15 +37,19 @@ def build(db, now: int | None = None) -> dict:
                 "s": r["store"], "p": round(r["last_price"]), "u": r["url"],
                 "w": round(r["last_list_price"]) if r["last_list_price"] and r["last_list_price"] > r["last_price"] else None,
                 "i": installments.encode(plan) if plan else None,
-                "f": False, "x": unpaid,
+                "f": False, "x": unpaid, "_k": r["key"],
             }
             if len(r["title"]) < len(m["t"]) and not unpaid:
                 m["t"] = r["title"]            # the shortest title reads best
     # the lowest price of each model per day, over the last 30 days
     days: dict[str, dict[int, float]] = {}
+    before: dict[str, tuple[int, float]] = {}       # each listing's price as it stood a day ago (same store)
+    cutoff = now - 20 * 3600
     for key, price, ts in db.con.execute(
             "SELECT p.key, p.price, p.ts FROM prices p JOIN products r ON r.key=p.key "
             "WHERE r.category='mobiles' AND p.ts>=?", (now - HISTORY_DAYS * 86400,)):
+        if ts <= cutoff and (key not in before or ts > before[key][0]):
+            before[key] = (ts, price)
         mk = key_model.get(key)
         if mk:
             d = ts // 86400
@@ -53,6 +57,9 @@ def build(db, now: int | None = None) -> dict:
             cur[d] = min(cur.get(d, price), price)
     out_models = []
     for mk, m in models.items():
+        for o in m["o"].values():
+            was = before.get(o.pop("_k"), (0, 0))[1]
+            o["y"] = round(was) if was and round(was) != o["p"] else None   # the same store's price yesterday
         offers = sorted(m["o"].values(), key=lambda o: o["p"])
         low = offers[0]["p"]
         offers = [o for o in offers if o["p"] <= low * 1.8]     # a much dearer "same" phone is another variant

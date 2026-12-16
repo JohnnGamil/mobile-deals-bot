@@ -168,7 +168,7 @@
 <section class="view" id="v-deals" hidden>
   <main>
     <div class="cats" id="dealtabs" style="padding-top:12px">
-      <button data-d="phones" aria-pressed="true">📱 موبايلات</button><button data-d="all" aria-pressed="false">🛍️ كل الأقسام</button>
+      <button data-d="phones" aria-pressed="true">📱 موبايلات</button><button data-d="all" aria-pressed="false">🛍️ كل الأقسام</button><button data-d="drops" aria-pressed="false">📉 نزلت النهارده</button>
     </div>
     <p class="sub">عروض البوت اتأكد منها: نزلت فعلاً عن سعرها، أو أرخص من متجرين تانيين على الأقل، أو بكوبون. الخصومات الوهمية مش هنا.</p>
     <div id="deals"></div>
@@ -503,7 +503,31 @@ async function showHits(seq) {
 
 // ---- deals
 let dealKind = "phones";
+// phones whose cheapest store lowered its own price since yesterday
+function todayDrops() {   // the cheapest store's own price vs what the same store asked a day ago
+  const out = [];
+  for (const m of D.models) {
+    // only the same store cutting its own price: a cheaper store appearing today is not a "drop"
+    const o = m.o[0];
+    if (!o.y) continue;
+    const before = o.y, now = o.p, d = before - now;
+    if (d >= 100 && d / before >= 0.02 && d / before < 0.5) out.push({m, before, now, d, pct: d / before * 100});
+  }
+  return out.sort((a, b) => b.pct - a.pct);
+}
 function renderDeals() {
+  if (dealKind === "drops") {
+    document.querySelectorAll("#dealtabs button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.d === dealKind)));
+    const drops = todayDrops();
+    $("#deals").innerHTML = drops.length ? `<p class="sub">${drops.length} موبايل المتجر الأرخص فيه نزّل سعره عن امبارح:</p>` +
+      drops.slice(0, 40).map(x => `<div class="card item deal">
+        <span class="t">${esc(x.m.t)}</span><span class="p">${fmt(x.now)}</span>
+        <button class="open" data-u="${esc(x.m.o[0].u)}">افتح</button>
+        <span class="meta"><span class="pct">−${x.pct.toFixed(0)}%</span> <span class="why">نزل ${fmt(x.d)} ج.م عن امبارح</span><br>
+          <bdi>${esc(LABEL[x.m.o[0].s] || x.m.o[0].s)}</bdi> كان بيبيعه امبارح بـ <s>${fmt(x.before)}</s>، ودلوقتي هو الأرخص في كل المتاجر</span></div>`).join("")
+      : `<p class="empty">مفيش موبايل نزل النهارده عن امبارح لحد دلوقتي. البوت بيراجع كل ربع ساعة.</p>`;
+    return;
+  }
   const list = (D.deals && D.deals[dealKind]) || [];
   document.querySelectorAll("#dealtabs button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.d === dealKind)));
   $("#deals").innerHTML = list.length ? list.map(x => `<div class="card item deal">
