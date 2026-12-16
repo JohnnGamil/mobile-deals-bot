@@ -79,8 +79,9 @@ class TwoB(Store):
                 price = float(final.get("data-price-amount") or 0)
             except ValueError:
                 continue
-            if price <= 0 or it.select_one(".stock.unavailable, .out-of-stock"):
+            if price <= 0:
                 continue
+            sold_out = bool(it.select_one(".stock.unavailable, .out-of-stock"))
             old = it.select_one('[data-price-type="oldPrice"]')
             try:
                 list_price = float(old.get("data-price-amount")) if old else None
@@ -96,6 +97,7 @@ class TwoB(Store):
                 list_price=list_price if list_price and list_price > price else None,
                 image=img.get("src") if img else None, brand=guess_brand(title),
                 category="mobiles" if (phones and price >= 1500) or looks_like_phone(title, price) else None,
+                in_stock=not sold_out,
             ))
         return out
 

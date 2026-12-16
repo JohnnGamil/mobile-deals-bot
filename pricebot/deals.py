@@ -75,7 +75,9 @@ _STORE_NAMES = {"amazon": "amazon", "amazon eg": "amazon", "amazon.eg": "amazon"
                 "btech": "btech", "b tech": "btech", "dream 2000": "dream2000", "dream2000": "dream2000",
                 "vodafone": "vodafone", "vodafone egypt": "vodafone", "vodafone eshop": "vodafone",
                 "alsheikh": "alsheikh", "al sheikh": "alsheikh", "alsheikh stores": "alsheikh",
-                "mobilaty": "mobilaty", "2b": "twob", "2b egypt": "twob", "orange": "orange", "اورنج": "orange", "أورنج": "orange"}
+                "mobilaty": "mobilaty", "2b": "twob", "2b egypt": "twob", "orange": "orange", "اورنج": "orange", "أورنج": "orange",
+                "raya": "raya", "raya shop": "raya", "rayashop": "raya", "راية": "raya", "tradeline": "tradeline",
+                "trade line": "tradeline", "kimo": "kimo", "kimo store": "kimo"}
 
 
 def store_id(name: str) -> str:

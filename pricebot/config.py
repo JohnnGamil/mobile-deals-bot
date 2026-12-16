@@ -88,7 +88,10 @@ CRAWL_PLAN: dict[str, dict[str, list[tuple[str, int]]]] = {
     "alsheikh": {"always": [], "rotate": []},
     "mobilaty": {"always": [], "rotate": []},
     "twob": {"always": [], "rotate": []},
-    "orange": {"always": [], "rotate": []},                                                          # category pages                                                      # category pages                                                      # catalog pages                                                      # product pages
+    "orange": {"always": [], "rotate": []},
+    "raya": {"always": [], "rotate": []},                                                            # category pages
+    "tradeline": {"always": [], "rotate": []},                                                       # catalog pages
+    "kimo": {"always": [], "rotate": []},                                                            # catalog pages                                                          # category pages                                                      # category pages                                                      # catalog pages                                                      # product pages
     "phones7": {"always": [("/en/eg/prices/", 3)], "rotate": []},                                  # hourly, see store
 }
 # kept for older code paths and tests: the flat list of "always" targets

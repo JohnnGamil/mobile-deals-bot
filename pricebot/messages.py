@@ -111,7 +111,9 @@ STORE_HOME = {"amazon": "https://www.amazon.eg", "noon": "https://www.noon.com/e
               "jumia": "https://www.jumia.com.eg", "btech": "https://btech.com/ar", "dream2000": "https://dream2000.com",
               "vodafone": "https://eshop.vodafone.com.eg/ar/",
               "alsheikh": "https://alsheikhstores.com", "mobilaty": "https://mobilaty.com/ar/",
-              "twob": "https://2b.com.eg/ar/", "orange": "https://eshop.orange.eg/ar/"}
+              "twob": "https://2b.com.eg/ar/", "orange": "https://eshop.orange.eg/ar/",
+              "raya": "https://www.rayashop.com/ar", "tradeline": "https://tradelinestores.com",
+              "kimo": "https://www.kimostore.net"}
 
 
 _CAP = re.compile(r"(?:max(?:imum)?\s+discount\s+(?:of\s+)?(?:EGP|LE)?\s*|(?:حتى|بحد أقصى|حد أقصى)\s*)([\d,]+)\s*(?:جنيه|ج\.?م|EGP|LE)?", re.I)
@@ -490,7 +492,7 @@ def keyword_alert_text(keyword: str, rows, previous: float | None, target: float
 
 HELP = """أهلاً بيك في بوت العروض 🛒
 
-البوت بيلف لوحده طول الوقت على <b>أمازون ونون وجوميا وبي تك ودريم 2000 وفودافون والشيخ وموبايلاتي و2B وأورنج</b>، على كل الأقسام: موبايلات، لابتوبات، شاشات، أجهزة منزلية، سوبرماركت، منظفات، تجميل، ملابس، لعب أطفال وغيرهم. بيسجل سعر كل منتج، وأول ما حاجة تنزل نزول حقيقي (مش خصم وهمي) يبعتلك.
+البوت بيلف لوحده طول الوقت على <b>أمازون ونون وجوميا وبي تك ودريم 2000 وفودافون والشيخ وموبايلاتي و2B وأورنج وراية شوب وتريد لاين وكيمو ستور</b>، على كل الأقسام: موبايلات، لابتوبات، شاشات، أجهزة منزلية، سوبرماركت، منظفات، تجميل، ملابس، لعب أطفال وغيرهم. بيسجل سعر كل منتج، وأول ما حاجة تنزل نزول حقيقي (مش خصم وهمي) يبعتلك.
 📱 الموبايلات ليها أولوية، و⭐ سامسونج أكتر.
 
 <b>🔎 اعرف سعر أي حاجة:</b> اكتب اسمها وخلاص، زي:

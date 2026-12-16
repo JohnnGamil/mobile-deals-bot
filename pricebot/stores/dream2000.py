@@ -58,7 +58,7 @@ class Dream2000(Store):
             out: list[Product] = []
             for n in range(1, pages + 1):
                 text = await self._get(f"{self.base_url}/collections/{target[2:]}/products.json?limit=250&page={n}")
-                got = self.parse_feed(text, phone_hint=target[2:] in ("mobiles", "smartphones"))
+                got = self.parse_feed(text, phone_hint=target[2:] in ("mobiles", "smartphones"), sold_out_too=True)
                 out += got
                 try:
                     if len(json.loads(text).get("products", [])) < 250:
@@ -66,7 +66,7 @@ class Dream2000(Store):
                 except ValueError:
                     break
             return out
-        return self.parse_feed(await self._get(f"{self.base_url}/products.json?limit=250&page={target}"))
+        return self.parse_feed(await self._get(f"{self.base_url}/products.json?limit=250&page={target}"), sold_out_too=True)
 
     def skip(self, item: dict) -> bool:
         return False

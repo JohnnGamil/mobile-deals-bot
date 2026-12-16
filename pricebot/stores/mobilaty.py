@@ -68,7 +68,7 @@ class Mobilaty(Store):
         out = []
         for i in range(1, pages + 1):
             url = BASE + (target if i == 1 else f"{target.split('page/')[0]}page/{i}/")
-            got = self.parse_listing(await self._get(url), phones=target.startswith(PHONES))
+            got = self.parse_listing(await self._get(url), phones=target.startswith(PHONES), sold_out_too=True)
             out += got
             if len(got) < 12:
                 break

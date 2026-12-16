@@ -1536,6 +1536,58 @@ def test_out_of_stock_is_no_offer():
         a.con.close()
 
 
+def test_new_stores_raya_tradeline_kimo():
+    import json as _j
+    from pricebot.stores import Raya, Tradeline, Kimo, TwoB
+    from pricebot.stores.raya import nuxt_data
+    # Nuxt's flat list: every value inside an object or list is the index of another item
+    def devalue(root):
+        arr = []
+        def put(v):
+            arr.append(None); i = len(arr) - 1
+            arr[i] = {k: put(x) for k, x in v.items()} if isinstance(v, dict) else [put(x) for x in v] if isinstance(v, list) else v
+            return i
+        put(root); return arr
+    phone = lambda name, key, stock, price, inst=None: {
+        "name": name, "url_key": key, "sku": key, "stock_status": stock, "categories": [{"name": "موبايلات", "url_key": "smartphones"}],
+        "price_range": {"minimum_price": {"final_price": {"value": price}, "regular_price": {"value": price * 1.25}}},
+        "installments": inst}
+    items = devalue({"data": {"list": [
+        phone("ريلمى C85 بشريحتين اتصال، 256 جيجابايت، 8 جيجا رام", "realme-c85-256", "IN_STOCK", 15999,
+              {"installment_data": [{"method_name": "Raya", "plans": [{"months": 10, "interest": 16, "down_payment": 0},
+                                                                     {"months": 6, "interest": 0, "down_payment": 0}]}]}),
+        phone("سامسونج جالكسي A57 5G، 256 جيجابايت", "samsung-a57", "OUT_OF_STOCK", 19999)],
+        "connection": {"total_pages": 17, "current_page": 1}}})
+    html = '<script type="application/json" id="__NUXT_DATA__">' + _j.dumps(items, ensure_ascii=False) + "</script>"
+    assert nuxt_data(html)["data"]["connection"]["total_pages"] == 17
+    r = Raya(None, "x")
+    got, total = r.parse_listing(html, phones=True)
+    assert total == 17 and len(got) == 2
+    c85, a57 = got
+    assert c85.price == 15999 and c85.list_price is None            # "regular" = final x 1.25: no fake discount
+    assert c85.category == "mobiles" and c85.in_stock and c85.url.endswith("/ar/realme-c85-256")
+    assert c85.installment and c85.installment.startswith("تقسيطي من راية|6")   # only the 0% plan counts
+    assert not a57.in_stock
+    # Shopify stores: used items skipped, sold-out versions kept as "out of stock", own types mapped
+    feed = {"products": [
+        {"title": "Apple iPhone 17 (256GB)", "handle": "ip17", "product_type": "MOBILE PHONE", "vendor": "Apple",
+         "variants": [{"id": 1, "price": "50000.00", "available": False, "title": "Black"}]},
+        {"title": "Dell Latitude 5420 Used Laptop", "handle": "d", "product_type": "USED LAPTOP",
+         "variants": [{"id": 2, "price": "9000.00", "available": True, "title": "Default Title"}]},
+        {"title": "Laut Shield case for iPhone 18 Pro", "handle": "c", "product_type": "Accessories",
+         "variants": [{"id": 3, "price": "1500.00", "available": True, "title": "Default Title"}]}]}
+    k = Kimo(None, "x").parse_feed(_j.dumps(feed), sold_out_too=True)
+    assert [p.sku for p in k] == ["1", "3"] and k[0].category == "mobiles" and not k[0].in_stock
+    t = Tradeline(None, "x").parse_feed(_j.dumps(feed), sold_out_too=True)
+    from pricebot.catalog import section_for
+    assert section_for(t[-1].title, t[-1].category) == "إكسسوارات موبايل"
+    # 2B: an "unavailable" listing comes back marked, not dropped
+    li = ('<li class="product-item"><a class="product-item-link" href="https://2b.com.eg/ar/x.html">Galaxy S25 FE 256GB</a>'
+          '<span data-price-type="finalPrice" data-price-amount="32000"></span><div class="stock unavailable"></div></li>')
+    p2 = TwoB(None, "x").parse_listing(li)
+    assert len(p2) == 1 and not p2[0].in_stock
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

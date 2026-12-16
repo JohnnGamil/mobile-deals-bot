@@ -29,7 +29,7 @@ from .messages import (trending_text, weekly_market_text, fake_text, ranking_tex
                        keyword_alert_text, price_text, budget_text)
 from .scanner import Scanner
 from .stores.couponsites import CouponSites
-from .stores import STORE_LABELS, Amazon, BTech, Dream2000, Vodafone, AlSheikh, Mobilaty, TwoB, Orange, Jumia, Noon, Phones7, Product, StoreBlocked, StoreUnavailable
+from .stores import STORE_LABELS, Amazon, BTech, Dream2000, Vodafone, AlSheikh, Mobilaty, TwoB, Orange, Raya, Tradeline, Kimo, Jumia, Noon, Phones7, Product, StoreBlocked, StoreUnavailable
 
 log = logging.getLogger(__name__)
 URL_RE = re.compile(r"https?://\S+")
@@ -53,6 +53,9 @@ class PriceBot:
             "mobilaty": Mobilaty(self.http, cfg.bot_contact),
             "orange": Orange(self.http, cfg.bot_contact),
             "twob": TwoB(self.http, cfg.bot_contact),
+            "raya": Raya(self.http, cfg.bot_contact),
+            "tradeline": Tradeline(self.http, cfg.bot_contact),
+            "kimo": Kimo(self.http, cfg.bot_contact),
             "couponsites": CouponSites(self.http, cfg.bot_contact),
         }
         self.app = Application.builder().token(cfg.bot_token).post_init(self._set_menu).build()
@@ -156,7 +159,7 @@ class PriceBot:
         self.db.ensure_user(chat)
         store = self.scanner.store_for_url(url)
         if store is None:
-            await u.message.reply_text("اللينك ده مش من المتاجر اللي البوت بيتابعها (أمازون، نون، جوميا، بي تك، فودافون، الشيخ، دريم 2000، موبايلاتي، 2B) 🤔")
+            await u.message.reply_text("اللينك ده مش من المتاجر اللي البوت بيتابعها (أمازون، نون، جوميا، بي تك، فودافون، أورنج، الشيخ، دريم 2000، موبايلاتي، 2B، راية، تريد لاين، كيمو) 🤔")
             return
         wait = await u.message.reply_text("⏳ بجيب السعر...")
         try:
