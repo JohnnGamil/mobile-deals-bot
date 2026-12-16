@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import html
 import time
@@ -9,7 +10,7 @@ import time
 from .stores import Product
 
 ALL_STORES = "amazon,jumia,noon,btech,dream2000,vodafone,alsheikh"
-KEYS_VERSION = "9"
+KEYS_VERSION = "10"
 KEEP_DAYS = 120    # price history kept
 GONE_DAYS = 21     # a non-phone product not seen this long is gone from the store (full rotation takes ~3 days)   # bump when brand / section / model-key rules change: stored products get recomputed
 
@@ -91,10 +92,15 @@ class DB:
 
     def _rekey(self) -> None:
         """Recompute brand, section and model key of stored products after the matching rules improved."""
-        from .catalog import is_accessory_title, looks_like_brand_phone, normalize_brand, section_for
+        from .catalog import is_accessory_title, looks_like_brand_phone, normalize_brand, normalize_text, section_for
         from .verify import product_key
         rows = self.con.execute("SELECT key, title, brand, category, last_price FROM products").fetchall()
         for r in rows:
+            title = html.unescape(r["title"] or "")
+            if title != r["title"]:               # saved before titles were unescaped ('&quot;')
+                self.con.execute("UPDATE products SET title=?, norm=? WHERE key=?",
+                                 (title, normalize_text(title), r["key"]))
+                r = {**dict(r), "title": title}
             brand = normalize_brand(r["brand"], r["title"])
             cat = r["category"]
             if cat == "mobiles" and is_accessory_title(r["title"]):
@@ -219,6 +225,10 @@ class DB:
             sql += f" AND store IN ({','.join('?' for _ in stores)})"
             args += stores
         rows = [r for r in self.con.execute(sql, args) if not terms or matches(r["title"], terms)]
+        from .query import main_item_pattern
+        main_rx = main_item_pattern(words)
+        if main_rx:                                # "لابتوب": laptops, not the drives and mice of that section
+            rows = [r for r in rows if re.search(main_rx, r["title"], re.I)]
         if not is_part(" ".join(rest)):            # a fridge budget is for fridges, not fridge shelves
             rows = [r for r in rows if not is_part(r["title"])]
         if section and section != "mobiles":       # the store filed a TV under laptops: the title says otherwise

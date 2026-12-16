@@ -44,6 +44,7 @@ class Scanner:
         self.last_run: dict = {}
         self.new_codes: list[dict] = []
         self.keyword_notify = None   # set by the bot: (chat_id, keyword_row, matches, previous_best)
+        self.budget_notify = None    # set by the bot: (chat_id, keyword_row, budget, row, price_before, n_stores)
         self.quiet = False           # a cloud test run while the laptop is on: record prices, send nothing
         self.store_runs: dict = {}   # name -> health.StoreRun for the current crawl
         self.health_messages: list[str] = []
@@ -374,6 +375,11 @@ class Scanner:
             u = users.get(k["chat_id"])
             if u is None:
                 continue
+            from .query import parse_budget
+            budget = parse_budget(k["keyword"])
+            if budget.any and budget.words:
+                sent += await self._scan_budget_watch(k, budget, u["stores"])
+                continue
             rows = self.keyword_matches(k["keyword"], u["stores"])
             if not rows:
                 continue
@@ -396,6 +402,35 @@ class Scanner:
             elif price > best * 1.05:
                 self.db.set_keyword_best(k["id"], price)   # it went back up: the next drop counts again
         return sent
+
+    async def _scan_budget_watch(self, k, budget, stores: str) -> int:
+        """'موبايل سامسونج تحت 15000': tell when a model *comes into* the budget (it cost more in the last
+        3 days). Models that were in it already stay quiet, so the alert means something changed."""
+        if self.budget_notify is None or self.quiet:
+            return 0
+        _, models = self.db.budget_search(budget.words, budget.low, budget.high, stores.split(","))
+        now = int(time.time())
+        for m in models[:20]:                     # dearest first: the strongest newcomer wins
+            r = m["row"]
+            keys = self.db.model_keys(r)
+            q = ",".join("?" for _ in keys)
+            before = self.db.con.execute(
+                f"SELECT MAX(price) FROM prices WHERE key IN ({q}) AND ts BETWEEN ? AND ?",
+                [*keys, now - 3 * 86400, now - 2 * 3600]).fetchone()[0]
+            limit_ = budget.high if budget.high is not None else float("inf")
+            if not before or before <= limit_ * 1.005:
+                continue                          # it was already in the budget (or we never saw it)
+            alert_key = f"kwb:{k['id']}:{r['model_key'] or r['key']}"
+            if not self.db.should_alert(k["chat_id"], alert_key, r["last_price"]):
+                continue
+            try:
+                await self.budget_notify(k["chat_id"], k, budget, r, before, len(m["stores"]))
+                self.db.mark_alert(k["chat_id"], alert_key, r["last_price"])
+                return 1
+            except Exception:
+                log.exception("budget watch alert failed")
+                return 0
+        return 0
 
     # ---------- coupons ----------
     def coupon_groups(self) -> dict[tuple[str, str], list[Product]]:

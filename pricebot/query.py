@@ -109,6 +109,19 @@ def names_other_section(title: str, section: str) -> bool:
     return any(has(names) for s, names in SECTION_WORDS.items() if s not in (section, "mobiles"))
 
 
+# sections that also hold accessories: a word naming the main thing means the main thing
+MAIN_ITEM = {
+    "لابتوب": r"لابتوب|لاب توب|laptop|notebook|ماك بوك|ماكبوك|macbook|vivobook|ideapad|thinkpad|zenbook|"
+              r"inspiron|vostro|latitude|pavilion|victus|omen|aspire|nitro|swift|legion|yoga|tuf|rog|chromebook",
+}
+MAIN_ITEM.update({"لاب توب": MAIN_ITEM["لابتوب"], "laptop": MAIN_ITEM["لابتوب"], "notebook": MAIN_ITEM["لابتوب"]})
+
+
+def main_item_pattern(words: str) -> str | None:
+    t = " " + " ".join((words or "").lower().split()) + " "
+    return next((rx for name, rx in MAIN_ITEM.items() if f" {name} " in t), None)
+
+
 def split_section(words: str) -> tuple[str | None, str]:
     """'موبايل سامسونج' -> ('mobiles', 'سامسونج'); 'ديب فريزر' -> ('ثلاجات وديب فريزر', ''); 'مناديل' -> (None, 'مناديل')."""
     if _IPHONE.search(words or ""):                 # iPhones are Apple phones: not iPads or Macs
@@ -120,3 +133,10 @@ def split_section(words: str) -> tuple[str | None, str]:
             if f" {name} " in text:
                 return section, " ".join(text.replace(f" {name} ", " ", 1).split())
     return None, (words or "").strip()
+
+
+def has_budget_words(text: str) -> bool:
+    """'موبايل تحت 15000' / 'من 10 لـ 20 ألف' -> True; 'ثلاجة توشيبا 15000' (a target price) -> False."""
+    t = " " + (text or "").translate(_DIGITS) + " "
+    return bool(_UNDER.search(t) or _OVER.search(t) or _ABOUT.search(t)
+                or re.search(r"(?:من|بين|between|from)\s*\d[\d,.]*\s*(?:ألف|الف|k)?" + _TO + r"\d", t, re.I))

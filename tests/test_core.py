@@ -611,6 +611,31 @@ def test_price_chart_is_a_png():
     assert price_chart({"Jumia": [(now, 1000)]}, now) is None          # one point: nothing to draw
 
 
+def test_budget_watch_tells_when_a_model_comes_into_the_budget():
+    import asyncio
+    from pricebot.config import Config
+    from pricebot.query import parse_budget
+    from pricebot.scanner import Scanner
+    db = DB(":memory:")
+    now = int(time.time())
+    db.record(_prod("jumia", "a57", "Samsung Galaxy A57 5G 256GB", 32000, category="mobiles"), now - 2 * 86400)
+    db.record(_prod("jumia", "a57", "Samsung Galaxy A57 5G 256GB", 29500, category="mobiles"), now)
+    db.record(_prod("btech", "a37", "Samsung Galaxy A37 5G 256GB", 21000, category="mobiles"), now - 2 * 86400)
+    db.record(_prod("btech", "a37", "Samsung Galaxy A37 5G 256GB", 21000, category="mobiles"), now)
+    db.ensure_user(1)
+    db.add_keyword(1, "موبايل سامسونج تحت 30000", None, None)
+    got = []
+    async def notify(chat, k, budget, row, before, n):
+        got.append((row["title"], row["last_price"], before))
+    sc = Scanner(Config(), db, {}, None)
+    sc.keyword_notify = lambda *a: None
+    sc.budget_notify = notify
+    k = db.keywords()[0]
+    assert asyncio.run(sc._scan_budget_watch(k, parse_budget(k["keyword"]), "jumia,btech")) == 1
+    assert got == [("Samsung Galaxy A57 5G 256GB", 29500, 32000)]                # the A37 was always in it
+    assert asyncio.run(sc._scan_budget_watch(k, parse_budget(k["keyword"]), "jumia,btech")) == 0   # once
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

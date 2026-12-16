@@ -232,7 +232,16 @@ def normalize_text(text: str) -> str:
 def query_terms(query: str) -> list[set[str]]:
     """'سامسونج A55 256' -> [{'samsung','سامسونج',...}, {'a55'}, {'256'}]: every group must match."""
     terms = []
-    for tok in _TOKEN.findall(normalize_text(query)):
+    text = " " + " ".join(normalize_text(query).split()) + " "
+    # brand names of several words ("تي سي ال", "جي بي ال", "ال جي") are one word: the brand, any spelling
+    for words in BRANDS.values():
+        names = [normalize_text(w) for w in words]
+        for name in sorted((n for n in names if " " in n), key=len, reverse=True):
+            if f" {name} " in text:
+                text = text.replace(f" {name} ", " ", 1)
+                terms.append(set(names))
+                break
+    for tok in _TOKEN.findall(text):
         if len(tok) < 2 and not tok.isdigit():
             continue
         terms.append(_SYNONYMS.get(tok, {tok}) | {tok})
@@ -242,6 +251,12 @@ def query_terms(query: str) -> list[set[str]]:
 def _has(t: str, alt: str) -> bool:
     if alt.isdigit():   # numbers are whole numbers: "55" is not the "55" inside "g55c" or "1550"
         return re.search(r"(?<![0-9a-z])" + alt + r"(?![0-9a-z])", t) is not None
+    if " " in alt:      # a brand of several words: as a phrase
+        return alt in t
+    if len(alt) <= 3:   # short words are whole words: "ديل" (Dell) is not inside "موديل", "lg" not in "lgbt"
+        if alt.isascii():
+            return re.search(r"(?<![0-9a-z])" + re.escape(alt) + r"(?![0-9a-z])", t) is not None
+        return re.search(r"(?<![\u0621-\u064a])(?:ال|و)?" + re.escape(alt) + r"(?![\u0621-\u064a])", t) is not None
     return alt in t
 
 

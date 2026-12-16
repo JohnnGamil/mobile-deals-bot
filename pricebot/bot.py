@@ -51,6 +51,7 @@ class PriceBot:
         self.app = Application.builder().token(cfg.bot_token).post_init(self._set_menu).build()
         self.scanner = Scanner(cfg, self.db, self.stores, self.send_deal)
         self.scanner.keyword_notify = self.send_keyword_alert
+        self.scanner.budget_notify = self.send_budget_alert
         self._queries: dict[str, str] = {}   # short id -> search text, for the "watch this" button
         self._register()
 
@@ -466,8 +467,12 @@ class PriceBot:
         if budget.any and budget.words:
             section, models = self.db.budget_search(budget.words, budget.low, budget.high, user["stores"].split(","))
             if models:
+                qid = str(abs(hash(query)) % 10**8)
+                self._queries[qid] = query
+                self.db.meta_set(f"q:{qid}", query)
+                kb = Kb([[Btn("🔔 قولي لما حاجة أقوى تدخل الميزانية", callback_data=f"kb:{qid}")]])
                 await u.message.reply_text(budget_text(budget, section, models), parse_mode=ParseMode.HTML,
-                                           disable_web_page_preview=True)
+                                           reply_markup=kb, disable_web_page_preview=True)
                 return
             if section:
                 await u.message.reply_text(
@@ -524,6 +529,11 @@ class PriceBot:
 
     async def cmd_watch(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         text = " ".join(c.args).strip()
+        from .query import has_budget_words, parse_budget
+        budget = parse_budget(text)
+        if budget.any and budget.words and has_budget_words(text):   # "تحت 15000", not "توشيبا 15000"
+            await self.start_budget_watch(u.effective_chat.id, text, budget, u.message.reply_text)
+            return
         m = re.search(r"(\d[\d,]{2,})\s*(?:ج|جنيه|egp)?\s*$", text)
         target = None
         if m and len(text[:m.start()].strip()) >= 2:
@@ -542,6 +552,33 @@ class PriceBot:
             msg.append("لسه مش لاقيها، أول ما تظهر في أي متجر هبعتلك.")
         msg.append(f"🎯 هبعتلك أول ما توصل {egp(target)} أو أقل" if target else "🔔 هبعتلك كل ما أرخص واحدة ترخص")
         await u.message.reply_text("\n".join(msg), parse_mode=ParseMode.HTML)
+
+    async def start_budget_watch(self, chat: int, text: str, budget, reply) -> None:
+        user = self.db.ensure_user(chat)
+        self.db.add_keyword(chat, text, None, None)
+        section, models = self.db.budget_search(budget.words, budget.low, budget.high, user["stores"].split(","))
+        msg = [f"✅ هتابعلك ميزانية: <b>{html.escape(text)}</b>",
+               "🔔 هبعتلك أول ما موديل كان أغلى من ميزانيتك ينزل ويدخل فيها."]
+        if models:
+            top = models[0]["row"]
+            msg.append(f'💪 أقوى حاجة في الميزانية دلوقتي: <a href="{html.escape(top["url"])}">'
+                       f'{html.escape(top["title"][:60])}</a> بـ <b>{egp(top["last_price"])}</b>')
+        await reply("\n".join(msg), parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+
+    async def send_budget_alert(self, chat_id, k, budget, row, before, n_stores) -> None:
+        store = STORE_LABELS.get(row["store"], row["store"])
+        lines = [f"🆕 <b>دخل ميزانيتك!</b> ({html.escape(k['keyword'])})", "",
+                 f'<a href="{html.escape(row["url"])}"><b>{html.escape(row["title"][:120])}</b></a>',
+                 f"💰 <b>{egp(row['last_price'])}</b> في {store} · كان بـ {egp(before)} من كام يوم"]
+        if row["tax"] == "unpaid":
+            lines.append("🧾❌ مش مدفوع الضريبة")
+        verdict = self.db.price_verdict(self.db.model_keys(row), row["last_price"])
+        if verdict:
+            lines.append(verdict)
+        kb = Kb([[Btn(f"🛒 افتح على {store}", url=row["url"])],
+                 [Btn("📈 تاريخ السعر", callback_data=f"hist:{row['key']}")]])
+        await self.app.bot.send_message(chat_id, "\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=kb,
+                                        disable_web_page_preview=True)
 
     async def send_keyword_alert(self, chat_id, k, rows, previous) -> None:
         text = keyword_alert_text(k["keyword"], rows, previous, k["target"])
@@ -582,6 +619,15 @@ class PriceBot:
             self.db.set_user(chat, stores=",".join(s for s in ALL_STORES.split(",") if s in on))
             await q.answer()
             await q.edit_message_reply_markup(self.stores_kb(chat))
+        elif action == "kb":
+            query = self._queries.get(arg) or self.db.meta_get(f"q:{arg}") or None
+            if not query:
+                await q.answer("ابعت البحث تاني الأول")
+                return
+            from .query import parse_budget
+            await q.answer("✅ هتابعلك الميزانية دي")
+            await self.start_budget_watch(chat, query, parse_budget(query),
+                                          lambda text, **kw: c.bot.send_message(chat, text, **kw))
         elif action == "kw":
             query = self._queries.get(arg) or self.db.meta_get(f"q:{arg}") or None
             if not query:
