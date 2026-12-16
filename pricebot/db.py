@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import html
 import time
 
 from .stores import Product
 
-ALL_STORES = "amazon,jumia,noon,btech,dream2000,vodafone"
-KEYS_VERSION = "7"
+ALL_STORES = "amazon,jumia,noon,btech,dream2000,vodafone,alsheikh"
+KEYS_VERSION = "8"
 KEEP_DAYS = 120    # price history kept
 GONE_DAYS = 21     # a non-phone product not seen this long is gone from the store (full rotation takes ~3 days)   # bump when brand / section / model-key rules change: stored products get recomputed
 
@@ -82,7 +83,7 @@ class DB:
             self.con.execute("ALTER TABLE users ADD COLUMN changed INTEGER DEFAULT 0")  # settings changed at
         # stores added later are switched on for everyone who had the original three
         self.con.execute("UPDATE users SET stores=? WHERE stores IN ('amazon,jumia,noon', "
-                         "'amazon,jumia,noon,btech,dream2000')", (ALL_STORES,))
+                         "'amazon,jumia,noon,btech,dream2000', 'amazon,jumia,noon,btech,dream2000,vodafone')", (ALL_STORES,))
         if self.meta_get("keys_version") != KEYS_VERSION:
             self._rekey()
             self.meta_set("keys_version", KEYS_VERSION)
@@ -108,6 +109,7 @@ class DB:
         from .catalog import looks_like_brand_phone, normalize_brand, normalize_text, section_for
         from .verify import product_key, tax_status
         now = now or int(time.time())
+        p.title = html.unescape(p.title or "").strip()   # some stores send '&quot;' in titles
         p.brand = normalize_brand(p.brand, p.title)
         if p.category != "mobiles" and looks_like_brand_phone(p.brand, p.title, p.price):
             p.category = "mobiles"

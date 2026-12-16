@@ -73,7 +73,8 @@ def pct(old: float | None, new: float) -> float:
 _STORE_NAMES = {"amazon": "amazon", "amazon eg": "amazon", "amazon.eg": "amazon", "amazon egypt": "amazon",
                 "noon": "noon", "noon egypt": "noon", "jumia": "jumia", "jumia egypt": "jumia", "b.tech": "btech",
                 "btech": "btech", "b tech": "btech", "dream 2000": "dream2000", "dream2000": "dream2000",
-                "vodafone": "vodafone", "vodafone egypt": "vodafone", "vodafone eshop": "vodafone"}
+                "vodafone": "vodafone", "vodafone egypt": "vodafone", "vodafone eshop": "vodafone",
+                "alsheikh": "alsheikh", "al sheikh": "alsheikh", "alsheikh stores": "alsheikh"}
 
 
 def store_id(name: str) -> str:

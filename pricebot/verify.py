@@ -23,10 +23,11 @@ _NOT_MODEL = re.compile(r"^(\d|[45]g$|gb$|mah$|hz$|ip\d|usb|nfc|lte|sim|esim)")
 _STORAGE = re.compile(r"(\d{2,4})\s*(?:gb|g\b|جيجا|جيجابايت|جيجا بايت)")
 _TB = re.compile(r"\b1\s*(?:tb|تيرا)")
 _RAM_SLASH = re.compile(r"\b\d{1,2}\s*[/+]\s*(\d{2,4})\b")
+_STORAGE_SLASH = re.compile(r"\b(\d{2,4})\s*/\s*\d{1,2}\b")   # '256/8' (storage/RAM)
 _STORAGE_SIZES = {32, 64, 128, 256, 512, 1024}
 
-TAX_PAID = re.compile(r"مدفوع(?:ة)?\s*ال?ضريب|ضريبة مدفوعة|tax[\s-]*paid|customs[\s-]*paid|مدفوع الجمارك", re.I)
-TAX_UNPAID = re.compile(r"غير مدفوع|بدون ضريب|نسخة دولية|إصدار دولي|international version|global version|not tax", re.I)
+TAX_PAID = re.compile(r"مدفوع(?:ة)?\s*ال?ضريب|ضريبة مدفوعة|الضرائب المدفوعة|ضرائب مدفوعة|tax[\s-]*paid|customs[\s-]*paid|مدفوع الجمارك", re.I)
+TAX_UNPAID = re.compile(r"غير مدفوع|بدون ضريب|نسخة دولية|إصدار دولي|نسخة صينية|إصدار صيني|إصدار جلوبال|نسخة جلوبال|international version|global version|not tax", re.I)
 # the same name in Arabic listings
 _AR_WORDS = [("برو ماكس", " pro max"), ("بروماكس", " pro max"), ("برو", " pro"), ("بلس", " plus"), ("الترا", " ultra"),
              ("ألترا", " ultra"), ("أولترا", " ultra"), ("لايت", " lite"), ("ماكس", " max"), ("نيو", " neo"),
@@ -71,7 +72,7 @@ def model_key(brand: str | None, title: str) -> str | None:
         if v:
             var = re.sub(r"\s+", "", v.group(1)).replace("+", "plus")
             model += var
-    sizes = [int(s) for s in _STORAGE.findall(t) + _RAM_SLASH.findall(t) if int(s) in _STORAGE_SIZES and int(s) >= 32]
+    sizes = [int(s) for s in _STORAGE.findall(t) + _RAM_SLASH.findall(t) + _STORAGE_SLASH.findall(t) if int(s) in _STORAGE_SIZES and int(s) >= 32]
     if _TB.search(t):
         sizes.append(1024)
     storage = max(sizes) if sizes else 0
@@ -94,7 +95,7 @@ def tax_status(title: str) -> str | None:
 
 def other_stores(db, store: str, key: str | None, max_age: int = 12 * 3600) -> list[tuple[str, float, str]]:
     """Cheapest current price of the same phone on each other store: [(store, price, url)]."""
-    if not key or key.endswith("|0"):
+    if not key or re.search(r"\|0(\||$)", key):
         return []   # storage unknown: comparing would mix 128GB and 512GB versions
     rows = db.con.execute(
         "SELECT store, MIN(last_price) AS price, url FROM products "
@@ -146,7 +147,15 @@ def generic_key(brand: str | None, title: str, min_len: int = 5) -> str | None:
 
 
 def product_key(brand: str | None, title: str, category: str | None) -> str | None:
-    """Key that is the same for the same product on every store (None = can't tell)."""
+    """Key that is the same for the same product on every store (None = can't tell).
+    An untaxed / international version is a different offer: it only meets other untaxed ones."""
+    key = _product_key(brand, title, category)
+    if key and tax_status(title) == "unpaid":
+        key += "|unpaid"
+    return key
+
+
+def _product_key(brand: str | None, title: str, category: str | None) -> str | None:
     if category == "mobiles":
         return model_key(brand, title)
     if category in ("لابتوب وكمبيوتر", "تابلت"):

@@ -449,6 +449,51 @@ def test_generic_keys_ignore_specs():
     assert product_key("hp", "HP Victus 15-fb2063dx Ryzen 5", "لابتوب وكمبيوتر") == "hp|15fb2063dx"
 
 
+def test_alsheikh_feed_tax_used_and_storage():
+    import json
+    from pricebot.stores.alsheikh import AlSheikh
+    from pricebot.verify import product_key
+    feed = {"products": [
+        {"title": "ايفون 18 برو ماكس - بضمان محلي Apple", "handle": "ip18pm", "product_type": "الهواتف المحمولة",
+         "options": [{"name": "الضريبة الجمركية"}, {"name": "المساحة"}],
+         "variants": [{"id": 1, "option1": "غير مدفوع", "option2": "256G", "price": "76500.00", "compare_at_price": "93500",
+                       "available": True},
+                      {"id": 2, "option1": "مدفوع", "option2": "256G", "price": "115000.00", "available": True}]},
+        {"title": "سامسونج S26 FE 5G - ضمان محلي", "handle": "s26fe", "product_type": "الهواتف المحمولة",
+         "options": [{"name": "التخزين/الرام"}],
+         "variants": [{"id": 3, "option1": "256/8", "price": "39000.00", "available": True}]},
+        {"title": "ايفون 13 - مستعمل كسر زيرو", "handle": "ip13u", "product_type": "هواتف محمولة مستعملة",
+         "options": [], "variants": [{"id": 4, "price": "20000", "available": True}]},
+        {"title": "ايفون 14 برو ماكس - مجدد", "handle": "ip14r", "product_type": "الهواتف المحمولة",
+         "options": [], "variants": [{"id": 5, "price": "42000", "available": True}]},
+    ]}
+    items = {p.sku: p for p in AlSheikh(None, "x").parse_feed(json.dumps(feed))}
+    assert set(items) == {"1", "2", "3"}                           # used and refurbished left out
+    assert all(p.category == "mobiles" for p in items.values())
+    untaxed, taxed = items["1"], items["2"]
+    assert "غير مدفوع الضريبة" in untaxed.title and "مدفوع الضريبة" in taxed.title
+    k1, k2 = (product_key("apple", p.title, "mobiles") for p in (untaxed, taxed))
+    assert k1 == "apple|iphone18promax|256|unpaid" and k2 == "apple|iphone18promax|256"   # never compared
+    assert product_key("samsung", items["3"].title, "mobiles") == "samsung|s26fe|256"
+    db = DB(":memory:")
+    db.record(untaxed)
+    db.record(_prod("jumia", "j", "Apple iPhone 18 Pro Max 256GB", 110000, category="mobiles"))
+    d = analyze(db, untaxed)
+    assert not d.others and d.tax == "unpaid"                      # no fake "34% cheaper"
+
+
+def test_arabic_section_words_are_whole_words():
+    from pricebot.catalog import section_for
+    assert section_for("موقد غاز 4 شعلات من الفولاذ المقاوم للصدأ") != "سوبرماركت ومنظفات"   # فول
+    assert section_for("بطارية إنرجايزر 9 فولت") != "سوبرماركت ومنظفات"
+    assert section_for("ورق جدران ذاتي اللصق بنمط الطوب") != "سوبرماركت ومنظفات"                # بن
+    assert section_for("أرزوم أوكا ماكينة إسبريسو سولو") == "أجهزة مطبخ صغيرة"                   # أرز
+    assert section_for("ابل ماك بوك اير M5 - مقاس 13 بوصة") == "لابتوب وكمبيوتر"
+    assert section_for("هواوي ميت باد SE - مقاس 11 بوصة") == "تابلت"
+    for t in ("زيت عباد الشمس كريستال 800 مل", "مناديل فاين 10 علب", "والزيوت", "بالأرز البسمتي"):
+        assert section_for(t) == "سوبرماركت ومنظفات", t
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

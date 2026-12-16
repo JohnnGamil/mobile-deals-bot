@@ -105,7 +105,8 @@ def history_text(title: str, rows, now: int | None = None) -> str:
 
 STORE_HOME = {"amazon": "https://www.amazon.eg", "noon": "https://www.noon.com/egypt-ar/",
               "jumia": "https://www.jumia.com.eg", "btech": "https://btech.com/ar", "dream2000": "https://dream2000.com",
-              "vodafone": "https://eshop.vodafone.com.eg/ar/"}
+              "vodafone": "https://eshop.vodafone.com.eg/ar/",
+              "alsheikh": "https://alsheikhstores.com"}
 
 
 _CAP = re.compile(r"(?:max(?:imum)?\s+discount\s+(?:of\s+)?(?:EGP|LE)?\s*|(?:حتى|بحد أقصى|حد أقصى)\s*)([\d,]+)\s*(?:جنيه|ج\.?م|EGP|LE)?", re.I)
@@ -178,7 +179,8 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8) -> 
         stores.setdefault(r["store"], r)          # rows are sorted cheapest first
     lines = [f"🔎 <b>{html.escape(query)}</b> — لقيت {len(rows):,} منتج في {len(stores)} متجر", ""]
     best = rows[0]
-    lines.append(f'💰 أرخص سعر دلوقتي: <b>{egp(best["last_price"])}</b> في {STORE_LABELS.get(best["store"], best["store"])}')
+    lines.append(f'💰 أرخص سعر دلوقتي: <b>{egp(best["last_price"])}</b> في {STORE_LABELS.get(best["store"], best["store"])}'
+                 + (" (🧾❌ مش مدفوع الضريبة)" if best["tax"] == "unpaid" else ""))
     lines.append(f'    <a href="{html.escape(best["url"])}">{html.escape(best["title"][:80])}</a>')
     if len(prices) > 1:
         lines.append(f"📊 متوسط السعر دلوقتي: <b>{egp(sum(prices) / len(prices))}</b> "
@@ -193,10 +195,19 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8) -> 
                          sorted(stores.items(), key=lambda x: x[1]["last_price"]))
         lines.append(f"🏪 أرخص في كل متجر: {per}")
     lines += ["", "<b>أرخص العروض:</b>"]
-    for n, r in enumerate(rows[:limit], 1):
+    shown, seen = [], set()
+    for r in rows:                       # one line per offer, not one per colour of it
+        same = (r["store"], r["last_price"], r["model_key"] or r["title"][:45])
+        if same not in seen:
+            seen.add(same)
+            shown.append(r)
+        if len(shown) == limit:
+            break
+    for n, r in enumerate(shown, 1):
         was = f" <s>{egp(r['last_list_price'])}</s>" if r["last_list_price"] and r["last_list_price"] > r["last_price"] else ""
+        tax = {"unpaid": " · 🧾❌ مش مدفوع الضريبة", "paid": " · 🧾✅ مدفوع الضريبة"}.get(r["tax"] or "", "")
         lines.append(f'{n}. <a href="{html.escape(r["url"])}">{html.escape(r["title"][:70])}</a>\n'
-                     f'    <b>{egp(r["last_price"])}</b>{was} · {STORE_LABELS.get(r["store"], r["store"])}')
+                     f'    <b>{egp(r["last_price"])}</b>{was} · {STORE_LABELS.get(r["store"], r["store"])}{tax}')
     if len(rows) > 60:
         lines.append("\n💡 النتايج كتير: زوّد كلمة عشان تضيّق البحث (الماركة، الموديل، السعة، المقاس).")
     return "\n".join(lines)
@@ -220,7 +231,7 @@ def keyword_alert_text(keyword: str, rows, previous: float | None, target: float
 
 HELP = """أهلاً بيك في بوت العروض 🛒
 
-البوت بيلف لوحده طول الوقت على <b>أمازون ونون وجوميا وبي تك ودريم 2000 وفودافون</b>، على كل الأقسام: موبايلات، لابتوبات، شاشات، أجهزة منزلية، سوبرماركت، منظفات، تجميل، ملابس، لعب أطفال وغيرهم. بيسجل سعر كل منتج، وأول ما حاجة تنزل نزول حقيقي (مش خصم وهمي) يبعتلك.
+البوت بيلف لوحده طول الوقت على <b>أمازون ونون وجوميا وبي تك ودريم 2000 وفودافون والشيخ</b>، على كل الأقسام: موبايلات، لابتوبات، شاشات، أجهزة منزلية، سوبرماركت، منظفات، تجميل، ملابس، لعب أطفال وغيرهم. بيسجل سعر كل منتج، وأول ما حاجة تنزل نزول حقيقي (مش خصم وهمي) يبعتلك.
 📱 الموبايلات ليها أولوية، و⭐ سامسونج أكتر.
 
 <b>🔎 اعرف سعر أي حاجة:</b> اكتب اسمها وخلاص، زي:

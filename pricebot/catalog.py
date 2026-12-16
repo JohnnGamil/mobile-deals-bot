@@ -89,21 +89,28 @@ def normalize_brand(brand: str | None, title: str = "") -> str | None:
 # section label -> words (title or store category). Order matters: first match wins.
 SECTIONS: list[tuple[str, list[str]]] = [
     ("إكسسوارات موبايل", ["جراب", "كفر", "اسكرينة", "اسكرين", "حماية شاشة", "screen protector", "case cover",
-                          "شاحن", "charger", "كابل", "cable", "باور بانك", "power bank", "حامل موبايل"]),
+                          "شاحن", "charger", "كابل", "cable", "باور بانك", "power bank", "حامل موبايل", "شواحن",
+                          "إكسسوارات موبايل", "اكسسوارات موبايل", "الشواحن", "battery pack", "smarttag", "سمارت تاج",
+                          "airtag", "اير تاج", "باقة الحماية"]),
     ("ساعات ذكية", ["smart watch", "smartwatch", "ساعة ذكية", "ساعه ذكيه", "galaxy watch", "apple watch", "smart band",
-                    "سوار ذكي", "wearables"]),
+                    "سوار ذكي", "wearables", "الساعات الذكية", "ساعات ذكية", "ساعة ابل", "ساعة آبل", "ساعه ابل",
+                    "ساعة سامسونج", "ساعة هواوي", "ساعة شاومي", "ساعة هونر", "ساعة اوبو", "امازفيت", "amazfit",
+                    "whoop", "ووب", "متعقبات اللياقة", "أجهزة تتبع اللياقة", "تتبع اللياقة", "garmin", "جارمن",
+                    "واتش فيت", "watch fit", "trackfit"]),
     ("سماعات وصوتيات", ["سماعة", "سماعات", "headphone", "earbuds", "earphone", "airpods", "speaker", "مكبر صوت",
-                        "ساوند بار", "soundbar", "audio"]),
-    ("تابلت", ["tablet", "تابلت", "ipad", "ايباد", "اي باد", "اى باد", "galaxy tab", "tab s", "tab a", "e-reader",
+                        "ساوند بار", "soundbar", "audio", "ساوند كور", "ساوندكور", "soundcore", "فري بادز", "freebuds",
+                        "بادز", "buds", "ايربودز", "إيربودز", "مكبرات الصوت", "freelace", "سبيكر", "speaker"]),
+    ("تابلت", ["tablet", "تابلت", "ipad", "ايباد", "اي باد", "اى باد", "galaxy tab", "tab s", "tab a", "e-reader", "جهاز لوحي", "ميت باد", "ميتباد",
+               "matepad", "ريدمي باد", "redmi pad", "شاومي باد", "xiaomi pad", "هونر باد", "honor pad", "lenovo tab", "لينوفو تاب",
                "تاب "]),
-    ("لابتوب وكمبيوتر", ["laptop", "لابتوب", "لاب توب", "notebook", "macbook", "كمبيوتر", "desktop", "all-in-one",
+    ("لابتوب وكمبيوتر", ["laptop", "لابتوب", "لاب توب", "notebook", "macbook", "ماك بوك", "ماكبوك", "imac", "آي ماك", "كمبيوتر", "desktop", "all-in-one",
                           "computing", "computers", "laptops", "شاشة كمبيوتر", "monitor", "طابعة", "printer",
                           "كيبورد", "keyboard", "ماوس", "mouse", "هارد", "ssd", "فلاشة", "راوتر", "router",
                           "واي فاي", "wifi", "wi-fi", "اكسس بوينت", "access point", "mesh", "سويتش شبكة",
                           "كارت شبكة", "ups", "محول usb", "hdmi", "usb-c", "محطة ارساء", "docking", "hub",
                           "باركود", "routers", "networking", "computer accessories"]),
     ("ألعاب وبلايستيشن", ["playstation", "بلايستيشن", "بلاي ستيشن", "ps5", "ps4", "xbox", "nintendo", "gaming",
-                          "جيمينج", "دراع", "controller", "video games", "consoles"]),
+                          "جيمينج", "دراع", "ذراع تحكم", "dualsense", "controller", "video games", "consoles"]),
     ("تلفزيونات", ["تلفزيون", "تليفزيون", "شاشة سمارت", "شاشه سمارت", "smart tv", " tv ", "television", "tv-video",
                    "tvs", "led tv", "qled", "oled", "بوصة", "بوصه", "شاشة ال اي دي", "projector", "بروجكتور"]),
     ("تكييفات ومراوح", ["تكييف", "مكيف", "air conditioner", "split ac", "climate", "air-conditioners",
@@ -117,35 +124,37 @@ SECTIONS: list[tuple[str, list[str]]] = [
                           "كاتل", "غلاية", "kettle", "ماكينة قهوة", "coffee maker", "coffee machine", "عجان", "mixer", "توستر", "toaster",
                           "مكواة", "iron", "kitchen appliances", "اير فراير", "ايرفراير", "مقلاة هوائية",
                           "هاند بلندر", "مفرمة", "مضرب", "محضر طعام", "معالج طعام", "عصارة", "juicer",
-                          "حلة ضغط", "حله ضغط", "pressure cooker", "صانعة قهوة", "اسبريسو", "espresso", "ساندوتش",
+                          "حلة ضغط", "حله ضغط", "pressure cooker", "صانعة قهوة", "اسبريسو", "إسبريسو", "آلة صنع القهوة", "آلة القهوة", "espresso", "ساندوتش",
                           "air fryer", "kitchen", "small home appliances"]),
     ("مكانس وتنظيف", ["مكنسة", "مكنسه", "vacuum", "مكنسة روبوت"]),
     ("عناية شخصية", ["ماكينة حلاقة", "shaver", "trimmer", "مزيل شعر", "epilator", "سشوار", "hair dryer",
-                     "مكواة شعر", "straightener", "عطر", "perfume", "personal care", "health-beauty"]),
+                     "مكواة شعر", "straightener", "تصفيف الشعر", "مصفف شعر", "فرد الشعر", "عطر", "perfume", "personal care", "health-beauty"]),
     ("كاميرات", ["camera", "كاميرا", "lens", "عدسة", "drone", "درون", "gopro", "جرس باب", "ميكروفون",
                  "microphone"]),
     ("رياضة وألعاب أطفال", ["لعبة", "العاب اطفال", "toys", "مكعبات", "دراجة", "عجلة", "تمارين", "fitness",
-                            "sports", "dumbbell", "دمبل", "sports equipment", "toys games", "strollers gear", "nursery"]),
+                            "sports", "dumbbell", "دمبل", "سكوتر", "اسكوتر", "مشاية كهربائية", "treadmill", "scooter", "السكوترات", "sports equipment", "toys games", "strollers gear", "nursery"]),
     ("عربيات وموتوسيكلات", ["سيارة", "سياره", "عربية", "automobile", "car ", "motorcycle", "موتوسيكل", "اطار",
-                            "كاوتش", "زيت موتور", "زيت محرك", "engine oil", "motor oil", "car electronics accessories"]),
-    ("تجميل وعناية", ["شامبو", "بلسم", "جل استحمام", "شاور جل", "كريم", "لوشن", "صابون", "مكياج", "makeup",
+                            "كاوتش", "زيت موتور", "زيت محرك", "20w-50", "10w-40", "5w-30", "حصائر أرضية", "engine oil", "motor oil", "car electronics accessories"]),
+    ("تجميل وعناية", ["شامبو", "بلسم", "جل استحمام", "شاور جل", "شاور جيل", "جيل استحمام", "مسكرة", "ماسكرا",
+                      "كونتور", "لون شعر", "صبغة شعر", "مزيل العرق", "معجون الاسنان", "معجون الأسنان", "أظافر",
+                      "اظافر", "مناكير", "روج", "احمر شفاه", "أحمر شفاه", "مرطب", "كريم", "لوشن", "صابون", "مكياج", "makeup",
                       "مزيل عرق", "ديودرنت", "زيت شعر", "سيروم", "واقي شمس", "معجون اسنان", "فرشاة اسنان",
                       "حفاضات", "حفاضه", "بامبرز", "pampers", "diapers", "feeding nursing", "baby food", "health beauty", "beauty", "skin care", "hair care",
                       "oral care", "fragrances", "baby care", "health medical", "perfumes", "hair oil"]),
-    ("سوبرماركت ومنظفات", ["زيت", "سكر", "ارز", "أرز", "مكرونة", "مكرونه", "شاي", "قهوة", "نسكافيه", "بن ",
+    ("سوبرماركت ومنظفات", ["زيت", "زيوت", "سكر", "ارز", "أرز", "مكرونة", "مكرونه", "شاي", "قهوة", "نسكافيه", "بن ",
                            "لبن", "حليب", "جبن", "جبنه", "تونة", "تونه", "مياه معدنية", "عصير", "مشروب", "بسكويت",
-                           "شيكولاتة", "شوكولاتة", "شيبسي", "عسل", "مربى", "تمر", "بقوليات", "عدس", "فول",
+                           "شيكولاتة", "شوكولاتة", "شيبسي", "عسل", "مربى", "كبسولات قهوة", "كبسولات", "رايب", "زبادي", "مياه", "كلوريل", "صلصة", "كاتشب", "مايونيز", "تمر", "بقوليات", "عدس", "فول",
                            "مناديل", "ورق تواليت", "مسحوق", "منظف", "منعم", "كلور", "مطهر", "سائل غسيل",
                            "اكياس قمامة", "معطر", "food cupboard", "beverages", "groceries", "grocery", "laundry",
                            "household cleaning", "snacks", "breakfast", "dairy", "canned", "tissue", "detergent", "drinks",
                            "coffee", "tea", "juice", "chocolate", "biscuits", "rice", "pasta", "sugar", "honey"]),
-    ("أدوات منزلية ومفروشات", ["مرتبة", "مرتبه", "مخدة", "ملاية", "مفرش", "حلل", "طقم حلل", "اطباق", "كوب",
+    ("أدوات منزلية ومفروشات", ["مرتبة", "مرتبه", "مخدة", "ملاية", "مفرش", "حلل", "حلة", "طقم حلل", "كسرولة", "مقلاية", "صينية", "طقم عشاء", "ستائر", "ستارة", "اطباق", "كوب",
                                 "ترمس", "home", "kitchen dining", "bedding", "furniture", "كرسي", "مكتب خشب", "دولاب", "ديكور", "decor", "سجادة",
                                 "ستارة", "اضاءة", "لمبة", "lighting", "حمام", "bath", "storage organization"]),
     ("ملابس وأحذية", ["حذاء", "كوتشي", "شوز", "جوارب", "شراب", "سويت شيرت", "تيشيرت", "بنطلون", "جاكيت",
                       "jacket", "shoes", "sneakers", "fashion", "شنطة", "شنطه", "bag", "men fashion", "women fashion",
                       "travel luggage", "clothing", "mens watches", "womens watches", "شنط سفر", "luggage"]),
-    ("كتب ومكتب", ["كتاب", "رواية", "book", "books", "قلم", "كشكول", "دفتر", "office products", "stationery",
+    ("كتب ومكتب", ["كتاب", "رواية", "book", "books", "قلم", "أقلام", "اقلام", "كشكول", "دفتر", "office products", "stationery",
                    "school", "arts crafts", "office electronics", "musical instruments", "آلة موسيقية"]),
     ("حيوانات أليفة", ["قطط", "قطة", "كلاب", "كلب", "pet ", "pets", "cat food", "dog food"]),
 ]
@@ -157,8 +166,14 @@ def _section_pattern(words: list[str]) -> re.Pattern:
         w = w.strip().lower()
         if w.isascii():   # English: whole words only ("fan" is not "fantastic", "ups" is not "cups")
             parts.append(r"(?<![a-z0-9])" + re.escape(w) + r"(?![a-z0-9])")
+        elif " " in w or len(w) > 5:
+            parts.append(re.escape(w))   # phrases and long words are specific enough as they are
         else:
-            parts.append(re.escape(w))
+            # short Arabic words: a whole word, with ال / و / ب / ل in front and plural or feminine endings,
+            # so "أرز" isn't "أرزوم", "زيت" isn't "زيتوني" and "فول" isn't "فولت"
+            stem = re.escape(w[:-1]) + "[ةه]" if w[-1] in "ةه" else re.escape(w)
+            parts.append(r"(?<![\u0621-\u064a])(?:وال|بال|لل|ال|و|ب|ل)?" + stem +
+                         r"(?:ات|ين|ون|ان|ها|ة|ه)?(?![\u0621-\u064a])")
     return re.compile("|".join(parts))
 
 
