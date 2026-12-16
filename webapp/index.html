@@ -292,8 +292,10 @@ function spark(h) {
   const d = h.map((p, i) => (i ? "L" : "M") + px(p[0]).toFixed(1) + " " + py(p[1]).toFixed(1)).join(" ");
   const trend = ys.at(-1) < ys[0] ? "var(--real)" : ys.at(-1) > ys[0] ? "var(--fake)" : "var(--hint)";
   return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="أقل سعر كل يوم">
-    <path d="${d}" fill="none" stroke="${trend}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
-    <div class="sub">أقل سعر كل يوم في آخر ${h.length} يوم: من ${fmt(ys[0])} لـ ${fmt(ys.at(-1))}</div>`;
+    <path d="${d}" fill="none" stroke="${trend}" stroke-width="2" vector-effect="non-scaling-stroke"/>
+    ${(lo => `<circle cx="${px(lo[0]).toFixed(1)}" cy="${py(lo[1]).toFixed(1)}" r="3.5" fill="var(--real)"/>`)(h[ys.indexOf(y0)])}</svg>
+    <div class="sub">أقل سعر كل يوم في آخر ${h.length} ${h.length <= 10 ? "أيام" : "يوم"}: من ${fmt(ys[0])} لـ ${fmt(ys.at(-1))}${y0 < Math.min(ys[0], ys.at(-1))
+      ? ` · <span style="color:var(--real)">●</span> أقل سعر ${fmt(y0)} يوم ${(d => d.getDate() + "/" + (d.getMonth() + 1))(new Date(h[ys.indexOf(y0)][0] * 1000))}` : ""}</div>`;
 }
 // every bank or company the store lists with its longest 0% plan, yours first
 function planTable(plan, price, bank) {
