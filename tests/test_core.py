@@ -516,6 +516,52 @@ def test_handoff_knows_when_the_cloud_answers_telegram():
     assert not run_is_answering(job("in_progress", done, done))                   # finished answering, saving
 
 
+def test_budget_questions_are_understood():
+    from pricebot.query import parse_budget, split_section
+    cases = {
+        "سامسونج تحت 15000": ("سامسونج", None, 15000),
+        "موبايل من 10 لـ 20 ألف": ("موبايل", 10000, 20000),
+        "ثلاجة اقل من 25k": ("ثلاجة", None, 25000),
+        "موبايل بين 8000 و 12000": ("موبايل", 8000, 12000),
+        "تكييف 1.5 حصان تحت ٣٠ ألف": ("تكييف 1.5 حصان", None, 30000),
+        "سماعة فوق 2000": ("سماعة", 2000, None),
+    }
+    for text, (words, low, high) in cases.items():
+        b = parse_budget(text)
+        assert (b.words, b.low, b.high) == (words, low, high), (text, b)
+    for plain in ("A57 256", "ثلاجة 18 قدم", "redmi note 13 8/256", "S26 FE", "تحت 5"):
+        assert not parse_budget(plain).any, plain
+    assert split_section("موبايل سامسونج") == ("mobiles", "سامسونج")
+    assert split_section("ديب فريزر") == ("ثلاجات وديب فريزر", "")
+    assert split_section("مناديل") == (None, "مناديل")                       # a product, not a section
+    assert split_section("ايفون 16") == ("mobiles", "apple 16")
+
+
+def test_budget_search_one_line_per_model_and_no_junk():
+    db = DB(":memory:")
+    db.record(_prod("jumia", "1", "Samsung Galaxy A57 5G 256GB", 29000, category="mobiles"))
+    db.record(_prod("btech", "2", "سامسونج جالاكسي A57 5G 256 جيجا", 30500, category="mobiles"))
+    db.record(_prod("amazon", "3", "Samsung Galaxy A37 5G 256GB", 21000, category="mobiles"))
+    db.record(_prod("noon", "4", "Samsung Galaxy S25 Ultra 256GB", 12999, category="mobiles"))   # wrong listing
+    db.record(_prod("amazon", "5", "ميكروفون لافالير لاسلكي لأجهزة آيفون 256GB", 5800, category="mobiles"))
+    section, models = db.budget_search("موبايل سامسونج", None, 35000)
+    assert section == "mobiles"
+    titles = [m["row"]["title"] for m in models]
+    assert len(models) == 2 and "A57" in titles[0] and "A37" in titles[1], titles   # dearest model first
+    assert models[0]["row"]["last_price"] == 29000 and models[0]["stores"] == {"jumia", "btech"}
+
+
+def test_macs_and_accessories_are_not_phones():
+    db = DB(":memory:")
+    db.record(_prod("alsheikh", "m", "ابل ماك بوك اير M5 - مقاس 13 بوصة - 256GB / 16GB RAM", 60000, category="mobiles"))
+    db.record(_prod("amazon", "x", "ميكروفون لافالير لاسلكي لأجهزة آيفون", 5800, category="mobiles"))
+    db.record(_prod("jumia", "p", "Xiaomi Redmi Note 17 Pro 256GB + Free Buds 8 Active", 25899, category="mobiles"))
+    db.record(_prod("alsheikh", "n", "ابل ماك ميني M4 - 256GB / 12GB RAM Apple", 29000))
+    cats = {r["sku"]: r["category"] for r in db.con.execute("SELECT sku, category FROM products")}
+    assert cats["m"] != "mobiles" and cats["x"] != "mobiles" and cats["n"] != "mobiles"
+    assert cats["p"] == "mobiles"                                                    # a phone with a gift
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

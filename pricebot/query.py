@@ -1,0 +1,122 @@
+"""Understanding a price question: "سامسونج تحت 15000", "موبايل من 10 لـ 20 ألف", "لابتوب في حدود 30k".
+
+parse_budget() splits the text into the words to search for and a price range. A number
+only counts as a price next to a budget word (تحت، من .. لـ، في حدود ...) or a currency /
+thousands word (ألف، جنيه، k), so "A57 256" or "ثلاجة 18 قدم" stay plain searches.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫٬", "0123456789.,")
+_NUM = r"(\d+(?:[.,]\d+)*)\s*(ألف|الف|آلاف|الاف|k|K|ك)?(?:\s*(?:ج\.م|جنيه|جنية|ج|egp|le|pounds?))?"
+_TO = r"\s*(?:لـ|ل|الى|إلى|الي|لحد|to|-|–|و|and)\s*"
+
+_RANGE = re.compile(r"(?:من|بين|between|from)?\s*" + _NUM + _TO + _NUM, re.I)
+_UNDER = re.compile(r"(?:تحت|اقل من|أقل من|اقل|أقل|لحد|لغاية|لغايه|بحد اقصى|بحد أقصى|مش اكتر من|مش أكتر من|"
+                    r"ما يزيدش عن|under|below|less than|max|up to|<)\s*" + _NUM, re.I)
+_OVER = re.compile(r"(?:فوق|اكتر من|أكتر من|اكثر من|أكثر من|over|above|more than|min|>)\s*" + _NUM, re.I)
+_ABOUT = re.compile(r"(?:في حدود|فى حدود|حوالي|حوالى|تقريبا|تقريباً|around|about|~)\s*" + _NUM, re.I)
+_PLAIN = re.compile(r"(?<![\w.])" + r"(\d+(?:[.,]\d+)*)\s*(ألف|الف|آلاف|الاف|k|K)(?![\w])|"
+                    r"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+)\s*(?:ج\.م|جنيه|جنية|egp)(?![\w])", re.I)
+_FILLER = re.compile(r"(?:^|\s)(?:عايز|عاوز|محتاج|ابغى|نفسي في|هات|ورّيني|وريني|اقترح|اقترحلي|رشحلي|رشح|افضل|أفضل|"
+                     r"احسن|أحسن|ب|بـ|في|سعر|بسعر|ميزانية|ميزانيتي|ميزانيه|budget|best|for)(?=\s|$)")
+
+
+@dataclass
+class Budget:
+    words: str
+    low: float | None = None
+    high: float | None = None
+
+    @property
+    def any(self) -> bool:
+        return self.low is not None or self.high is not None
+
+
+def _value(num: str, unit: str | None) -> float:
+    n = num.replace(",", "") if num.count(",") and all(len(p) == 3 for p in num.split(",")[1:]) else num.replace(",", ".")
+    v = float(n)
+    if unit:
+        v *= 1000
+    return v
+
+
+def parse_budget(text: str) -> Budget:
+    t = " " + (text or "").translate(_DIGITS).strip() + " "
+    low = high = None
+    m = _RANGE.search(t)
+    if m and (m.group(2) or m.group(4) or re.search(r"(?:من|بين|between|from)\s*\d", m.group(0), re.I)
+              or float(m.group(3).replace(",", "")) >= 1000):
+        a, b = _value(m.group(1), m.group(2)), _value(m.group(3), m.group(4))
+        if m.group(4) and not m.group(2) and a < 1000:      # "من 10 لـ 20 ألف": the ألف covers both
+            a *= 1000
+        if a > b:
+            a, b = b, a
+        if b >= 100:
+            low, high = a, b
+            t = t[:m.start()] + " " + t[m.end():]
+    if high is None and (m := _UNDER.search(t)):
+        high = _value(m.group(1), m.group(2))
+        t = t[:m.start()] + " " + t[m.end():]
+    if low is None and (m := _OVER.search(t)):
+        low = _value(m.group(1), m.group(2))
+        t = t[:m.start()] + " " + t[m.end():]
+    if low is None and high is None and (m := _ABOUT.search(t)):
+        v = _value(m.group(1), m.group(2))
+        low, high = round(v * 0.85), round(v * 1.1)
+        t = t[:m.start()] + " " + t[m.end():]
+    if low is None and high is None and (m := _PLAIN.search(t)):
+        v = _value(m.group(1), m.group(2)) if m.group(1) else _value(m.group(3), None)
+        low, high = round(v * 0.85), round(v * 1.1)            # "موبايل 15 ألف" means about that
+        t = t[:m.start()] + " " + t[m.end():]
+    for v in (low, high):
+        if v is not None and v < 50:                            # "تحت 5" is not a budget
+            return Budget(words=(text or "").strip())
+    words = _FILLER.sub(" ", t) if (low is not None or high is not None) else t
+    words = re.sub(r"\s+", " ", words).strip(" ،,.-")
+    return Budget(words=words, low=low, high=high)
+
+
+# general words that name a whole section ("موبايل تحت 15000"); product words like "مناديل" stay search words
+SECTION_WORDS = {
+    "mobiles": ["موبايل", "موبايلات", "تليفون", "تلفون", "هاتف", "phone", "mobile", "smartphone"],
+    "لابتوب وكمبيوتر": ["لابتوب", "لاب توب", "laptop", "notebook", "كمبيوتر"],
+    "تابلت": ["تابلت", "tablet", "ايباد", "آيباد", "ipad"],
+    "تلفزيونات": ["تلفزيون", "تليفزيون", "تلفزيونات", "شاشة تلفزيون", "tv"],
+    "ثلاجات وديب فريزر": ["ثلاجة", "ثلاجه", "تلاجة", "تلاجه", "ديب فريزر", "fridge"],
+    "غسالات": ["غسالة", "غساله"],
+    "تكييفات ومراوح": ["تكييف", "تكييفات", "مكيف", "مروحة"],
+    "سماعات وصوتيات": ["سماعة", "سماعه", "سماعات", "ايربودز", "headphones", "earbuds"],
+    "ساعات ذكية": ["ساعة ذكية", "ساعه ذكيه", "سمارت واتش", "smartwatch", "ساعة"],
+    "بوتاجازات وأفران": ["بوتاجاز", "بوتجاز", "فرن", "ميكروويف"],
+    "مكانس وتنظيف": ["مكنسة", "مكنسه"],
+    "كاميرات": ["كاميرا", "camera"],
+    "ألعاب وبلايستيشن": ["بلايستيشن", "بلاي ستيشن", "playstation", "جهاز العاب"],
+}
+
+
+_IPHONE = re.compile(r"(?:^|\s)(ايفون|آيفون|أيفون|iphone)(?=\s|$)", re.I)
+
+
+def names_other_section(title: str, section: str) -> bool:
+    """The title names a different kind of product and never this one: 'تلفزيون ... 75 بوصة' under laptops."""
+    t = " " + " ".join(re.sub(r"[^\w\s]", " ", (title or "").lower()).split()) + " "
+    has = lambda names: any(f" {n} " in t for n in names)
+    if has(SECTION_WORDS.get(section, [])):
+        return False
+    return any(has(names) for s, names in SECTION_WORDS.items() if s not in (section, "mobiles"))
+
+
+def split_section(words: str) -> tuple[str | None, str]:
+    """'موبايل سامسونج' -> ('mobiles', 'سامسونج'); 'ديب فريزر' -> ('ثلاجات وديب فريزر', ''); 'مناديل' -> (None, 'مناديل')."""
+    if _IPHONE.search(words or ""):                 # iPhones are Apple phones: not iPads or Macs
+        rest = _IPHONE.sub(" ", words)
+        return "mobiles", " ".join(("apple " + rest).split())
+    text = " " + " ".join((words or "").lower().split()) + " "
+    for section, names in SECTION_WORDS.items():
+        for name in sorted(names, key=len, reverse=True):
+            if f" {name} " in text:
+                return section, " ".join(text.replace(f" {name} ", " ", 1).split())
+    return None, (words or "").strip()

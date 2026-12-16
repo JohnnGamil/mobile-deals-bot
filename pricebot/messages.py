@@ -213,6 +213,39 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8) -> 
     return "\n".join(lines)
 
 
+def budget_text(budget, section: str | None, models: list[dict], limit: int = 10) -> str:
+    """Answer to "what can I get for this money": the strongest choices in the range, one per model."""
+    if budget.low is not None and budget.high is not None:
+        rng = f"من {egp(budget.low)} لـ {egp(budget.high)}"
+    elif budget.high is not None:
+        rng = f"لحد {egp(budget.high)}"
+    else:
+        rng = f"من {egp(budget.low)} وطالع"
+    what = "موبايلات" if section == "mobiles" else (section or budget.words)
+    head = f"💸 <b>{html.escape(what)}</b>"
+    if section and len(budget.words.split()) > 1:       # "سامسونج موبايل" -> موبايلات (سامسونج موبايل)
+        head += f" ({html.escape(budget.words)})"
+    lines = [f"{head} {rng}", f"لقيت {len(models):,} موديل في الميزانية دي", ""]
+    if budget.high is not None:
+        lines.append("<b>أقوى حاجات تقدر تجيبها</b> (الأغلى الأول، وكل موديل بأرخص متجر):")
+    else:
+        lines.append("<b>أرخص الموديلات في النطاق ده:</b>")
+    for n, m in enumerate(models[:limit], 1):
+        r = m["row"]
+        others = len(m["stores"]) - 1
+        tax = " · 🧾❌ مش مدفوع الضريبة" if r["tax"] == "unpaid" else ""
+        was = f" <s>{egp(r['last_list_price'])}</s>" if r["last_list_price"] and r["last_list_price"] > r["last_price"] else ""
+        more = f" (وفي {others} {'متجر' if others == 1 else 'متاجر'} تاني)" if others else ""
+        lines.append(f'{n}. <a href="{html.escape(r["url"])}">{html.escape(r["title"][:70])}</a>\n'
+                     f'    <b>{egp(r["last_price"])}</b>{was} · {STORE_LABELS.get(r["store"], r["store"])}{more}{tax}')
+    if len(models) > limit:
+        cheapest = min(models, key=lambda m: m["row"]["last_price"])["row"]
+        lines.append(f'\n💰 أرخص حاجة في النطاق: <b>{egp(cheapest["last_price"])}</b> · '
+                     f'{html.escape(cheapest["title"][:50])}')
+        lines.append("💡 ضيّق البحث بماركة أو مواصفة، زي: <code>سامسونج 256 تحت 20 الف</code>")
+    return "\n".join(lines)
+
+
 def keyword_alert_text(keyword: str, rows, previous: float | None, target: float | None) -> str:
     best = rows[0]
     head = (f"🎯 <b>{html.escape(keyword)}</b> وصل للسعر اللي طلبته!" if target and best["last_price"] <= target
@@ -237,6 +270,10 @@ HELP = """أهلاً بيك في بوت العروض 🛒
 <b>🔎 اعرف سعر أي حاجة:</b> اكتب اسمها وخلاص، زي:
 <code>ثلاجة توشيبا</code> أو <code>ايفون 16 برو</code> أو <code>قلاية هوائية</code>
 هقولك أرخص سعر دلوقتي، والمتوسط، وأقل سعر شفناه، وأرخص سعر في كل متجر.
+
+<b>💸 معاك ميزانية؟</b> قولها بالكلام، زي:
+<code>موبايل سامسونج تحت 15000</code> · <code>لابتوب من 20 لـ 30 ألف</code> · <code>ثلاجة في حدود 25 الف</code>
+هقولك أقوى حاجات تقدر تجيبها بالفلوس دي، كل موديل بأرخص متجر.
 
 <b>🔔 خليني أتابعلك حاجة:</b>
 <code>/watch شاشة سامسونج 55</code> ← هبعتلك كل ما أرخص واحدة ترخص

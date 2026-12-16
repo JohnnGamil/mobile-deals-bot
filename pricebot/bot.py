@@ -22,7 +22,7 @@ from .db import ALL_STORES, DB
 from .deals import DAY, DealInfo
 from .catalog import SECTION_NAMES, find_section, normalize_brand
 from .messages import (HELP, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text,
-                       keyword_alert_text, price_text)
+                       keyword_alert_text, price_text, budget_text)
 from .scanner import Scanner
 from .stores.couponsites import CouponSites
 from .stores import STORE_LABELS, Amazon, BTech, Dream2000, Vodafone, AlSheikh, Jumia, Noon, Phones7, Product, StoreBlocked, StoreUnavailable
@@ -389,7 +389,29 @@ class PriceBot:
                                        parse_mode=ParseMode.HTML)
             return
         user = self.db.ensure_user(u.effective_chat.id)
-        rows = [r for r in self.db.search(query) if r["store"] in user["stores"].split(",")]
+        from .query import parse_budget
+        budget = parse_budget(query)
+        if budget.any and budget.words:
+            section, models = self.db.budget_search(budget.words, budget.low, budget.high, user["stores"].split(","))
+            if models:
+                await u.message.reply_text(budget_text(budget, section, models), parse_mode=ParseMode.HTML,
+                                           disable_web_page_preview=True)
+                return
+            if section:
+                await u.message.reply_text(
+                    f"مش لاقي حاجة في الميزانية دي من اللي البوت شافه في آخر 3 أيام 🤔\n"
+                    "جرب توسّع النطاق شوية، أو قوله يتابعلك: "
+                    f"<code>/watch {html.escape(budget.words)} {int(budget.high or budget.low)}</code>",
+                    parse_mode=ParseMode.HTML)
+                return
+            query = budget.words                     # not a section: search the words, filtered by price below
+        elif budget.any:
+            await u.message.reply_text("قولي نوع الحاجة مع الميزانية، زي: <code>موبايل تحت 15000</code> أو "
+                                       "<code>لابتوب من 20 لـ 30 ألف</code>", parse_mode=ParseMode.HTML)
+            return
+        rows = [r for r in self.db.search(query) if r["store"] in user["stores"].split(",")
+                and (budget.low is None or r["last_price"] >= budget.low)
+                and (budget.high is None or r["last_price"] <= budget.high)]
         if not rows:
             await u.message.reply_text(
                 f"مش لاقي \"{html.escape(query)}\" في اللي البوت شافه في آخر 3 أيام 🤔\n"

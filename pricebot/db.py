@@ -9,7 +9,7 @@ import time
 from .stores import Product
 
 ALL_STORES = "amazon,jumia,noon,btech,dream2000,vodafone,alsheikh"
-KEYS_VERSION = "8"
+KEYS_VERSION = "9"
 KEEP_DAYS = 120    # price history kept
 GONE_DAYS = 21     # a non-phone product not seen this long is gone from the store (full rotation takes ~3 days)   # bump when brand / section / model-key rules change: stored products get recomputed
 
@@ -91,13 +91,15 @@ class DB:
 
     def _rekey(self) -> None:
         """Recompute brand, section and model key of stored products after the matching rules improved."""
-        from .catalog import looks_like_brand_phone, normalize_brand, section_for
+        from .catalog import is_accessory_title, looks_like_brand_phone, normalize_brand, section_for
         from .verify import product_key
         rows = self.con.execute("SELECT key, title, brand, category, last_price FROM products").fetchall()
         for r in rows:
             brand = normalize_brand(r["brand"], r["title"])
             cat = r["category"]
-            if cat != "mobiles" and looks_like_brand_phone(brand, r["title"], r["last_price"] or 0):
+            if cat == "mobiles" and is_accessory_title(r["title"]):
+                cat = section_for(r["title"], None) or "أخرى"
+            elif cat != "mobiles" and looks_like_brand_phone(brand, r["title"], r["last_price"] or 0):
                 cat = "mobiles"
             elif cat != "mobiles":
                 cat = section_for(r["title"], None if cat == "أخرى" else cat) or "أخرى"
@@ -111,6 +113,9 @@ class DB:
         now = now or int(time.time())
         p.title = html.unescape(p.title or "").strip()   # some stores send '&quot;' in titles
         p.brand = normalize_brand(p.brand, p.title)
+        from .catalog import is_accessory_title
+        if p.category == "mobiles" and is_accessory_title(p.title):
+            p.category = None                     # filed with phones, but it's a microphone / charger / case
         if p.category != "mobiles" and looks_like_brand_phone(p.brand, p.title, p.price):
             p.category = "mobiles"
         if p.category != "mobiles":
@@ -184,6 +189,78 @@ class DB:
             mid = out[len(out) // 2]["last_price"]
             out = [r for r in out if r["last_price"] >= mid * 0.15]
         return out[:limit]
+
+    def budget_search(self, words: str, low: float | None, high: float | None, stores: list[str] | None = None,
+                      max_age: int = 3 * 86400) -> tuple[str | None, list[dict]]:
+        """What can I get for this money? -> (section, one entry per model: its cheapest offer + store count).
+
+        A section word ("موبايل", "لابتوب", "ثلاجة") limits to that section; the other words must be
+        in the title. Same model on several stores = one entry, so the list shows real choices."""
+        from .catalog import is_part, matches, query_terms, section_for
+        from .query import split_section
+        section, rest_text = split_section(words)
+        self._base_median = {}                   # fresh for every search
+        rest = rest_text.split()
+        terms = query_terms(rest_text)
+        sql = "SELECT * FROM products WHERE last_seen>=?"
+        args: list = [int(time.time()) - max_age]
+        if low is not None:
+            sql += " AND last_price>=?"
+            args.append(low)
+        if high is not None:
+            sql += " AND last_price<=?"
+            args.append(high)
+        if section:
+            sql += " AND category=?"
+            args.append(section)
+        elif not terms:
+            return None, []                          # "تحت 5000" of everything: too broad to be useful
+        if stores:
+            sql += f" AND store IN ({','.join('?' for _ in stores)})"
+            args += stores
+        rows = [r for r in self.con.execute(sql, args) if not terms or matches(r["title"], terms)]
+        if not is_part(" ".join(rest)):            # a fridge budget is for fridges, not fridge shelves
+            rows = [r for r in rows if not is_part(r["title"])]
+        if section and section != "mobiles":       # the store filed a TV under laptops: the title says otherwise
+            from .query import names_other_section
+            rows = [r for r in rows if not names_other_section(r["title"], section)]
+        if section and len(rows) >= 8:             # food bags in the fridge section
+            prices = sorted(r["last_price"] for r in rows)
+            floor = prices[len(prices) // 2] * 0.08
+            rows = [r for r in rows if r["last_price"] >= floor]
+        rows = [r for r in rows if not self._suspiciously_cheap(r)]
+        models: dict[str, dict] = {}
+        for r in rows:
+            mk = r["model_key"] if r["model_key"] and "|0" not in r["model_key"] else r["key"]
+            m = models.get(mk)
+            if m is None:
+                models[mk] = {"row": r, "stores": {r["store"]}}
+            else:
+                m["stores"].add(r["store"])
+                if r["last_price"] < m["row"]["last_price"]:
+                    m["row"] = r
+        out = list(models.values())
+        # the most you can get for the money first: the dearest models still in the budget
+        out.sort(key=lambda m: -m["row"]["last_price"] if high is not None else m["row"]["last_price"])
+        return section, out
+
+    def _suspiciously_cheap(self, r) -> bool:
+        """Under half what the same model usually costs (any storage, any store): used, a part, or a wrong listing."""
+        from .verify import below_flagship_floor
+        mk = r["model_key"]
+        if not mk:
+            return False
+        if r["category"] == "mobiles" and below_flagship_floor(mk, r["last_price"]):
+            return True
+        base = "|".join(mk.split("|")[:2]) + "|%"
+        cache = self.__dict__.setdefault("_base_median", {})
+        if base not in cache:
+            prices = sorted(p for (p,) in self.con.execute(
+                "SELECT last_price FROM products WHERE model_key LIKE ? AND last_seen>=?",
+                (base, int(time.time()) - 14 * 86400)))
+            cache[base] = prices[len(prices) // 2] if len(prices) >= 3 else None
+        median = cache[base]
+        return bool(median) and r["last_price"] < median * 0.5
 
     def price_stats(self, keys: list[str], since: int) -> dict:
         """Average and lowest price over a period for a set of products."""

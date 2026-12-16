@@ -146,6 +146,19 @@ def generic_key(brand: str | None, title: str, min_len: int = 5) -> str | None:
     return f"{(brand or '').lower()}|{best}"
 
 
+# new flagships never sell for less than this: a lower "price" is used, refurbished, a part or a wrong listing
+FLAGSHIP_FLOORS = [
+    (re.compile(r"^samsung\|(s2[3-9]ultra|z?fold\d|z?flip\d)"), 25000),
+    (re.compile(r"^samsung\|s2[4-9](plus|\+)?\|"), 18000),
+    (re.compile(r"^apple\|iphone1[5-9]pro(max)?\|"), 30000),
+    (re.compile(r"^apple\|iphone1[6-9]\|"), 25000),
+]
+
+
+def below_flagship_floor(model_key: str | None, price: float) -> bool:
+    return bool(model_key) and any(rx.search(model_key) and price < floor for rx, floor in FLAGSHIP_FLOORS)
+
+
 def product_key(brand: str | None, title: str, category: str | None) -> str | None:
     """Key that is the same for the same product on every store (None = can't tell).
     An untaxed / international version is a different offer: it only meets other untaxed ones."""

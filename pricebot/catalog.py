@@ -266,7 +266,22 @@ PHONE_BRANDS = {"samsung", "apple", "xiaomi", "oppo", "realme", "vivo", "honor",
 _STORAGE = re.compile(r"\d{2,4}\s*(gb|tb|جيجا|جيجابايت|جيجا بايت|تيرا)", re.I)
 _NOT_PHONE = re.compile(r"ipad|اي باد|اى باد|ايباد|tab\b|تاب\b|تابلت|tablet|watch|ساعة|ساعه|buds|سماع|laptop|لابتوب|"
                         r"book|كمبيوتر|جراب|كفر|شاحن|كابل|ذراع|حامل|اسكرين|واقي|بطاقة ذاكرة|ميموري|memory|فلاشة|"
-                        r"هارد|ssd|راوتر|router|tv|تلفزيون|شاشة|شاشه|pad\b|باد\b", re.I)
+                        r"هارد|ssd|راوتر|router|tv|تلفزيون|شاشة|شاشه|pad\b|باد\b|ماك\b|\bmac\b|imac|mac mini|"
+                        r"ميكروفون|microphone|سكوتر|scooter|طابعة|printer", re.I)
+
+# a phone's title starts with the phone; an accessory's starts with what it is ("ميكروفون لافالير لأجهزة آيفون")
+_ACCESSORY_FIRST = re.compile(r"^\W*(?:\w+\s+)?(?:ميكروفون|مايك|شاحن|جراب|كفر|سماعة|سماعه|كابل|وصلة|حامل|ستاند|"
+                              r"اسكرينة|اسكرين|لاصقة|لاصق|واقي|باور بانك|بطارية خارجية|ساعة|ساعه|سوار|قلم|"
+                              r"microphone|mic|charger|case|cover|cable|earbuds|headphones?|power ?bank|"
+                              r"screen protector|holder|stand|smart ?watch|watch|band)\b", re.I)
+
+
+_COMPUTER = re.compile(r"ماك\b|\bmac\b|imac|macbook|ماك بوك|ماكبوك|آي ماك", re.I)
+
+
+def is_accessory_title(title: str) -> bool:
+    """Not a phone, even when a store lists it with phones: an accessory, or a Mac."""
+    return bool(_ACCESSORY_FIRST.search(title or "") or _COMPUTER.search(title or ""))
 
 
 def looks_like_brand_phone(brand: str | None, title: str, price: float) -> bool:
