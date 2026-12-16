@@ -23,6 +23,12 @@ BASE = "https://eg.pricena.com"
 _VARIATIONS = re.compile(r"\s*\[\d+\s+variations?\]\s*$", re.I)
 
 
+def listing_category(target: str) -> str:
+    """'/en/groceries/drinks' -> 'groceries drinks': department and section, for sorting into our sections."""
+    parts = [p for p in target.split("|")[0].strip("/").split("/")[1:3]]
+    return " ".join(parts).replace("-", " ")
+
+
 class Noon(Store):
     name = "noon"
     label = "Noon"
@@ -35,6 +41,14 @@ class Noon(Store):
 
     def owns(self, url: str) -> bool:
         return "noon.com" in url or "pricena.com" in url
+
+    async def plan(self) -> list[tuple[str, int]]:
+        """Every Pricena category (supermarket, home, kids, books...), page 1 each."""
+        from pathlib import Path
+        f = Path(__file__).resolve().parent.parent / "data" / "pricena_categories.txt"
+        paths = [ln.strip() for ln in f.read_text(encoding="utf-8").splitlines()
+                 if ln.strip().startswith("/en/") and "/store/" not in ln]
+        return [(p, 1) for p in paths]
 
     async def search(self, query: str) -> list[Product]:
         return []
@@ -114,7 +128,7 @@ class Noon(Store):
                 image=images.get(url),
                 brand=guess_brand(title) or (title.split()[0].lower() if title else None),
                 category=("mobiles" if "mobile-phones" in target and looks_like_phone(title, price)
-                          else target.rstrip("/").split("/")[-1].replace("-", " ")),
+                          else listing_category(target)),
                 coupon=coupon, coupon_price=coupon_price,
             ))
         return out

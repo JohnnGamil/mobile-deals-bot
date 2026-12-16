@@ -87,7 +87,9 @@ def _open(blob: bytes) -> bytes:
 # ---------- merge ----------
 MERGE_SQL = [
     # newest view of each product wins
-    """INSERT INTO products({pcols}) SELECT {pcols} FROM r.products WHERE true
+    """INSERT INTO products({pcols}) SELECT {pcols} FROM r.products
+       WHERE last_seen >= {keep_cut} AND (category = 'mobiles' OR last_seen >= {gone_cut}
+                                          OR key IN (SELECT key FROM watches))
        ON CONFLICT(key) DO UPDATE SET
          title=excluded.title, url=excluded.url, image=COALESCE(excluded.image, products.image),
          last_price=excluded.last_price, last_list_price=excluded.last_list_price,
@@ -97,7 +99,7 @@ MERGE_SQL = [
          peers=excluded.peers, norm=excluded.norm
        WHERE excluded.last_seen > products.last_seen""",
     """INSERT INTO prices(key, price, ts) SELECT key, price, ts FROM r.prices rp
-       WHERE NOT EXISTS (SELECT 1 FROM prices p WHERE p.key=rp.key AND p.ts=rp.ts)""",
+       WHERE rp.ts >= {keep_cut} AND rp.key IN (SELECT key FROM products) AND NOT EXISTS (SELECT 1 FROM prices p WHERE p.key=rp.key AND p.ts=rp.ts)""",
     """INSERT INTO alerts(chat_id, key, price, ts) SELECT chat_id, key, price, ts FROM r.alerts ra
        WHERE NOT EXISTS (SELECT 1 FROM alerts a WHERE a.chat_id=ra.chat_id AND a.key=ra.key AND a.ts=ra.ts)""",
     """INSERT INTO codes SELECT * FROM r.codes WHERE true
@@ -110,7 +112,7 @@ MERGE_SQL = [
        ON CONFLICT(chat_id, keyword) DO UPDATE SET best=MIN(COALESCE(keywords.best, excluded.best),
                                                             COALESCE(excluded.best, keywords.best))""",
     """INSERT INTO meta(key, value) SELECT key, value FROM r.meta
-       WHERE key IN ('digest_day', 'crawled:couponsites', 'pruned', 'crawled:phones7') OR key LIKE 'q:%'
+       WHERE key IN ('digest_day', 'crawled:couponsites', 'crawled:phones7') OR key LIKE 'q:%'
        ON CONFLICT(key) DO UPDATE SET value=MAX(meta.value, excluded.value)""",
     "INSERT OR IGNORE INTO tombstones(kind, chat_id, ref, ts) SELECT kind, chat_id, ref, ts FROM r.tombstones",
     # what either side deleted stays deleted
@@ -135,7 +137,10 @@ def merge_into(db, other_path: str) -> None:
     DB(other_path).con.close()          # brings an older remote file up to the current schema
     con = db.con
     cols = lambda t: ", ".join(r[1] for r in con.execute(f"PRAGMA table_info({t})"))
-    names = {"pcols": cols("products"), "ucols": cols("users")}
+    from .db import GONE_DAYS, KEEP_DAYS
+    now = int(time.time())
+    names = {"pcols": cols("products"), "ucols": cols("users"),
+             "keep_cut": now - KEEP_DAYS * 86400, "gone_cut": now - GONE_DAYS * 86400}
     con.execute("ATTACH DATABASE ? AS r", (other_path,))
     try:
         for sql in MERGE_SQL:

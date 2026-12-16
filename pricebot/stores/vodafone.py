@@ -1,0 +1,92 @@
+"""Vodafone Egypt e-shop (eshop.vodafone.com.eg): phones, accessories, TVs, laptops, gaming.
+
+robots.txt allows product pages (/ar/prod/...) and lists them all in its sitemap.
+Category pages are drawn in the browser, so the bot reads the product pages, which
+carry the price in standard product data (JSON-LD) and meta tags. Pages that pick
+a colour or storage (?Color=, ?Storage=) are disallowed and never fetched.
+"""
+from __future__ import annotations
+
+import json
+import re
+
+from .amazon import guess_brand
+from .base import Product, Store, looks_like_phone
+
+BASE = "https://eshop.vodafone.com.eg"
+SITEMAP = BASE + "/sitemap-ar.xml"
+_LD = re.compile(r'<script[^>]*application/ld\+json[^>]*>(.*?)</script>', re.S)
+_META = re.compile(r'<meta[^>]+property="product:(price|sale_price):amount"[^>]+content="([\d.]+)"')
+
+
+class Vodafone(Store):
+    name = "vodafone"
+    label = "Vodafone"
+    min_delay = 3.0
+    max_delay = 6.0
+
+    def __init__(self, client, contact: str):
+        super().__init__(client)
+        self.user_agent = f"PriceBotEG/1.0 (personal price-alert bot; +{contact})"
+        self._pages: list[str] | None = None
+
+    def owns(self, url: str) -> bool:
+        return "vodafone.com.eg" in url
+
+    async def search(self, query: str) -> list[Product]:
+        return []
+
+    async def plan(self) -> list[tuple[str, int]]:
+        """Every product page in the Arabic sitemap (about 800)."""
+        if self._pages is None:
+            xml = await self._get(SITEMAP)
+            urls = re.findall(r"<loc>(https://eshop\.vodafone\.com\.eg/ar/prod/[^<?]+)</loc>", xml)
+            self._pages = sorted(set(u.replace(BASE, "") for u in urls))
+        return [(p, 1) for p in self._pages]
+
+    async def crawl(self, target: str, pages: int) -> list[Product]:
+        p = self.parse_product(await self._get(BASE + target.split("|")[0]), BASE + target.split("|")[0])
+        return [p] if p else []
+
+    async def fetch(self, url: str) -> Product | None:
+        if "?" in url:
+            url = url.split("?", 1)[0]   # colour/storage pages are disallowed: read the main page
+        return self.parse_product(await self._get(url), url)
+
+    def parse_product(self, html: str, url: str) -> Product | None:
+        main = None
+        for m in _LD.finditer(html):
+            try:
+                data = json.loads(m.group(1))
+            except ValueError:
+                continue
+            nodes = data.get("@graph", [data]) if isinstance(data, dict) else data
+            for n in nodes if isinstance(nodes, list) else []:
+                if isinstance(n, dict) and n.get("@type") in ("ProductGroup", "Product") and n.get("offers"):
+                    main = n
+                    break
+            if main:
+                break
+        if not main:
+            return None
+        offer = main["offers"] if isinstance(main["offers"], dict) else (main["offers"] or [{}])[0]
+        if "InStock" not in str(offer.get("availability", "InStock")):
+            return None
+        try:
+            price = float(offer.get("price") or 0)
+        except (TypeError, ValueError):
+            return None
+        if price <= 0:
+            return None
+        meta = dict(_META.findall(html))
+        was = float(meta.get("price", 0) or 0)
+        title = (main.get("name") or "").strip()
+        brand_name = (main.get("brand") or {}).get("name") if isinstance(main.get("brand"), dict) else None
+        sku = str(main.get("sku") or main.get("@id") or url.rsplit("/", 1)[-1]).lstrip("#")
+        return Product(
+            store=self.name, sku=sku, title=title, price=price, url=main.get("url") or url,
+            list_price=was if was > price else None,
+            image=main.get("image") if isinstance(main.get("image"), str) else None,
+            brand=guess_brand(title) or (brand_name.lower() if brand_name else None),
+            category="mobiles" if looks_like_phone(title, price) else None,
+        )

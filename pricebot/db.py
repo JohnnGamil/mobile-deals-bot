@@ -7,8 +7,10 @@ import time
 
 from .stores import Product
 
-ALL_STORES = "amazon,jumia,noon,btech,dream2000"
-KEYS_VERSION = "4"   # bump when brand / section / model-key rules change: stored products get recomputed
+ALL_STORES = "amazon,jumia,noon,btech,dream2000,vodafone"
+KEYS_VERSION = "7"
+KEEP_DAYS = 120    # price history kept
+GONE_DAYS = 21     # a non-phone product not seen this long is gone from the store (full rotation takes ~3 days)   # bump when brand / section / model-key rules change: stored products get recomputed
 
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS products (
@@ -79,7 +81,8 @@ class DB:
         if "changed" not in ucols:
             self.con.execute("ALTER TABLE users ADD COLUMN changed INTEGER DEFAULT 0")  # settings changed at
         # stores added later are switched on for everyone who had the original three
-        self.con.execute("UPDATE users SET stores=? WHERE stores='amazon,jumia,noon'", (ALL_STORES,))
+        self.con.execute("UPDATE users SET stores=? WHERE stores IN ('amazon,jumia,noon', "
+                         "'amazon,jumia,noon,btech,dream2000')", (ALL_STORES,))
         if self.meta_get("keys_version") != KEYS_VERSION:
             self._rekey()
             self.meta_set("keys_version", KEYS_VERSION)
@@ -194,11 +197,14 @@ class DB:
                 "all_time_low": low["price"] if low else None, "low_ts": low["ts"] if low else None,
                 "low_key": low["key"] if low else None}
 
-    def prune(self, keep_days: int = 120) -> None:
-        """Drop very old history and products not seen for months, so the shared database stays small."""
-        cut = int(time.time()) - keep_days * 86400
+    def prune(self, keep_days: int = KEEP_DAYS) -> None:
+        """Drop very old history and products gone from the stores, so the shared database stays small."""
+        now = int(time.time())
+        cut = now - keep_days * 86400
         self.con.execute("DELETE FROM prices WHERE ts<?", (cut,))
-        self.con.execute("DELETE FROM products WHERE last_seen<? AND key NOT IN (SELECT key FROM watches)", (cut,))
+        self.con.execute("DELETE FROM products WHERE (last_seen<? OR (category<>'mobiles' AND last_seen<?)) "
+                         "AND key NOT IN (SELECT key FROM watches)", (cut, now - GONE_DAYS * 86400))
+        self.con.execute("DELETE FROM prices WHERE key NOT IN (SELECT key FROM products)")
         self.con.execute("DELETE FROM alerts WHERE ts<?", (cut,))
         self.con.commit()
 

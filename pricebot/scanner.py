@@ -28,6 +28,16 @@ COUPON_DIGEST_EVERY = 24 * 3600   # resend the same coupon list at most once a d
 MAX_ALERTS_PER_RUN = 8   # per user, strongest first: a big sale day must not flood the chat
 
 
+def interleave(main: list, deep: list) -> list:
+    """Alternate the main sections with the long tail, so the big sections come round again
+    every few hundred steps while the long tail still gets covered: m1 d1 m2 d2 ... (main repeats)."""
+    if not main or not deep:
+        return main or deep
+    if len(deep) <= len(main):
+        return main + deep
+    return [x for i, d in enumerate(deep) for x in (main[i % len(main)], d)]
+
+
 class Scanner:
     def __init__(self, cfg: Config, db: DB, stores: dict[str, Store], notify: Notify):
         self.cfg, self.db, self.stores, self.notify = cfg, db, stores, notify
@@ -82,7 +92,7 @@ class Scanner:
         label = p.category or "منتج"
         if d.is_deal(thr):
             return f"📉 نزول حقيقي في السعر ({label})"
-        if d.vs_others is not None and d.vs_others >= thr + 5 and len(d.others or []) >= 1:
+        if d.vs_others is not None and d.vs_others >= thr + 5 and d.others and not d.others_from_listing:
             return f"🏷️ أرخص من باقي المتاجر بـ {d.vs_others:.0f}% ({label})"
         return None
 
@@ -195,10 +205,11 @@ class Scanner:
             rotation = list(plan.get("rotate", []))
             if not store.blocked:
                 try:
-                    rotation += await store.plan()
+                    rotation = interleave(rotation, await store.plan())
                 except Exception as e:
                     log.warning("plan %s failed: %s", name, e)
-            jobs.append(self._crawl_store(store, list(plan.get("always", [])), rotation, self.cfg.store_budget))
+            budget = self.cfg.store_budget * getattr(store, "budget_factor", 1)
+            jobs.append(self._crawl_store(store, list(plan.get("always", [])), rotation, budget))
         results = await asyncio.gather(*jobs)
         users = self.db.users()
         # the very first crawl only builds history: no "new item" alerts from an empty database
@@ -215,7 +226,8 @@ class Scanner:
                 if p.coupon and "الكود" not in p.coupon:
                     code, cap = self.code_info(p.store, p.coupon)
                     if code:
-                        p.coupon = f"{p.coupon} — الكود: {code}"
+                        limit = f" (أقصى توفير {cap:,.0f} ج.م)" if cap else ""
+                        p.coupon = f"{p.coupon}{limit} — الكود: {code}"
                         pct = re.search(r"(\d+)\s*%", p.coupon)
                         if cap and pct:   # real saving = percent of price, but never above the cap
                             p.coupon_price = round(p.price - min(p.price * int(pct.group(1)) / 100, cap), 2)
@@ -298,6 +310,8 @@ class Scanner:
         else:
             claimed = min(d.claimed_discount, d.vs_others * 2)
         cross = max(0.0, d.vs_others or 0.0)
+        if d.others_from_listing and p.category != "mobiles":
+            cross *= 0.5                         # a comparison site's grouping of accessories is a weak signal
         return round(max(d.best_drop if d.has_history else 0, claimed, coupon, cross), 1)
 
     def top_deals(self, brand: str | None = None, limit: int = 10,

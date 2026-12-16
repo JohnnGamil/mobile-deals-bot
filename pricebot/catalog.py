@@ -114,23 +114,40 @@ SECTIONS: list[tuple[str, list[str]]] = [
     ("بوتاجازات وأفران", ["بوتاجاز", "بوتجاز", "cooker", "فرن", "oven", "ميكروويف", "microwave", "سخان",
                           "heater", "شفاط", "hood", "مسطح", "hob"]),
     ("أجهزة مطبخ صغيرة", ["قلاية", "air fryer", "خلاط", "blender", "كبة", "chopper", "محضرة", "food processor",
-                          "كاتل", "غلاية", "kettle", "ماكينة قهوة", "coffee", "عجان", "mixer", "توستر", "toaster",
+                          "كاتل", "غلاية", "kettle", "ماكينة قهوة", "coffee maker", "coffee machine", "عجان", "mixer", "توستر", "toaster",
                           "مكواة", "iron", "kitchen appliances", "اير فراير", "ايرفراير", "مقلاة هوائية",
                           "هاند بلندر", "مفرمة", "مضرب", "محضر طعام", "معالج طعام", "عصارة", "juicer",
-                          "حلة ضغط", "حله ضغط", "pressure cooker", "قهوة", "اسبريسو", "espresso", "ساندوتش",
+                          "حلة ضغط", "حله ضغط", "pressure cooker", "صانعة قهوة", "اسبريسو", "espresso", "ساندوتش",
                           "air fryer", "kitchen", "small home appliances"]),
     ("مكانس وتنظيف", ["مكنسة", "مكنسه", "vacuum", "مكنسة روبوت"]),
     ("عناية شخصية", ["ماكينة حلاقة", "shaver", "trimmer", "مزيل شعر", "epilator", "سشوار", "hair dryer",
                      "مكواة شعر", "straightener", "عطر", "perfume", "personal care", "health-beauty"]),
     ("كاميرات", ["camera", "كاميرا", "lens", "عدسة", "drone", "درون", "gopro", "جرس باب", "ميكروفون",
                  "microphone"]),
-    ("أدوات منزلية ومفروشات", ["مرتبة", "مرتبه", "مخدة", "ملاية", "مفرش", "حلل", "طقم حلل", "اطباق", "كوب",
-                                "ترمس", "مناديل", "home", "kitchen dining", "bedding", "furniture"]),
-    ("ملابس وأحذية", ["حذاء", "كوتشي", "شوز", "جوارب", "شراب", "سويت شيرت", "تيشيرت", "بنطلون", "جاكيت",
-                      "jacket", "shoes", "sneakers", "fashion", "شنطة", "شنطه", "bag"]),
     ("رياضة وألعاب أطفال", ["لعبة", "العاب اطفال", "toys", "مكعبات", "دراجة", "عجلة", "تمارين", "fitness",
-                            "sports", "dumbbell", "دمبل"]),
-    ("سوبرماركت وتجميل", ["شامبو", "جل استحمام", "كريم", "صابون", "makeup", "مكياج", "grocery", "بلسم", "مزيل عرق"]),
+                            "sports", "dumbbell", "دمبل", "sports equipment", "toys games", "strollers gear", "nursery"]),
+    ("عربيات وموتوسيكلات", ["سيارة", "سياره", "عربية", "automobile", "car ", "motorcycle", "موتوسيكل", "اطار",
+                            "كاوتش", "زيت موتور", "زيت محرك", "engine oil", "motor oil", "car electronics accessories"]),
+    ("تجميل وعناية", ["شامبو", "بلسم", "جل استحمام", "شاور جل", "كريم", "لوشن", "صابون", "مكياج", "makeup",
+                      "مزيل عرق", "ديودرنت", "زيت شعر", "سيروم", "واقي شمس", "معجون اسنان", "فرشاة اسنان",
+                      "حفاضات", "حفاضه", "بامبرز", "pampers", "diapers", "feeding nursing", "baby food", "health beauty", "beauty", "skin care", "hair care",
+                      "oral care", "fragrances", "baby care", "health medical", "perfumes", "hair oil"]),
+    ("سوبرماركت ومنظفات", ["زيت", "سكر", "ارز", "أرز", "مكرونة", "مكرونه", "شاي", "قهوة", "نسكافيه", "بن ",
+                           "لبن", "حليب", "جبن", "جبنه", "تونة", "تونه", "مياه معدنية", "عصير", "مشروب", "بسكويت",
+                           "شيكولاتة", "شوكولاتة", "شيبسي", "عسل", "مربى", "تمر", "بقوليات", "عدس", "فول",
+                           "مناديل", "ورق تواليت", "مسحوق", "منظف", "منعم", "كلور", "مطهر", "سائل غسيل",
+                           "اكياس قمامة", "معطر", "food cupboard", "beverages", "groceries", "grocery", "laundry",
+                           "household cleaning", "snacks", "breakfast", "dairy", "canned", "tissue", "detergent", "drinks",
+                           "coffee", "tea", "juice", "chocolate", "biscuits", "rice", "pasta", "sugar", "honey"]),
+    ("أدوات منزلية ومفروشات", ["مرتبة", "مرتبه", "مخدة", "ملاية", "مفرش", "حلل", "طقم حلل", "اطباق", "كوب",
+                                "ترمس", "home", "kitchen dining", "bedding", "furniture", "كرسي", "مكتب خشب", "دولاب", "ديكور", "decor", "سجادة",
+                                "ستارة", "اضاءة", "لمبة", "lighting", "حمام", "bath", "storage organization"]),
+    ("ملابس وأحذية", ["حذاء", "كوتشي", "شوز", "جوارب", "شراب", "سويت شيرت", "تيشيرت", "بنطلون", "جاكيت",
+                      "jacket", "shoes", "sneakers", "fashion", "شنطة", "شنطه", "bag", "men fashion", "women fashion",
+                      "travel luggage", "clothing", "mens watches", "womens watches", "شنط سفر", "luggage"]),
+    ("كتب ومكتب", ["كتاب", "رواية", "book", "books", "قلم", "كشكول", "دفتر", "office products", "stationery",
+                   "school", "arts crafts", "office electronics", "musical instruments", "آلة موسيقية"]),
+    ("حيوانات أليفة", ["قطط", "قطة", "كلاب", "كلب", "pet ", "pets", "cat food", "dog food"]),
 ]
 
 
@@ -221,7 +238,8 @@ def matches(title: str, terms: list[set[str]]) -> bool:
 # parts and add-ons that share the name of what they fit ("رف ثلاجة توشيبا", "حامل شاشة 55 بوصة")
 PARTS = re.compile(r"^\W*(?:[a-z]+\s+){0,2}(?:طقم\s+)?(رف|رفوف|طقم رفوف|حامل|ستاند|قاعدة|ريموت|جراب|كفر|غطاء|واقي|اسكرينة|لاصق|فلتر|"
                    r"قطعة غيار|قطع غيار|كابل|وصلة|شاحن|خرطوم|سلة|درج|جوان|موتور|مروحة تبريد|ترابيزة|تربيزه|طاولة|"
-                   r"mount|bracket|remote|cover|case|filter|shelf|stand|holder)\b", re.I)
+                   r"سوار ساعة|سوار ساعه|استيك|حزام ساعة|mount|bracket|remote|cover|case|filter|shelf|stand|holder|strap|band for)\b",
+                   re.I)
 
 
 def is_part(title: str) -> bool:

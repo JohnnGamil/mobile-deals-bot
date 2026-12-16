@@ -62,7 +62,7 @@ jobs:
           RUNNER: cloud
           OWNER_CHAT_ID: ${{ vars.OWNER_CHAT_ID }}
           PYTHONIOENCODING: utf-8
-          STORE_BUDGET: ${{ inputs.force && '120' || '420' }}
+          STORE_BUDGET: ${{ inputs.force && '120' || '300' }}   # Jumia gets twice this
           # one shared database with the laptop, kept on the "data" branch
           SYNC_REPO: ${{ github.repository }}
           SYNC_TOKEN: ${{ secrets.GITHUB_TOKEN }}

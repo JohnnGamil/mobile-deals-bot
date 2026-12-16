@@ -33,6 +33,7 @@ class DealInfo:
     drop_with_coupon: float = 0.0  # % below the 30-day average after applying the coupon
     others: list = None            # [(store, price, url)] same phone on the other stores
     vs_others: float | None = None # % cheaper than the cheapest other store (negative = pricier)
+    others_from_listing: bool = False  # comparison taken from a comparison site's grouping, not our own match
     tax: str | None = None         # 'paid' / 'unpaid' if the listing says so
 
     @property
@@ -69,6 +70,17 @@ def pct(old: float | None, new: float) -> float:
     return round((old - new) / old * 100, 1)
 
 
+_STORE_NAMES = {"amazon": "amazon", "amazon eg": "amazon", "amazon.eg": "amazon", "amazon egypt": "amazon",
+                "noon": "noon", "noon egypt": "noon", "jumia": "jumia", "jumia egypt": "jumia", "b.tech": "btech",
+                "btech": "btech", "b tech": "btech", "dream 2000": "dream2000", "dream2000": "dream2000",
+                "vodafone": "vodafone", "vodafone egypt": "vodafone", "vodafone eshop": "vodafone"}
+
+
+def store_id(name: str) -> str:
+    """'Amazon EG' (as comparison sites write it) -> 'amazon', so it shows with our own store names."""
+    return _STORE_NAMES.get((name or "").strip().lower(), name)
+
+
 def analyze(db: DB, p: Product, now: int | None = None) -> DealInfo:
     """Call after db.record(p): the current price is the newest history point."""
     now = now or int(time.time())
@@ -102,7 +114,8 @@ def analyze(db: DB, p: Product, now: int | None = None) -> DealInfo:
     if not info.others and row is not None and row["peers"]:
         # the source itself lists other shops for this exact phone (Pricena for noon)
         import json
-        info.others = [(name, price, "") for name, price in json.loads(row["peers"])]
+        info.others = [(store_id(name), price, "") for name, price in json.loads(row["peers"])]
+        info.others_from_listing = bool(info.others)
     if info.others:
         info.vs_others = pct(min(o[1] for o in info.others), p.best_price)
         if abs(info.vs_others) > 45:

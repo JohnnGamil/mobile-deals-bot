@@ -117,17 +117,26 @@ def same_store_min(db, store: str, key: str | None, max_age: int = 12 * 3600) ->
 
 _GENERIC = re.compile(r"(?<![\w-])([a-z0-9]+(?:-[a-z0-9]+)*)(?![\w-])")
 _UNIT = re.compile(r"^\d+(gb|tb|mb|w|kw|mah|hz|l|ml|cm|mm|inch|in|k|hp|v|a|mp|fps|x|pcs|g|kg|m)$")
+# specs that many different products share: wifi speed classes, memory, ports, CPUs and GPUs
+_SPEC = re.compile(r"^(ac\d{3,4}|ax\d{3,5}|be\d{4,5}|n\d{3}|wifi\d\w*|ddr\d\w*|lpddr\d\w*|gddr\d\w*|"
+                   r"usb\d\w*|pcie\d\w*|hdmi\d\w*|rtx\d+\w*|gtx\d+\w*|rx\d{3,4}\w*|i[3579]\d{4,5}\w*|"
+                   r"r[3579]\d{4}\w*|\d{4,5}[hupkgf]x?\w?|m[1-5](pro|max|ultra)?|ip\d\d|bt\d\w*|"
+                   r"\d+(gb|tb)\w*|\d+in1|\d+x\d+\w*|\d+(mah|wh|rpm|btu|dpi|lm|nits))$")
 
 
-def generic_key(brand: str | None, title: str) -> str | None:
+def generic_key(brand: str | None, title: str, min_len: int = 5) -> str | None:
     """Model number for non-phone products: 'شاشة سامسونج UA55DU7000UXEG 55 بوصة' -> 'samsung|ua55du7000uxeg'.
 
     Only tokens that mix letters and digits and are long enough to be a real model
     number; sizes and units (55, 2200w, 128gb) never count."""
     best = ""
+    brand_flat = re.sub(r"[^a-z0-9]", "", (brand or "").lower())
     for tok in _GENERIC.findall(title.lower().translate(_ARABIC_DIGITS)):
         flat = tok.replace("-", "")
-        if len(flat) < 5 or _UNIT.match(flat) or not re.search(r"[a-z]", flat) or not re.search(r"\d", flat):
+        if brand_flat and flat == brand_flat:
+            continue   # 'insta360' is the maker, not a model
+        if len(flat) < min_len or _UNIT.match(flat) or _SPEC.match(flat) or not re.search(r"[a-z]", flat) \
+                or not re.search(r"\d", flat):
             continue
         if len(flat) > len(best):
             best = flat
@@ -140,4 +149,7 @@ def product_key(brand: str | None, title: str, category: str | None) -> str | No
     """Key that is the same for the same product on every store (None = can't tell)."""
     if category == "mobiles":
         return model_key(brand, title)
+    if category in ("لابتوب وكمبيوتر", "تابلت"):
+        # a family code ('15irx9') covers several configurations at different prices: only a full SKU counts
+        return generic_key(brand, title, min_len=8)
     return generic_key(brand, title)

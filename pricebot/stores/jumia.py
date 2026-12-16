@@ -14,20 +14,39 @@ from .base import PARSER, Product, Store, parse_price
 
 BASE = "https://www.jumia.com.eg"
 MOBILE_CATEGORIES = {"Mobile Phones"}
+CATEGORY_SITEMAP = "https://static.jumia.com.eg/categories-sitemap-AR.xml.gz"   # listed in robots.txt
 
 
 class Jumia(Store):
     name = "jumia"
     label = "Jumia"
-    min_delay = 2.0      # ~20 requests/min, Jumia allows up to 200
-    max_delay = 4.0
+    min_delay = 1.5      # ~25 requests/min, Jumia allows up to 200
+    max_delay = 3.0
+    budget_factor = 2    # by far the biggest catalog (about 11,000 categories)
 
     def __init__(self, client, contact: str):
         super().__init__(client)
         self.user_agent = f"PriceBotEG/1.0 (personal price-alert bot; +{contact})"
+        self._categories: list[str] | None = None
 
     def owns(self, url: str) -> bool:
         return "jumia.com.eg" in url
+
+    async def plan(self) -> list[tuple[str, int]]:
+        """Every category in Jumia's own category sitemap (about 11,000), page 1 each, in a fixed
+        mixed order so one run doesn't spend its time in a single department."""
+        import gzip
+        import hashlib
+        import re
+        if self._categories is None:
+            r = await self.client.get(CATEGORY_SITEMAP, headers=self.headers(), timeout=60)
+            r.raise_for_status()
+            xml = gzip.decompress(r.content).decode("utf-8", "replace")
+            paths = {m.group(1) for m in re.finditer(r"<loc>https://www\.jumia\.com\.eg(/ar/[^<]+/)</loc>", xml)}
+            # landing/promo pages repeat other categories; "--" pages are disallowed in robots.txt
+            paths = [p for p in paths if "--" not in p and not p.startswith(("/ar/sp-", "/ar/mlp-"))]
+            self._categories = sorted(paths, key=lambda p: hashlib.md5(p.encode()).hexdigest())
+        return [(p, 1) for p in self._categories]
 
     async def search(self, query: str) -> list[Product]:
         return []  # search (q=) is disallowed in Jumia's robots.txt: we crawl categories instead

@@ -5,5 +5,5 @@ bot*.log
 __pycache__/
 venv/
 .venv/
-data/
+/data/
 .sync/

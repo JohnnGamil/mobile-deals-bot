@@ -423,6 +423,32 @@ def test_shared_copy_is_encrypted():
     del os.environ["SYNC_KEY"]
 
 
+def test_wording_for_any_product_and_listing_peers():
+    import json
+    db = DB(":memory:")
+    p = _prod("noon", "st1", "Sokany 6000W Steam Garment Iron SK-11063", 6666, category="garment care")
+    db.record(p)
+    db.con.execute("UPDATE products SET peers=? WHERE key=?", (json.dumps([["Amazon EG", 9900]]), p.key))
+    d = analyze(db, p)
+    text = deal_text(p, d)
+    assert "نفس المنتج" in text and "الموبايل" not in text
+    assert "Amazon.eg" in text and "Amazon EG" not in text      # one name per store
+    assert d.others_from_listing
+    sc = Scanner(Config(), db, {}, None)
+    assert sc.reason_other(p, d, 20) is None                     # a comparison site's grouping is not enough
+    phone = _prod("jumia", "ph", "Samsung Galaxy A17 256GB", 16000, category="mobiles")
+    db.record(phone)
+    assert "نفس الموبايل" in deal_text(phone, analyze(db, phone))
+
+
+def test_generic_keys_ignore_specs():
+    from pricebot.verify import generic_key, product_key
+    assert generic_key("tp-link", "TP-Link Archer C80 AC1900 Router") is None          # AC1900 is a speed class
+    assert generic_key("dell", "DELL شاشة 24 بوصة - P2425H") == "dell|p2425h"
+    assert product_key("lenovo", "Lenovo LOQ 15IRX9 i7-13650HX RTX4060", "لابتوب وكمبيوتر") is None
+    assert product_key("hp", "HP Victus 15-fb2063dx Ryzen 5", "لابتوب وكمبيوتر") == "hp|15fb2063dx"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

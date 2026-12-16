@@ -35,7 +35,8 @@ def _list(name: str, default: str = "") -> list[str]:
 #  "path|N" means page N only.
 JUMIA_SECTIONS = ["/ar/phones-tablets/", "/ar/electronics/", "/ar/computing/", "/ar/home-office-appliances/",
                   "/ar/video-games/", "/ar/health-beauty/", "/ar/home-office/", "/ar/sporting-goods/",
-                  "/ar/baby-products/", "/ar/toys-games/", "/ar/automobile/", "/ar/groceries/"]
+                  "/ar/baby-products/", "/ar/toys-games/", "/ar/automobile/", "/ar/groceries/",
+                  "/ar/category-fashion-by-jumia/", "/ar/household-cleaning/", "/ar/cooking-oil/", "/ar/beverages/"]
 JUMIA_PAGES = 25
 PRICENA_SECTIONS = [
     "/en/mobile-tablets/tablets-e-readers", "/en/mobile-tablets/wearables", "/en/mobile-tablets/mobile-tablets-accessories",
@@ -57,6 +58,9 @@ AMAZON_QUERIES = [
     "لابتوب", "تابلت", "شاشة تلفزيون سمارت", "سماعات بلوتوث", "ساعة ذكية", "بلايستيشن 5", "قلاية هوائية",
     "خلاط", "مكنسة كهربائية", "غسالة", "ثلاجة", "تكييف", "ميكروويف", "ماكينة حلاقة", "باور بانك",
     "شاشة كمبيوتر", "هارد ديسك SSD", "راوتر", "طابعة", "كاميرا", "عطر رجالي", "مكواة",
+    "زيت عباد الشمس", "زيت زيتون", "مناديل", "مسحوق غسيل", "منظف", "حفاضات", "شامبو", "كريم بشرة", "قهوة",
+    "شاي", "مكرونة", "أرز", "سكر", "شيكولاتة", "حليب", "مياه معدنية", "عطر حريمي", "مزيل عرق", "معجون اسنان",
+    "طقم حلل", "مرتبة", "كرسي مكتب", "حذاء رياضي", "شنطة ظهر", "العاب اطفال", "زيت موتور", "طعام قطط",
 ]
 
 
@@ -80,6 +84,7 @@ CRAWL_PLAN: dict[str, dict[str, list[tuple[str, int]]]] = {
     },
     "btech": {"always": [("/ar/c/mobiles-tablets/mobile-phones/smartphones", 1)], "rotate": []},   # rest from sitemap
     "dream2000": {"always": [], "rotate": []},                                                     # catalog pages
+    "vodafone": {"always": [], "rotate": []},                                                      # product pages
     "phones7": {"always": [("/en/eg/prices/", 3)], "rotate": []},                                  # hourly, see store
 }
 # kept for older code paths and tests: the flat list of "always" targets

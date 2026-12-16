@@ -35,17 +35,21 @@ def tax_line(tax: str | None) -> str:
     return "🧾 الضريبة: " + TAX_LABELS.get(tax or "", "❓ مش مكتوبة في الإعلان، اسأل البايع قبل ما تشتري")
 
 
+def what(p: Product) -> str:
+    return "الموبايل" if p.category == "mobiles" else "المنتج"
+
+
 def compare_lines(p: Product, d: DealInfo) -> list[str]:
     if not d.others:
-        return ["🔎 مش لاقيين نفس الموبايل في متجر تاني نقارن بيه"]
+        return [f"🔎 مش لاقيين نفس {what(p)} في متجر تاني نقارن بيه"]
     others = " · ".join(f"{STORE_LABELS.get(s, s)} {egp(pr)}" for s, pr, _ in sorted(d.others, key=lambda o: o[1]))
-    out = [f"🔎 نفس الموبايل: {others}"]
+    out = [f"🔎 نفس {what(p)} في متاجر تانية: {others}"]
     if d.vs_others is not None and d.vs_others >= 3:
         out.append(f"✅ أرخص من أقل سعر في باقي المتاجر بـ {d.vs_others:.0f}%")
     elif d.vs_others is not None and d.vs_others <= -3:
         out.append(f"⚠️ أغلى من متجر تاني بـ {-d.vs_others:.0f}%")
     if d.claimed_discount >= 15 and d.claim_verified is False:
-        out.append(f"⚠️ خصم الـ {d.claimed_discount:.0f}% اللي المتجر كاتبه مش حقيقي: الموبايل بيتباع بنفس السعر تقريباً في مكان تاني")
+        out.append(f"⚠️ خصم الـ {d.claimed_discount:.0f}% اللي المتجر كاتبه مش حقيقي: {what(p)} بيتباع بنفس السعر تقريباً في مكان تاني")
     return out
 
 
@@ -73,7 +77,7 @@ def deal_text(p: Product, d: DealInfo, reason: str = "") -> str:
         code_txt = f" — الكود: <code>{html.escape(code)}</code>" if code else ""
         lines.append(f"🎟️ {html.escape(text)}{code_txt}{after}")
         if not p.coupon_price:
-            lines.append("   ⚠️ الكوبون ده ليه حد أقصى مش مكتوب، وغالباً بيبقى صغير على الموبايلات. جربه في السلة الأول.")
+            lines.append("   ⚠️ الكوبون ده ليه حد أقصى مش مكتوب، وغالباً بيبقى صغير (25-50 ج.م). جربه في السلة الأول.")
     lines += compare_lines(p, d)
     lines.append(tax_line(d.tax))
     lines.append(f"🏪 {STORE_LABELS.get(p.store, p.store)}"
@@ -100,7 +104,8 @@ def history_text(title: str, rows, now: int | None = None) -> str:
 
 
 STORE_HOME = {"amazon": "https://www.amazon.eg", "noon": "https://www.noon.com/egypt-ar/",
-              "jumia": "https://www.jumia.com.eg"}
+              "jumia": "https://www.jumia.com.eg", "btech": "https://btech.com/ar", "dream2000": "https://dream2000.com",
+              "vodafone": "https://eshop.vodafone.com.eg/ar/"}
 
 
 _CAP = re.compile(r"(?:max(?:imum)?\s+discount\s+(?:of\s+)?(?:EGP|LE)?\s*|(?:حتى|بحد أقصى|حد أقصى)\s*)([\d,]+)\s*(?:جنيه|ج\.?م|EGP|LE)?", re.I)
@@ -150,12 +155,12 @@ def coupon_digest_text(store_label: str, coupon: str, phones, favorites=()) -> s
     text, _, code = coupon.partition(" — الكود: ")
     code_txt = f"\n🔑 الكود: <code>{html.escape(code)}</code> (دوس عليه تنسخه)" if code else ""
     lines = [f"🎟️ <b>{html.escape(text)}</b> — {store_label}{code_txt}",
-             f"شغال على {len(phones)} موبايل" + (f"، منهم {len(fav)} سامسونج ⭐" if fav else ""), ""]
+             f"شغال على {len(phones)} منتج" + (f"، منهم {len(fav)} سامسونج ⭐" if fav else ""), ""]
     for n, p in enumerate(phones[:10], 1):
         after = f" ← <b>{egp(p.coupon_price)}</b> بعد الكوبون" if p.coupon_price else ""
         lines.append(f'{n}. <a href="{html.escape(p.url)}">{html.escape(p.title[:60])}</a>\n    {egp(p.price)}{after}')
     if len(phones) > 10:
-        lines.append(f"\n... و{len(phones) - 10} موبايل كمان")
+        lines.append(f"\n... و{len(phones) - 10} منتج كمان")
     return "\n".join(lines)
 
 
@@ -215,7 +220,7 @@ def keyword_alert_text(keyword: str, rows, previous: float | None, target: float
 
 HELP = """أهلاً بيك في بوت العروض 🛒
 
-البوت بيلف لوحده طول الوقت على <b>أمازون ونون وجوميا وبي تك ودريم 2000</b>، على كل الأقسام: موبايلات، لابتوبات، شاشات، أجهزة منزلية، سماعات وغيرهم. بيسجل سعر كل منتج، وأول ما حاجة تنزل نزول حقيقي (مش خصم وهمي) يبعتلك.
+البوت بيلف لوحده طول الوقت على <b>أمازون ونون وجوميا وبي تك ودريم 2000 وفودافون</b>، على كل الأقسام: موبايلات، لابتوبات، شاشات، أجهزة منزلية، سوبرماركت، منظفات، تجميل، ملابس، لعب أطفال وغيرهم. بيسجل سعر كل منتج، وأول ما حاجة تنزل نزول حقيقي (مش خصم وهمي) يبعتلك.
 📱 الموبايلات ليها أولوية، و⭐ سامسونج أكتر.
 
 <b>🔎 اعرف سعر أي حاجة:</b> اكتب اسمها وخلاص، زي:
