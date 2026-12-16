@@ -1399,6 +1399,27 @@ def test_model_watch():
     assert not db.model_watches(5)
 
 
+def test_webapp_search_files():
+    import json, tempfile
+    from pricebot import webexport
+    assert webexport.words("الثلاجة توشيبا 14 قدم من شارب") == ["ثلاجه", "توشيبا", "14", "قدم", "شارب"]
+    db = DB(":memory:")
+    db.record(_prod("jumia", "1", "ثلاجة توشيبا نو فروست 14 قدم", 21999, category="ثلاجات وديب فريزر"))
+    db.record(_prod("twob", "2", "ثلاجة توشيبا نو فروست 14 قدم", 20999, category="ثلاجات وديب فريزر"))
+    db.record(_prod("jumia", "3", "غسالة توشيبا 8 كيلو", 15999, category="غسالات"))
+    folder = tempfile.mkdtemp()
+    webexport.write(db, folder)
+    meta = json.load(open(f"{folder}/data.json", encoding="utf-8"))["search"]
+    shard = json.load(open(f"{folder}/s/i/{webexport.key_of('توشيبا')}.json", encoding="utf-8"))
+    ids = []
+    for d in shard["توشيبا"]:
+        ids.append(d if not ids else ids[-1] + d)
+    recs = json.load(open(f"{folder}/s/c/0.json", encoding="utf-8"))
+    got = sorted((recs[i][0], recs[i][1], meta["stores"][recs[i][2]], recs[i][6]) for i in ids)
+    assert got == [("ثلاجة توشيبا نو فروست 14 قدم", 20999, "twob", 2), ("غسالة توشيبا 8 كيلو", 15999, "jumia", 1)]
+    assert meta["cats"][recs[meta["starts"][1]][5]] == meta["cats"][1]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

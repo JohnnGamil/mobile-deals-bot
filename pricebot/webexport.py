@@ -87,7 +87,102 @@ def write(db, folder: str) -> str:
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, "data.json")
     tmp = path + ".tmp"
+    data = build(db)
+    data["search"] = write_search(db, folder)      # first, so data.json never points at missing files
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(build(db), f, ensure_ascii=False, separators=(",", ":"))
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
     os.replace(tmp, path)
     return path
+
+
+# ---------- search over every product (not only phones), split so a search downloads a few small files ----------
+# s/c/<n>.json  products n*CHUNK .. (n+1)*CHUNK-1: [title, price, store#, url tail, was, category#, stores]
+# s/i/<hex of a word's first two letters>.json  {word: [product ids, delta-coded]}
+# Product ids run by category then price, so the cheapest of a category come first.
+CHUNK = 400
+STOP = {"من", "مع", "في", "على", "او", "و", "the", "for", "with", "and", "of", "to", "in", "by", "-", "x"}
+_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+_WORD = re.compile(r"[0-9a-z\u0621-\u063a\u0641-\u064a]+")
+
+
+def norm(text: str) -> str:
+    """The same normalisation as the app's norm(): lower case, one form of alef/ya/ta marbuta, Latin digits."""
+    t = (text or "").lower().translate(_DIGITS)
+    t = re.sub("[أإآ]", "ا", t).replace("ى", "ي").replace("ة", "ه").replace("ـ", "")
+    return t
+
+
+def words(text: str) -> list[str]:
+    out = []
+    for w in _WORD.findall(norm(text)):
+        if len(w) >= 5 and w.startswith("ال"):
+            w = w[2:]                      # "الثلاجه" and "ثلاجه" are the same word
+        if len(w) >= 2 and w not in STOP:
+            out.append(w)
+    return out
+
+
+def key_of(word: str) -> str:
+    return "".join(f"{ord(c):x}" for c in word[:2])
+
+
+def build_search(db, now: int | None = None) -> tuple[dict, list[list], dict[str, dict[str, list[int]]]]:
+    from .stores import STORE_LABELS
+    now = now or int(time.time())
+    rows = db.con.execute(
+        "SELECT store, title, url, last_price, last_list_price, category, norm FROM products "
+        "WHERE last_seen>=? AND last_price>0 ORDER BY last_price", (now - 2 * 86400,)).fetchall()
+    stores = sorted(STORE_LABELS)
+    bases: dict[str, str] = {}
+    for r in rows:                         # each store's usual link start, cut from every link
+        if r["store"] not in bases and r["url"].count("/") >= 3:
+            bases[r["store"]] = r["url"][:r["url"].index("/", 8) + 1]
+    groups: dict[str, dict] = {}
+    for r in rows:                         # one entry per product: its cheapest offer, and how many stores sell it
+        g = groups.get(r["norm"] or r["title"])
+        if g is None:
+            groups[r["norm"] or r["title"]] = {"r": r, "s": {r["store"]}}
+        else:
+            g["s"].add(r["store"])
+    cats = sorted({g["r"]["category"] or "" for g in groups.values()})
+    items = sorted(groups.values(), key=lambda g: (g["r"]["category"] or "", g["r"]["last_price"]))
+    records, index = [], {}
+    for i, g in enumerate(items):
+        r = g["r"]
+        base = bases.get(r["store"], "")
+        url = r["url"][len(base):] if base and r["url"].startswith(base) else r["url"]
+        was = round(r["last_list_price"]) if r["last_list_price"] and r["last_list_price"] > r["last_price"] else 0
+        records.append([r["title"][:110], round(r["last_price"]), stores.index(r["store"]) if r["store"] in stores else -1,
+                        url, was, cats.index(r["category"] or ""), len(g["s"])])
+        for w in set(words(r["title"])):
+            index.setdefault(key_of(w), {}).setdefault(w, []).append(i)
+    for shard in index.values():           # delta-coded: smaller files
+        for w, ids in shard.items():
+            shard[w] = [ids[0]] + [b - a for a, b in zip(ids, ids[1:])]
+    starts = [next(i for i, r in enumerate(records) if r[5] == c) for c in range(len(cats))]
+    meta = {"chunk": CHUNK, "n": len(records), "stores": stores, "bases": bases, "cats": cats, "starts": starts}
+    return meta, records, index
+
+
+def write_search(db, folder: str) -> dict:
+    """Write s/ (replacing the old one) and return the meta the app needs to read it."""
+    import shutil
+    meta, records, index = build_search(db)
+    tmp = os.path.join(folder, "s.tmp")
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(os.path.join(tmp, "c"))
+    os.makedirs(os.path.join(tmp, "i"))
+    for n in range(0, len(records), CHUNK):
+        with open(os.path.join(tmp, "c", f"{n // CHUNK}.json"), "w", encoding="utf-8") as f:
+            json.dump(records[n:n + CHUNK], f, ensure_ascii=False, separators=(",", ":"))
+    for key, shard in index.items():
+        with open(os.path.join(tmp, "i", f"{key}.json"), "w", encoding="utf-8") as f:
+            json.dump(shard, f, ensure_ascii=False, separators=(",", ":"))
+    final = os.path.join(folder, "s")
+    old = final + ".old"
+    shutil.rmtree(old, ignore_errors=True)
+    if os.path.exists(final):
+        os.replace(final, old)
+    os.replace(tmp, final)
+    shutil.rmtree(old, ignore_errors=True)
+    return meta

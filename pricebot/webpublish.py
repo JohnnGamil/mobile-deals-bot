@@ -40,8 +40,11 @@ def publish(src: str = "webapp") -> bool:
     work = _workdir()
     for f in FILES:
         shutil.copyfile(src_dir / f, work / f)
+    shutil.rmtree(work / "s", ignore_errors=True)  # the search files: replaced whole
+    if (src_dir / "s").is_dir():
+        shutil.copytree(src_dir / "s", work / "s")
     (work / ".nojekyll").write_text("")            # serve the files as they are
-    sync._git(work, "add", *FILES, ".nojekyll")
+    sync._git(work, "add", "-A", ".")
     tree = sync._git(work, "write-tree").stdout.strip()
     commit = sync._git(work, "commit-tree", tree, "-m", "Mini App: prices " + time.strftime("%Y-%m-%d %H:%M")).stdout.strip()
     r = sync._git(work, "push", "-q", "-f", sync._remote(), f"{commit}:refs/heads/{BRANCH}", check=False)

@@ -8,3 +8,6 @@ venv/
 /data/
 .sync/
 webapp/data.json
+webapp/s/
+webapp/s.tmp/
+webapp/s.old/

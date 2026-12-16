@@ -106,6 +106,15 @@
         border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); z-index: 10; }
   nav button { flex: 1; border: 0; background: transparent; padding: 10px 0 12px; font-size: 13px; color: var(--hint); cursor: pointer; }
   nav button[aria-selected="true"] { color: var(--text); font-weight: 600; box-shadow: inset 0 3px 0 var(--brass); }
+  .group-title { font: 700 17px var(--display); margin: 18px 0 2px; }
+  .cats { display: flex; gap: 6px; overflow-x: auto; padding: 6px 0; scrollbar-width: none; }
+  .cats button { flex: none; border: 1px solid var(--line); background: transparent; border-radius: 999px;
+                 padding: 3px 10px; font-size: 12.5px; color: var(--hint); cursor: pointer; }
+  .cats button[aria-pressed="true"] { background: var(--brass); border-color: var(--brass); color: #1b1f3b; }
+  .item { display: grid; grid-template-columns: 1fr auto auto; gap: 2px 12px; align-items: center; }
+  .item .t { font-size: 14px; line-height: 1.4; }
+  .item .p { font: 600 16px var(--num); color: var(--brass); direction: ltr; white-space: nowrap; }
+  .item .meta { grid-column: 1 / -1; font-size: 12.5px; color: var(--hint); }
   .empty { text-align: center; color: var(--hint); padding: 30px 10px; }
   @media (prefers-reduced-motion: no-preference) { .card { transition: transform .12s; } .model:active { transform: scale(.99); } }
 </style>
@@ -118,10 +127,11 @@
 
 <section class="view" id="v-prices">
   <div class="search">
-    <input id="q" type="search" placeholder="اكتب الموبايل: S26 FE، A57، ايفون 17…" autocomplete="off">
+    <input id="q" type="search" placeholder="ابحث عن موبايل أو أي منتج: S26، ثلاجة، لابتوب…" autocomplete="off">
     <div class="chips" id="brands"></div>
   </div>
   <main id="list"></main>
+  <main id="more"></main>
 </section>
 
 <section class="view" id="v-inst" hidden>
@@ -227,6 +237,8 @@ function offerRow(o, bank) {
 function renderList() {
   const q = $("#q").value, bank = localStorage.bank || "";
   const items = D.models.filter(m => (!brand || m.b === brand) && matches(m, q)).slice(0, 60);
+  searchProducts(q);
+  if (!items.length && q.trim().length >= 2) { $("#list").innerHTML = ""; return; }
   $("#list").innerHTML = items.length ? items.map((m, i) => {
     const best = m.o[0], plan = m.o.map(o => cardMonths(decode(o.i), bank)).reduce((a, b) => Math.max(a, b), 0);
     return `<article class="card model" data-i="${D.models.indexOf(m)}" tabindex="0">
@@ -255,6 +267,83 @@ function shareModel(title) {
   const url = location.href.split("?")[0] + "?q=" + encodeURIComponent(title);
   const link = "https://t.me/share/url?url=" + encodeURIComponent(url) + "&text=" + encodeURIComponent("أسعار " + title + " في كل المتاجر");
   if (tg && tg.openTelegramLink) tg.openTelegramLink(link); else window.open(link, "_blank", "noopener");
+}
+
+// ---- search over every product: fetch only the word's index file and the chunks holding the results
+const STOP = new Set(["من", "مع", "في", "على", "او", "و", "the", "for", "with", "and", "of", "to", "in", "by", "x"]);
+const files = {};
+function getJSON(path) { return files[path] ||= fetch(path).then(r => r.ok ? r.json() : {}).catch(() => ({})); }
+function words(text) {
+  const t = String(text).toLowerCase().replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d))
+    .replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/ـ/g, "");
+  return (t.match(/[0-9a-z\u0621-\u063a\u0641-\u064a]+/g) || [])
+    .map(w => (w.length >= 5 && w.startsWith("ال")) ? w.slice(2) : w).filter(w => w.length >= 2 && !STOP.has(w));
+}
+const keyOf = w => [...w.slice(0, 2)].map(c => c.codePointAt(0).toString(16)).join("");
+async function idsFor(word) {
+  const out = new Set();
+  for (const w of new Set([word, ...words(ALIAS[word] || "")])) {
+    const shard = await getJSON(`s/i/${keyOf(w)}.json`);
+    for (const [tok, deltas] of Object.entries(shard)) {
+      if (!tok.startsWith(w)) continue;
+      let id = 0;
+      deltas.forEach((d, i) => { id = i ? id + d : d; out.add(id); });
+    }
+  }
+  return out;
+}
+let searchSeq = 0, searchTimer = 0, searchCat = -1, lastHits = null;
+function searchProducts(q) {
+  clearTimeout(searchTimer);
+  const ws = words(q);
+  if (!D.search || !ws.length) { $("#more").innerHTML = ""; lastHits = null; return; }
+  searchTimer = setTimeout(async () => {
+    const seq = ++searchSeq;
+    const sets = await Promise.all(ws.map(idsFor));
+    if (seq !== searchSeq) return;
+    sets.sort((a, b) => a.size - b.size);
+    const hits = [...sets[0]].filter(id => sets.every(s => s.has(id))).sort((a, b) => a - b);
+    lastHits = hits; searchCat = -1;
+    await showHits(seq);
+  }, 250);
+}
+async function showHits(seq) {
+  const S = D.search, hits = lastHits || [];
+  if (!hits.length) {
+    $("#more").innerHTML = $("#list").innerHTML ? "" : `<p class="empty">مفيش حاجة بالاسم ده في المتاجر دلوقتي. جرّب كلمة تانية أو اسم أقصر.</p>`;
+    return;
+  }
+  // ids run by category (cheapest first inside each), so a hit's category is known without downloading it
+  const catOf = id => { let c = 0; while (c + 1 < S.starts.length && S.starts[c + 1] <= id) c++; return c; };
+  const perCat = {}, found = hits;
+  hits.forEach(id => { const c = catOf(id); perCat[c] = (perCat[c] || 0) + 1; });
+  const order = Object.entries(perCat).sort((a, b) => b[1] - a[1]).map(([c]) => +c);
+  const phonesShown = $("#list").querySelector(".model") !== null;   // phones already listed above
+  const cat = order.includes(searchCat) ? searchCat
+    : ((phonesShown ? order.find(c => S.cats[c] !== "mobiles") : undefined) ?? order[0]);
+  const catName = c => S.cats[c] === "mobiles" ? "موبايلات" : (S.cats[c] || "حاجات تانية");
+  const inCat = hits.filter(id => catOf(id) === cat).slice(0, 4000);
+  const chunkIds = [...new Set(inCat.map(id => Math.floor(id / S.chunk)))].slice(0, 12);
+  const chunks = await Promise.all(chunkIds.map(n => getJSON(`s/c/${n}.json`)));
+  if (seq !== searchSeq) return;
+  const rec = {};
+  chunkIds.forEach((n, i) => (chunks[i] || []).forEach((r, j) => rec[n * S.chunk + j] = r));
+  // what you searched for first: names that start with your words, then the cheapest
+  const qw = words($("#q").value);
+  const where = t => { const tw = words(t); const i = tw.findIndex(w => qw.some(q => w.startsWith(q))); return i < 0 ? 99 : i; };
+  const score = id => Math.min(where(rec[id][0]), 3);
+  const shown = inCat.filter(id => rec[id]).sort((a, b) => score(a) - score(b) || rec[a][1] - rec[b][1]).slice(0, 40);
+  $("#more").innerHTML = `<div class="group-title">🛍️ ${fmt(found.length)} منتج في المتاجر</div>
+    <div class="cats">${order.slice(0, 12).map(c => `<button data-c="${c}" aria-pressed="${c === cat}">${esc(catName(c))} ${perCat[c]}</button>`).join("")}</div>` +
+    shown.filter(id => rec[id]).map(id => {
+      const [t, p, s, u, w, , n] = rec[id], store = S.stores[s] || "";
+      const url = /^https?:/.test(u) ? u : (S.bases[store] || "") + u;
+      const meta = [esc(LABEL[store] || store)];
+      if (w) meta.push(`<s>${fmt(w)}</s> (−${Math.round((w - p) / w * 100)}%)`);
+      if (n > 1) meta.push(`أرخص سعر من ${n} متاجر`);
+      return `<div class="card item"><span class="t">${esc(t)}</span><span class="p">${fmt(p)}</span>
+        <button class="open" data-u="${esc(url)}">افتح</button><span class="meta">${meta.join(" · ")}</span></div>`;
+    }).join("") + (perCat[cat] > shown.length ? `<p class="sub">بيظهر أرخص 40. اكتب اسم أدق عشان توصل للي عايزه.</p>` : "");
 }
 
 // ---- installments
@@ -334,6 +423,8 @@ document.addEventListener("click", e => {
   if (open) { e.stopPropagation(); openLink(open.dataset.u); return; }
   const card = e.target.closest(".model");
   if (card) expand(card);
+  const catBtn = e.target.closest(".cats button");
+  if (catBtn) { searchCat = +catBtn.dataset.c; showHits(searchSeq); return; }
   const chip = e.target.closest(".chips button");
   if (chip) { brand = chip.dataset.b === brand ? "" : chip.dataset.b;
     document.querySelectorAll(".chips button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.b === brand))); renderList(); }
