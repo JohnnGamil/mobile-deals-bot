@@ -15,7 +15,7 @@ import time
 _ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
 
 _SERIES = re.compile(
-    r"\b(redmi note|note|smart|hot|spark|camon|pop|zero|nord|reno|find x|magic|nova|edge|pixel|redmi|poco|"
+    r"\b(redmi note|note|smart|hot|spark|camon|pop|zero|nord|reno|find x|magic|nova|edge|pixel|redmi|poco|play|"
     r"narzo|mate|pura|fold|flip|honor|oppo|vivo|realme|tecno)\s*(\d{1,3}[a-z]?)\b")
 _IPHONE = re.compile(r"(?:iphone|ايفون|آيفون)\s*(\d{1,2})\s*(pro max|pro|plus|air|mini|e)?")
 _MODEL = re.compile(r"\b([a-z]{1,2}\d{1,3}[a-z]{0,2})\b")
@@ -35,10 +35,11 @@ _AR_WORDS = [("برو ماكس", " pro max"), ("بروماكس", " pro max"), ("
              ("كامون", "camon"), ("هوت", "hot"), ("سمارت", "smart"), ("بوكو", "poco"), ("ماجيك", "magic"),
              ("ميت", "mate"), ("بورا", "pura"), ("ايفون", "iphone"), ("آيفون", "iphone"), ("أيفون", "iphone"),
              ("اف اي", " fe"), ("هونر", "honor"), ("اوبو", "oppo"), ("أوبو", "oppo"), ("فيفو", "vivo"),
-             ("ريلمي", "realme"), ("تكنو", "tecno"), ("الجيل الخامس", " 5g ")]
+             ("ريلمي", "realme"), ("تكنو", "tecno"), ("بيكسل", "pixel"), ("بكسل", "pixel"), ("بلاي", "play"),
+             ("نورد", "nord"), ("الجيل الخامس", " 5g ")]
 _FIVE_G = re.compile(r"(?<![a-z0-9])5g(?![a-z0-9])")
 # what follows the model number and changes the phone (and its price)
-_VARIANT = re.compile(r"^[\s\-]*(pro\s*max|pro\s*\+|pro\s+plus|pro|ultra|plus|\+|fe|lite|neo|prime|max|mini|s\b|i\b)")
+_VARIANT = re.compile(r"^[\s\-]*(pro\s*xl|pro\s*fold|pro\s*max|pro\s*\+|pro\s+plus|pro|ultra|plus|\+|fe|lite|neo|prime|max|mini|xl\b|s\b|i\b)")
 
 
 def _ascii_names(t: str) -> str:

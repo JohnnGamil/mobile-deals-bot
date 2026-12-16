@@ -349,11 +349,11 @@ class Scanner:
             score = self.saving_pct(p, d)
             if score > 0:
                 proven = (d.has_history and d.best_drop > 0) or d.vs_others is not None or d.claim_verified
-                if p.category == "mobiles" and not (d.has_history and d.best_drop > 0):
+                if p.category == "mobiles" and not (d.has_history and d.best_drop >= 5):
                     mk = product_key(p.brand, p.title, p.category)
                     if mk and mk.endswith("|0"):
                         continue          # storage not written: a comparison could be with a bigger version
-                if section is None and not proven:
+                if not proven:
                     score *= 0.5          # only the store's word for it: behind the deals we could check
                 out.append((score, p, d))
         out.sort(key=lambda x: -x[0])
