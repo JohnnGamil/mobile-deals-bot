@@ -1372,6 +1372,33 @@ def test_webapp_publish():
             os.environ.pop(k, None)
 
 
+def test_model_watch():
+    db = DB(":memory:")
+    db.record(_prod("twob", "1", "Samsung Galaxy A17 128GB", 13999, category="mobiles"))
+    db.record(_prod("jumia", "2", "Samsung Galaxy A17 128GB", 12999, category="mobiles"))
+    mk = db.con.execute("SELECT model_key FROM products WHERE key='jumia:2'").fetchone()[0]
+    assert mk and db.model_by_id(db.model_id(mk)) == mk
+    low = db.model_low(mk)
+    assert low["store"] == "jumia"
+    db.ensure_user(5)
+    db.add_model_watch(5, mk, "Galaxy A17", low["last_price"])
+    sc = Scanner(Config(), db, {}, None)
+    got = []
+    async def notify(chat, w, row):
+        got.append((chat, row["store"], row["last_price"]))
+    sc.model_notify = notify
+    assert asyncio.run(sc.scan_model_watches()) == 0                 # nothing cheaper yet
+    db.record(_prod("twob", "1", "Samsung Galaxy A17 128GB", 13000, category="mobiles"))
+    assert asyncio.run(sc.scan_model_watches()) == 0                 # 2B dropped, still above the low
+    db.record(_prod("twob", "1", "Samsung Galaxy A17 128GB", 12499, category="mobiles"))
+    assert asyncio.run(sc.scan_model_watches()) == 1
+    assert got == [(5, "twob", 12499)]
+    assert asyncio.run(sc.scan_model_watches()) == 0                 # told once
+    assert db.model_watches(5)[0]["best"] == 12499
+    db.remove_model_watch(5, mk)
+    assert not db.model_watches(5)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

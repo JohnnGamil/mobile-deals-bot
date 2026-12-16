@@ -60,6 +60,7 @@ class PriceBot:
         self.scanner.keyword_notify = self.send_keyword_alert
         self.scanner.budget_notify = self.send_budget_alert
         self.scanner.monthly_notify = self.send_monthly_alert
+        self.scanner.model_notify = self.send_model_alert
         self._queries: dict[str, str] = {}   # short id -> search text, for the "watch this" button
         self._register()
 
@@ -143,6 +144,10 @@ class PriceBot:
 
     async def cmd_start(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         user = self.db.ensure_user(u.effective_chat.id)
+        arg = (c.args or [""])[0]
+        if arg.startswith("m_"):                 # "🔔 نبهني لو نزل" from the Mini App
+            await self.watch_model(u.effective_chat.id, arg[2:])
+            return
         await u.message.reply_text(HELP, parse_mode=ParseMode.HTML)
         await self.scanner.send_coupon_digests(self.send_coupons, users=[user])
 
@@ -850,12 +855,18 @@ class PriceBot:
 
     async def cmd_list(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         chat = u.effective_chat.id
-        ws, ks = self.db.watches(chat), self.db.keywords(chat)
-        if not ws and not ks:
+        ws, ks, ms = self.db.watches(chat), self.db.keywords(chat), self.db.model_watches(chat)
+        if not ws and not ks and not ms:
             await u.message.reply_text("مش متابع حاجة لسه. جرب: <code>/watch ثلاجة توشيبا</code> أو ابعت لينك منتج.",
                                        parse_mode=ParseMode.HTML)
             return
         rows, lines = [], []
+        if ms:
+            lines.append("<b>📱 موبايلات بتتابعها في كل المتاجر:</b>")
+            for m in ms:
+                lines.append(f"• {html.escape(m['title'])} ← أقل سعر {egp(m['best'])}")
+                rows.append([Btn(f"❌ {short_title(m['title'], 30)}", callback_data=f"rmm:{self.db.model_id(m['model'])}")])
+            lines.append("")
         if ws:
             lines.append("<b>🎯 منتجات بتتابعها:</b>")
             for w in ws:
@@ -916,6 +927,37 @@ class PriceBot:
         kb = Kb([[Btn("🔔 قولي لما موبايل أقوى يدخل القسط ده", callback_data=f"km:{qid}")]])
         await u.message.reply_text(monthly_text(words, monthly, models, self.db.installment, bank),
                                    parse_mode=ParseMode.HTML, disable_web_page_preview=True, reply_markup=kb)
+
+    async def watch_model(self, chat: int, mid: str) -> None:
+        mk = self.db.model_by_id(mid)
+        low = self.db.model_low(mk) if mk else None
+        if low is None:
+            await self.app.bot.send_message(chat, "الموبايل ده مش لاقيه في المتاجر دلوقتي. افتح التطبيق تاني واختاره.")
+            return
+        title = short_title(low["title"], 90)
+        self.db.add_model_watch(chat, mk, title, low["last_price"])
+        store = STORE_LABELS.get(low["store"], low["store"])
+        await self.app.bot.send_message(
+            chat, f"🔔 <b>تمام، بتابعلك {html.escape(title)}</b> في كل المتاجر.\n"
+                  f"أرخص سعر دلوقتي {egp(low['last_price'])} في {store}.\n"
+                  "هبعتلك أول ما أي متجر ينزل تحت السعر ده.",
+            parse_mode=ParseMode.HTML, reply_markup=Kb([[Btn("🔕 بطّل تتابعه", callback_data=f"rmm:{mid}")]]))
+
+    async def send_model_alert(self, chat_id, w, row) -> None:
+        store = STORE_LABELS.get(row["store"], row["store"])
+        drop = (w["best"] - row["last_price"]) / w["best"] * 100
+        lines = [f"📉 <b>سعر جديد أقل!</b> {html.escape(w['title'])}", "",
+                 f"<b>{egp(row['last_price'])}</b> في {store}",
+                 f"أرخص سعر كان {egp(w['best'])} (نزل {drop:.0f}%)"]
+        plan = self.db.installment(row)
+        if plan:
+            lines.append(installments.line(plan, row["last_price"], short=True))
+        mid = self.db.model_id(w["model"])
+        kb = Kb([[Btn(f"🛒 افتح على {store}", url=row["url"])],
+                 [Btn("📈 تاريخ السعر", callback_data=f"hist:{row['key']}"),
+                  Btn("🔕 بطّل تتابعه", callback_data=f"rmm:{mid}")]])
+        await self.app.bot.send_message(chat_id, "\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=kb,
+                                        disable_web_page_preview=True)
 
     async def send_monthly_alert(self, chat_id, k, monthly: float, row, months: int) -> None:
         store = STORE_LABELS.get(row["store"], row["store"])
@@ -1152,6 +1194,11 @@ class PriceBot:
         elif action == "rmk":
             self.db.remove_keyword_id(chat, int(arg))
             await q.answer("اتشالت ✅")
+        elif action == "rmm":
+            mk = next((w["model"] for w in self.db.model_watches(chat) if self.db.model_id(w["model"]) == arg), None)
+            if mk:
+                self.db.remove_model_watch(chat, mk)
+            await q.answer("بطّلت أتابعه ✅")
         elif action == "st":
             on = self.db.ensure_user(chat)["stores"].split(",")
             on = [s for s in on if s != arg] if arg in on else on + [arg]

@@ -114,12 +114,18 @@ MERGE_SQL = [
     """INSERT INTO meta(key, value) SELECT key, value FROM r.meta
        WHERE key IN ('digest_day', 'weekly_week') OR key LIKE 'crawled:%' OR key LIKE 'inst:%' OR key LIKE 'q:%' OR key LIKE 'launch:%'
        ON CONFLICT(key) DO UPDATE SET value=MAX(meta.value, excluded.value)""",
+    """INSERT INTO model_watches(chat_id, model, title, best, created)
+       SELECT chat_id, model, title, best, created FROM r.model_watches WHERE true
+       ON CONFLICT(chat_id, model) DO UPDATE SET best=MIN(model_watches.best, excluded.best),
+                                                 created=MAX(model_watches.created, excluded.created)""",
     "INSERT OR IGNORE INTO tombstones(kind, chat_id, ref, ts) SELECT kind, chat_id, ref, ts FROM r.tombstones",
     # what either side deleted stays deleted
     """DELETE FROM watches WHERE EXISTS (SELECT 1 FROM tombstones t WHERE t.kind='watch'
        AND t.chat_id=watches.chat_id AND t.ref=watches.key AND t.ts>=watches.created)""",
     """DELETE FROM keywords WHERE EXISTS (SELECT 1 FROM tombstones t WHERE t.kind='keyword'
        AND t.chat_id=keywords.chat_id AND t.ref=keywords.keyword AND t.ts>=keywords.created)""",
+    """DELETE FROM model_watches WHERE EXISTS (SELECT 1 FROM tombstones t WHERE t.kind='model'
+       AND t.chat_id=model_watches.chat_id AND t.ref=model_watches.model AND t.ts>=model_watches.created)""",
     # user settings: keep the side that changed them last
     """UPDATE users SET stores=(SELECT stores FROM r.users ru WHERE ru.chat_id=users.chat_id),
               min_drop=(SELECT min_drop FROM r.users ru WHERE ru.chat_id=users.chat_id),

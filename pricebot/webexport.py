@@ -60,7 +60,7 @@ def build(db, now: int | None = None) -> dict:
             o["f"] = bool(o["w"] and (o["w"] - o["p"]) / o["w"] >= 0.2 and any(
                 x is not o and not x["x"] and o["p"] * 0.55 <= x["p"] <= o["p"] for x in offers))
         hist = sorted(days.get(mk, {}).items())
-        out_models.append({"k": mk, "t": m["t"], "b": m["b"], "o": offers,
+        out_models.append({"k": mk, "id": db.model_id(mk), "t": m["t"], "b": m["b"], "o": offers,
                            "h": [[d * 86400, round(p)] for d, p in hist]})
     out_models.sort(key=lambda m: (-len(m["o"]), m["o"][0]["p"]))
     idx = market.index(db, now=now)
@@ -68,6 +68,7 @@ def build(db, now: int | None = None) -> dict:
     fakes = market.fake_discounts(db, now=now)
     return {
         "at": now,
+        "bot": os.getenv("BOT_USERNAME", "MobileDealsEG_bot"),
         "labels": STORE_LABELS,
         "banks": list(installments.BANKS),
         "models": out_models,

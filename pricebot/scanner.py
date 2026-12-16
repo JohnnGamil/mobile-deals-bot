@@ -50,6 +50,7 @@ class Scanner:
         self.keyword_notify = None   # set by the bot: (chat_id, keyword_row, matches, previous_best)
         self.budget_notify = None    # set by the bot: (chat_id, keyword_row, budget, row, price_before, n_stores)
         self.monthly_notify = None   # set by the bot: (chat_id, keyword_row, monthly, row, months)
+        self.model_notify = None     # set by the bot: (chat_id, model_watch_row, cheapest_row)
         self.quiet = False           # a cloud test run while the laptop is on: record prices, send nothing
         self.store_runs: dict = {}   # name -> health.StoreRun for the current crawl
         self.health_messages: list[str] = []
@@ -338,6 +339,7 @@ class Scanner:
         for p, d in phones:
             counts["alerts"] += await self.handle(p, d, users, sent_to, warm)
         counts["alerts"] += await self.scan_keywords(sent_to)
+        counts["alerts"] += await self.scan_model_watches()
         if time.time() - float(self.db.meta_get("pruned", "0") or 0) > 86400:
             self.db.prune()
             self.db.meta_set("pruned", time.time())
@@ -515,6 +517,31 @@ class Scanner:
             allowed = stores.split(",")
             rows = [r for r in rows if r["store"] in allowed]
         return rows
+
+    async def scan_model_watches(self) -> int:
+        """A watched phone is told once its lowest price in any store breaks the lowest it was told about."""
+        if self.model_notify is None or self.quiet:
+            return 0
+        users = {u["chat_id"]: u for u in self.db.users()}
+        lows: dict[str, object] = {}
+        sent = 0
+        for w in self.db.model_watches():
+            u = users.get(w["chat_id"])
+            if not u or u["paused"]:
+                continue
+            if w["model"] not in lows:
+                lows[w["model"]] = self.db.model_low(w["model"])
+            row = lows[w["model"]]
+            # a new low by at least 1% (and not a "half price" that is really another phone)
+            if row is None or not (w["best"] * 0.5 <= row["last_price"] <= w["best"] * 0.99):
+                continue
+            try:
+                await self.model_notify(w["chat_id"], w, row)
+                sent += 1
+            except Exception as e:
+                log.warning("model alert to %s failed: %s", w["chat_id"], e)
+            self.db.set_model_best(w["chat_id"], w["model"], row["last_price"])
+        return sent
 
     async def scan_keywords(self, sent_to: dict | None = None) -> int:
         """Tell users when the cheapest product matching their words gets cheaper (or hits their price)."""

@@ -77,6 +77,10 @@
   .open { border: 0; background: var(--ink); color: #fff; border-radius: 10px;
           padding: 7px 12px; font-size: 13px; cursor: pointer; }
   .spark { width: 100%; height: 54px; margin-top: 8px; }
+  .acts { display: flex; gap: 8px; margin-top: 12px; }
+  .acts button { flex: 1; border: 1px solid var(--line); background: transparent; border-radius: 10px;
+                 padding: 9px 6px; font-size: 13.5px; cursor: pointer; }
+  .acts .watch { background: var(--brass); border-color: var(--brass); color: #1b1f3b; font-weight: 600; }
 
   .slider-card h2, .section-title { font: 700 18px var(--display); margin: 0 0 6px; }
   .amount { font: 600 34px/1 var(--num); color: var(--brass); direction: ltr; text-align: center; margin: 8px 0; }
@@ -235,7 +239,22 @@ function expand(card) {
   const box = card.querySelector(".more");
   if (box.innerHTML) { box.innerHTML = ""; return; }
   const m = D.models[+card.dataset.i], bank = localStorage.bank || "";
-  box.innerHTML = `<div class="offers">${m.o.map(o => offerRow(o, bank)).join("")}</div>${spark(m.h)}`;
+  box.innerHTML = `<div class="offers">${m.o.map(o => offerRow(o, bank)).join("")}</div>${spark(m.h)}
+    <div class="acts"><button class="watch" data-m="${esc(m.id)}">🔔 نبهني لو نزل عن ${fmt(m.o[0].p)}</button>
+    <button class="share" data-t="${esc(m.t)}">↗️ ابعته لحد</button></div>`;
+}
+
+// the bot does the watching: a start link brings the chat up with "/start m_<id>"
+function watchModel(id) {
+  const link = `https://t.me/${D.bot}?start=m_${id}`;
+  if (tg && tg.openTelegramLink) { tg.openTelegramLink(link); tg.close(); } else window.open(link, "_blank", "noopener");
+}
+function shareModel(title) {
+  // the bot's inline mode puts the cheapest offers of this phone in any chat
+  try { if (tg && tg.switchInlineQuery) { tg.switchInlineQuery(title, ["users", "groups", "channels"]); return; } } catch (e) {}
+  const url = location.href.split("?")[0] + "?q=" + encodeURIComponent(title);
+  const link = "https://t.me/share/url?url=" + encodeURIComponent(url) + "&text=" + encodeURIComponent("أسعار " + title + " في كل المتاجر");
+  if (tg && tg.openTelegramLink) tg.openTelegramLink(link); else window.open(link, "_blank", "noopener");
 }
 
 // ---- installments
@@ -307,6 +326,10 @@ function renderMarket() {
 
 // ---- wiring
 document.addEventListener("click", e => {
+  const watch = e.target.closest(".watch");
+  if (watch) { e.stopPropagation(); watchModel(watch.dataset.m); return; }
+  const share = e.target.closest(".share");
+  if (share) { e.stopPropagation(); shareModel(share.dataset.t); return; }
   const open = e.target.closest(".open");
   if (open) { e.stopPropagation(); openLink(open.dataset.u); return; }
   const card = e.target.closest(".model");

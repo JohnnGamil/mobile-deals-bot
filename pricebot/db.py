@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS codes (
 """
 
 # store a new history point only if the price moved or the last point is this old
+DAY_S = 86400
 HISTORY_HEARTBEAT = 6 * 3600          # phones
 HISTORY_HEARTBEAT_OTHER = 24 * 3600   # everything else: keeps the shared database small
 
@@ -115,6 +116,9 @@ class DB:
         # what people search for, for /trending: the words, the day and a salted hash of the chat, never the chat id
         self.con.execute("CREATE TABLE IF NOT EXISTS searches (q TEXT, day TEXT, who TEXT, UNIQUE(q, day, who))")
         self.con.execute("CREATE TABLE IF NOT EXISTS inst_events (key TEXT, before INTEGER, after INTEGER, ts INTEGER)")
+        # a whole phone (model + storage) watched across every store: told when its lowest price breaks `best`
+        self.con.execute("CREATE TABLE IF NOT EXISTS model_watches (chat_id INTEGER, model TEXT, title TEXT, "
+                         "best REAL, created INTEGER, UNIQUE(chat_id, model))")
         self.con.execute("CREATE TABLE IF NOT EXISTS held (chat_id INTEGER, key TEXT, price REAL, reason TEXT, ts INTEGER)")
         if "bank" not in ucols:       # the user's bank card, for installment lengths
             self.con.execute("ALTER TABLE users ADD COLUMN bank TEXT")
@@ -827,6 +831,53 @@ class DB:
         if chat_id is None:
             return self.con.execute(q).fetchall()
         return self.con.execute(q + " WHERE w.chat_id=?", (chat_id,)).fetchall()
+
+    # ---------- whole-phone watches (from the Mini App) ----------
+    @staticmethod
+    def model_id(model_key: str) -> str:
+        """A short id for a model key that fits a Telegram start link."""
+        import hashlib
+        return hashlib.sha1(model_key.encode("utf-8")).hexdigest()[:12]
+
+    def model_by_id(self, mid: str, now: int | None = None) -> str | None:
+        now = now or int(time.time())
+        for (mk,) in self.con.execute("SELECT DISTINCT model_key FROM products WHERE category='mobiles' "
+                                      "AND model_key IS NOT NULL AND last_seen>=?", (now - 2 * DAY_S,)):
+            if self.model_id(mk) == mid:
+                return mk
+        for (mk,) in self.con.execute("SELECT model FROM model_watches"):
+            if self.model_id(mk) == mid:
+                return mk
+        return None
+
+    def model_low(self, model_key: str, now: int | None = None) -> sqlite3.Row | None:
+        """The phone's cheapest current offer in any store (tax-paid first)."""
+        now = now or int(time.time())
+        return self.con.execute(
+            "SELECT * FROM products WHERE model_key=? AND last_seen>=? AND last_price>0 "
+            "ORDER BY COALESCE(tax,'')='unpaid', last_price LIMIT 1", (model_key, now - 2 * DAY_S)).fetchone()
+
+    def add_model_watch(self, chat_id: int, model_key: str, title: str, best: float) -> None:
+        self.con.execute(
+            "INSERT INTO model_watches(chat_id, model, title, best, created) VALUES(?,?,?,?,?) "
+            "ON CONFLICT(chat_id, model) DO UPDATE SET best=excluded.best, title=excluded.title, created=excluded.created",
+            (chat_id, model_key, title, best, int(time.time())))
+        self.con.commit()
+
+    def remove_model_watch(self, chat_id: int, model_key: str) -> bool:
+        self._tombstone("model", chat_id, model_key)
+        cur = self.con.execute("DELETE FROM model_watches WHERE chat_id=? AND model=?", (chat_id, model_key))
+        self.con.commit()
+        return cur.rowcount > 0
+
+    def model_watches(self, chat_id: int | None = None) -> list[sqlite3.Row]:
+        if chat_id is None:
+            return self.con.execute("SELECT * FROM model_watches").fetchall()
+        return self.con.execute("SELECT * FROM model_watches WHERE chat_id=? ORDER BY created", (chat_id,)).fetchall()
+
+    def set_model_best(self, chat_id: int, model_key: str, best: float) -> None:
+        self.con.execute("UPDATE model_watches SET best=? WHERE chat_id=? AND model=?", (best, chat_id, model_key))
+        self.con.commit()
 
     # ---------- keywords ----------
     def add_keyword(self, chat_id: int, kw: str, target: float | None = None, best: float | None = None) -> None:
