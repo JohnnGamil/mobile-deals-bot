@@ -15,7 +15,7 @@ import time
 _ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
 
 _SERIES = re.compile(
-    r"\b(redmi note|note|smart|hot|spark|camon|pop|zero|nord|reno|find x|magic|nova|edge|pixel|redmi|poco|play|"
+    r"\b(redmi note|note|smart|hot|spark\s*go|spark|camon|pop|zero|nord|reno|find x|magic|nova|edge|pixel|redmi|poco|play|"
     r"narzo|mate|pura|fold|flip|honor|oppo|vivo|realme|tecno)\s*"
     # the number is the model's, not "OPPO 4G", "ريلمي 256 جيجا" or "Edge 8/256" (RAM/storage)
     r"(\d{1,3}(?!g\b)[a-z]?)\b(?!\s*(?:gb|جيجا|[/+]\s*\d))")
@@ -38,7 +38,17 @@ _AR_WORDS = [("برو ماكس", " pro max"), ("بروماكس", " pro max"), ("
              ("ميت", "mate"), ("بورا", "pura"), ("ايفون", "iphone"), ("آيفون", "iphone"), ("أيفون", "iphone"),
              ("اف اي", " fe"), ("هونر", "honor"), ("اوبو", "oppo"), ("أوبو", "oppo"), ("فيفو", "vivo"),
              ("ريلمي", "realme"), ("تكنو", "tecno"), ("بيكسل", "pixel"), ("بكسل", "pixel"), ("بلاي", "play"),
-             ("نورد", "nord"), ("الجيل الخامس", " 5g ")]
+             ("نورد", "nord"), ("الجيل الخامس", " 5g "), ("إنفينيكس", "infinix"), ("انفينيكس", "infinix"),
+             ("انفنيكس", "infinix"), ("انفينكس", "infinix"), ("انفنكس", "infinix"), ("جالاكسي", "galaxy "),
+             ("جالكسي", "galaxy "), ("جالاكسى", "galaxy "), ("شاومي", "xiaomi"), ("هواوي", "huawei"), ("هواوى", "huawei")]
+# short Arabic words, only as whole words ("جو" is in "جوال")
+_AR_WHOLE = [("جو", "go"), ("ايدج", "edge"), ("إيدج", "edge")]
+# a model letter said in Arabic before its number: "إس 26" = S26, "اي 57" = A57
+_AR_LETTER = re.compile(r"(?<![\u0600-\u06ff])(إس|اس|ايه|اي|إي|ام|إم|اكس|إكس)\s*(?=\d)")
+_AR_LETTERS = {"إس": "s", "اس": "s", "ايه": "a", "اي": "a", "إي": "a", "ام": "m", "إم": "m", "اكس": "x", "إكس": "x"}
+_BRAND_IN_TITLE = [("samsung", "samsung"), ("galaxy", "samsung"), ("iphone", "apple"), ("xiaomi", "xiaomi"),
+                   ("redmi", "xiaomi"), ("poco", "xiaomi"), ("infinix", "infinix"), ("tecno", "tecno"), ("oppo", "oppo"),
+                   ("realme", "realme"), ("honor", "honor"), ("vivo", "vivo"), ("huawei", "huawei"), ("nokia", "nokia")]
 _FIVE_G = re.compile(r"(?<![a-z0-9])5g(?![a-z0-9])")
 # what follows the model number and changes the phone (and its price)
 _VARIANT = re.compile(r"^[\s\-]*(pro\s*xl|pro\s*fold|pro\s*max|pro\s*\+|pro\s+plus|pro|ultra|plus|\+|fe|lite|neo|prime|max|mini|xl\b|s\b|i\b)")
@@ -47,6 +57,10 @@ _VARIANT = re.compile(r"^[\s\-]*(pro\s*xl|pro\s*fold|pro\s*max|pro\s*\+|pro\s+pl
 def _ascii_names(t: str) -> str:
     for a, b in _AR_WORDS:
         t = t.replace(a, b)
+    for a, b in _AR_WHOLE:
+        t = re.sub(rf"(?<![\u0600-\u06ff]){a}(?![\u0600-\u06ff])", f" {b} ", t)
+    t = _AR_LETTER.sub(lambda m: " " + _AR_LETTERS[m.group(1)], t)
+    t = re.sub(r"galaxy\s*([a-z]\d)", r"galaxy \1", t)          # "جالكسيA27"
     return re.sub(r"(\d)\s*سي(?![\u0600-\u06ff])", r"\1c", t)     # "ريدمي 15 سي" = Redmi 15C
 
 
@@ -56,8 +70,15 @@ _BRAND_SPELLING = {"infinx": "infinix", "infinx mobile": "infinix", "redmi": "xi
 
 def model_key(brand: str | None, title: str) -> str | None:
     """'Samsung جالاكسي A37 ... 256 جيجابايت' -> 'samsung|a37|256', 'S26 FE' -> 's26fe'."""
-    if not brand or _NOT_A_PHONE.search(title):
+    if _NOT_A_PHONE.search(title):
         return None
+    if not brand:                                      # Raya, Amazon and 2B often name the brand in the title only
+        # only near the start, and not "for iPhone 17" (a case or an SSD that fits it): "لايفون", "for iphone"
+        low = _ascii_names(" ".join(title.lower().split()[:5]))
+        brand = next((b for w, b in _BRAND_IN_TITLE
+                      if re.search(rf"(?<![a-zل])(?<!for ){w}(?![a-z])", low)), None)
+        if not brand:
+            return None
     brand = _BRAND_SPELLING.get(brand.lower().strip(), brand)
     t = _ascii_names(title.lower().translate(_ARABIC_DIGITS).replace("ى", "ي"))
     t = re.sub(r"\b([a-z]+)\s+([45]g)\s+(\d{1,3}[a-z]?)\b(?!\s*(?:gb|g\b|tb|جيجا|تيرا|[/+]))", r"\1 \3 \2", t)   # "رينو 5G 15F" (2B) = Reno 15F 5G
@@ -65,6 +86,11 @@ def model_key(brand: str | None, title: str) -> str | None:
     m = _IPHONE.search(t)
     if m:
         model = "iphone" + m.group(1) + (m.group(2) or "").replace(" ", "")
+    if model is None:
+        m = re.search(r"iphone\s*(air|duo)\b", t) or (re.search(r"\bapple\s+(\d{2})\b(?!\s*(?:gb|جيجا))", t)
+                                                       if brand.lower() == "apple" else None)
+        if m:
+            model = "iphone" + m.group(1)
     if model is None:
         m = _SERIES.search(t)
         if m:
@@ -76,6 +102,8 @@ def model_key(brand: str | None, title: str) -> str | None:
                 break
     if model is None:
         return None
+    if re.match(r"(spark|camon|pova|pop)\d|sparkgo", model):
+        brand = "tecno"                                # Tecno's series, whatever brand the listing names
     glued = re.fullmatch(r"([a-z]{1,2}\d{2})([45])g", model)    # "A084G" = A08 4G, "A155G" = A15 5G
     if glued:
         model = glued.group(1)

@@ -1753,6 +1753,18 @@ def test_model_key_store_spellings():
     assert k("Infinix", "Infinix NOTE Edge 8/256 GB") is None                                 # no "Edge 8": 8 is the RAM
 
 
+def test_model_key_arabic_titles_without_brand():
+    from pricebot.verify import model_key as k
+    assert k(None, "انفنيكس هوت 70 بشريحتين اتصال، 256 جيجابايت، 8 جيجا رام") == "infinix|hot70|256"
+    assert k("tecno", "تكنو سبارك جو 3 - رامات 4 جيجا - 128 جيجا بايت") == k("tecno", "Tecno Spark Go 3 4/128") == "tecno|sparkgo3|128"
+    assert k("samsung", "موبايل سبارك جو 3 بشاشة سلسة 128 جيجا") == "tecno|sparkgo3|128"     # wrong brand on the listing
+    assert k("samsung", "Samsung سامسونج جالاكسي إس 26+ ثنائي الشريحة 5G، 256 جيجابايت") == "samsung|s26plus|256"
+    assert k(None, "موبايل جالكسيA27 شبكة الجيل الخامس 5G، مساحة التخزين 128 جيجابايت") == "samsung|a27|128"
+    assert k("apple", "Apple iPhone Air 256GB") == "apple|iphoneair|256"
+    assert k(None, "اوريكو هارد SSD خارجي 480GB، تخزين قابل للتوسيع لايفون 17 برو ماكس") is None   # fits an iPhone
+    assert "جوال" in "سامسونج جوال جالكسي" and k("samsung", "سامسونج جوال جالكسي اس 25 اف اي 256 جيجا") == "samsung|s25fe|256"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
