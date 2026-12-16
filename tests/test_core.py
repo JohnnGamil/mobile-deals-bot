@@ -1713,6 +1713,16 @@ def test_old_cheapest_price_is_refreshed_from_its_page():
         db.con.close()
 
 
+def test_arabic_model_letters_in_search():
+    from pricebot.catalog import matches, query_terms
+    a57 = "Samsung Galaxy A57 5G 8/256GB"
+    assert matches(a57, query_terms("سامسونج اي 57")) and matches(a57, query_terms("جالاكسي ايه 57"))
+    assert not matches("Samsung Galaxy A17 5G", query_terms("سامسونج اي 57"))
+    assert matches("Samsung Galaxy S25 FE 5G 256", query_terms("اس 25 اف اي"))
+    assert matches("سامسونج جالكسي اس 25 اف اي 256", query_terms("اس 25 اف اي"))
+    assert not matches("Samsung Galaxy S26 Ultra", query_terms("اس 25"))
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

@@ -275,6 +275,9 @@ def normalize_text(text: str) -> str:
     return (text or "").lower().translate(_AR_DIGITS).translate(_AR_NORMAL)
 
 
+_LETTER_NAMES = {"ايه": "a", "اي": "a", "اس": "s", "ام": "m", "زد": "z", "اكس": "x"}
+
+
 def query_terms(query: str) -> list[set[str]]:
     """'سامسونج A55 256' -> [{'samsung','سامسونج',...}, {'a55'}, {'256'}]: every group must match."""
     terms = []
@@ -287,6 +290,15 @@ def query_terms(query: str) -> list[set[str]]:
                 text = text.replace(f" {name} ", " ", 1)
                 terms.append(set(names))
                 break
+    # a model letter said in Arabic, then its number: "اي 57" = A57, "اس 26" = S26, "اف اي" = FE (any spelling)
+    for m in list(re.finditer(r"(?<!\S)(ايه|اي|اس|ام|زد|اكس)\s*(\d{1,3})(?!\d)", text)):
+        ar, num = m.group(1), m.group(2)
+        lat = _LETTER_NAMES[ar]
+        terms.append({lat + num, ar + num, f"{ar} {num}"} | ({"اي" + num, f"اي {num}"} if lat == "a" else set()))
+    text = re.sub(r"(?<!\S)(ايه|اي|اس|ام|زد|اكس)\s*\d{1,3}(?!\d)", " ", text)
+    if re.search(r"(?<!\S)اف\s?اي(?!\S)", text):
+        terms.append({"fe", "اف اي", "افاي"})
+        text = re.sub(r"(?<!\S)اف\s?اي(?!\S)", " ", text)
     for tok in _TOKEN.findall(text):
         if len(tok) < 2 and not tok.isdigit():
             continue
