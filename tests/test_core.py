@@ -1798,6 +1798,16 @@ def test_search_folder_swap_survives_a_locked_folder():
         assert open(os.path.join(final, "c", "0.json")).read() == "new" and not os.path.exists(tmp)
 
 
+def test_price_reply_says_when_a_price_is_old():
+    from pricebot.messages import seen_ago
+    now = 1_000_000
+    assert seen_ago({"last_seen": now - 600}, now) == ""
+    assert seen_ago({"last_seen": now - 5 * 3600}, now) == " (🕒 السعر ده من 5 ساعات)"
+    assert seen_ago({"last_seen": now - 30 * 3600}, now) == " (🕒 السعر ده من يوم)"
+    assert seen_ago({"last_seen": now - 72 * 3600}, now) == " (🕒 السعر ده من 3 أيام)"
+    assert seen_ago({}, now) == ""
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

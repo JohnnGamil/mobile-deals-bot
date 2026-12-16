@@ -178,6 +178,18 @@ def _median(values: list[float]) -> float:
     return v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2
 
 
+def seen_ago(row, now: float | None = None) -> str:
+    """' (🕒 من 5 ساعات)' when the bot last saw this price over 3 hours ago, else ''."""
+    try:
+        age = (now or time.time()) - (row["last_seen"] or 0)
+    except (KeyError, IndexError, TypeError):
+        return ""
+    if age < 3 * 3600 or age > 30 * 86400:
+        return ""
+    h = round(age / 3600)
+    return f" (🕒 السعر ده من {'يوم' if h >= 24 and h < 48 else f'{h // 24} أيام' if h >= 48 else f'{h} {"ساعات" if h <= 10 else "ساعة"}'})"
+
+
 def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8, verdict: str | None = None,
                plan_of=None, installments_only: bool = False, bank: str | None = None) -> str:
     """Answer to "how much is X": cheapest now, average, lowest ever, per store, the cheapest offers."""
@@ -191,7 +203,8 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8, ver
     lines = [f"{head}<b>{html.escape(query)}</b> — لقيت {len(rows):,} منتج في {len(stores)} متجر", ""]
     best = rows[0]
     lines.append(f'💰 أرخص سعر دلوقتي: <b>{egp(best["last_price"])}</b> في {STORE_LABELS.get(best["store"], best["store"])}'
-                 + (" (🧾❌ مش مدفوع الضريبة)" if best["tax"] == "unpaid" else ""))
+                 + (" (🧾❌ مش مدفوع الضريبة)" if best["tax"] == "unpaid" else "")
+                 + seen_ago(best))
     lines.append(f'    <a href="{html.escape(best["url"])}">{html.escape(short_title(best["title"], 80))}</a>')
     if verdict:
         lines.append(f"    {verdict}")
