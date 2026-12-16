@@ -889,10 +889,10 @@ class DB:
         return None
 
     def model_low(self, model_key: str, now: int | None = None) -> sqlite3.Row | None:
-        """The phone's cheapest current offer in any store (tax-paid first)."""
+        """The phone's cheapest current offer in any store (tax-paid first); none while every store is sold out."""
         now = now or int(time.time())
         return self.con.execute(
-            "SELECT * FROM products WHERE model_key=? AND last_seen>=? AND last_price>0 "
+            "SELECT * FROM products WHERE model_key=? AND last_seen>=? AND last_price>0 AND oos_at IS NULL "
             "ORDER BY COALESCE(tax,'')='unpaid', last_price LIMIT 1", (model_key, now - 2 * DAY_S)).fetchone()
 
     def add_model_watch(self, chat_id: int, model_key: str, title: str, best: float) -> None:

@@ -988,12 +988,16 @@ class PriceBot:
                   "هبعتلك أول ما أي متجر ينزل تحت السعر ده.",
             parse_mode=ParseMode.HTML, reply_markup=Kb([[Btn("🔕 بطّل تتابعه", callback_data=f"rmm:{mid}")]]))
 
-    async def send_model_alert(self, chat_id, w, row) -> None:
+    async def send_model_alert(self, chat_id, w, row, back: bool = False) -> None:
         store = STORE_LABELS.get(row["store"], row["store"])
         drop = (w["best"] - row["last_price"]) / w["best"] * 100
-        lines = [f"📉 <b>سعر جديد أقل!</b> {html.escape(w['title'])}", "",
-                 f"<b>{egp(row['last_price'])}</b> في {store}",
-                 f"أرخص سعر كان {egp(w['best'])} (نزل {drop:.0f}%)"]
+        if back:            # it was sold out in every store
+            lines = [f"🔔 <b>رجع متوفر!</b> {html.escape(w['title'])}", "",
+                     f"كان خلصان في كل المتاجر، ورجع في {store} بـ <b>{egp(row['last_price'])}</b>"]
+        else:
+            lines = [f"📉 <b>سعر جديد أقل!</b> {html.escape(w['title'])}", "",
+                     f"<b>{egp(row['last_price'])}</b> في {store}",
+                     f"أرخص سعر كان {egp(w['best'])} (نزل {drop:.0f}%)"]
         plan = self.db.installment(row)
         if plan:
             lines.append(installments.line(plan, row["last_price"], short=True))

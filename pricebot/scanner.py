@@ -658,11 +658,18 @@ class Scanner:
             if w["model"] not in lows:
                 lows[w["model"]] = self.db.model_low(w["model"])
             row = lows[w["model"]]
+            gone = f"moos:{w['chat_id']}:{w['model']}"
+            if row is None:                      # sold out everywhere: say so when a store has it again
+                self.db.meta_set(gone, "1")
+                continue
+            back = self.db.meta_get(gone, "0") == "1"
+            if back:
+                self.db.meta_set(gone, "0")
             # a new low by at least 1% (and not a "half price" that is really another phone)
-            if row is None or not (w["best"] * 0.5 <= row["last_price"] <= w["best"] * 0.99):
+            elif not (w["best"] * 0.5 <= row["last_price"] <= w["best"] * 0.99):
                 continue
             try:
-                await self.model_notify(w["chat_id"], w, row)
+                await self.model_notify(w["chat_id"], w, row, back=back)
                 sent += 1
             except Exception as e:
                 log.warning("model alert to %s failed: %s", w["chat_id"], e)

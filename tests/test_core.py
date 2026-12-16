@@ -1391,8 +1391,8 @@ def test_model_watch():
     db.add_model_watch(5, mk, "Galaxy A17", low["last_price"])
     sc = Scanner(Config(), db, {}, None)
     got = []
-    async def notify(chat, w, row):
-        got.append((chat, row["store"], row["last_price"]))
+    async def notify(chat, w, row, back=False):
+        got.append((chat, row["store"], row["last_price"]) + (("back",) if back else ()))
     sc.model_notify = notify
     assert asyncio.run(sc.scan_model_watches()) == 0                 # nothing cheaper yet
     db.record(_prod("twob", "1", "Samsung Galaxy A17 128GB", 13000, category="mobiles"))
@@ -1402,6 +1402,13 @@ def test_model_watch():
     assert got == [(5, "twob", 12499)]
     assert asyncio.run(sc.scan_model_watches()) == 0                 # told once
     assert db.model_watches(5)[0]["best"] == 12499
+    db.mark_out_of_stock(_prod("twob", "1", "Samsung Galaxy A17 128GB", 12499, category="mobiles"))                               # sold out: the low is Jumia's again, no alert
+    assert asyncio.run(sc.scan_model_watches()) == 0
+    db.mark_out_of_stock(_prod("jumia", "2", "Samsung Galaxy A17 128GB", 12999, category="mobiles"))                              # sold out everywhere
+    assert db.model_low(mk) is None and asyncio.run(sc.scan_model_watches()) == 0
+    db.record(_prod("jumia", "2", "Samsung Galaxy A17 128GB", 13499, category="mobiles"))
+    assert asyncio.run(sc.scan_model_watches()) == 1 and got[-1] == (5, "jumia", 13499, "back")   # back, dearer
+    assert asyncio.run(sc.scan_model_watches()) == 0
     db.remove_model_watch(5, mk)
     assert not db.model_watches(5)
 
