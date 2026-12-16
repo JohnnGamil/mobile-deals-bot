@@ -994,10 +994,14 @@ def test_interest_free_installments():
       {"months":24,"deposit":"0%","fees":"0%","interest":null,"monthly":"2900"}]},
       {"name":"valu","plans":[{"months":6,"deposit":"0%","fees":"5%","interest":"0%","monthly":"8833"}]}]}</script>"""
     assert I.twob_plans(page, 52999) == [("فرصة", 12)]          # 24 months costs more, valU has a 5% fee
-    assert I.best([("فرصة", 12), ("CIB", 12), ("فرصة", 6)]) == ("فرصة، CIB", 12, (6, 12))
-    assert I.mobilaty_plan("تقسيط بنك مصر (0% رسوم شراء، 0% فوائد) — 6 شهور, تقسيط بنك مصر (0% رسوم شراء، 0% فوائد) — 12 شهر") == ("بنك مصر", 12, (6, 12))
-    assert I.decode(I.encode(("أورنج", 24, (6, 12, 18, 24)))) == ("أورنج", 24, (6, 12, 18, 24))
-    assert I.decode("بنك مصر|12") == ("بنك مصر", 12, (12,))            # plans saved before the lengths list
+    assert I.best([("فرصة", 12), ("CIB", 12), ("فرصة", 6)]) == ("فرصة، CIB", 12, (6, 12), (("CIB", 12), ("فرصة", 12)))
+    vf = I.best([("بنك مصر", 18), ("CIB", 18), ("الإمارات دبي الوطني", 24), ("CIB", 6)])
+    assert vf[:3] == ("الإمارات دبي الوطني", 24, (6, 18, 24)) and dict(vf[3])["CIB"] == 18
+    assert I.decode(I.encode(vf)) == vf
+    assert "حسب البنك: الإمارات دبي الوطني 24 · CIB 18 · بنك مصر 18" in I.line(vf, 51000)
+    assert I.mobilaty_plan("تقسيط بنك مصر (0% رسوم شراء، 0% فوائد) — 6 شهور, تقسيط بنك مصر (0% رسوم شراء، 0% فوائد) — 12 شهر") == ("بنك مصر", 12, (6, 12), ())
+    assert I.decode(I.encode(("أورنج", 24, (6, 12, 18, 24)))) == ("أورنج", 24, (6, 12, 18, 24), ())
+    assert I.decode("بنك مصر|12") == ("بنك مصر", 12, (12,), ())            # plans saved before the lengths list
     full = I.line(("أورنج", 24, (6, 12, 15, 18, 24)), 48000, where="Orange")
     assert "لحد <b>24 شهر</b> في Orange" in full and "6 شهور = 8,000" in full and "15 شهر" not in full
     assert I.line(("فودافون", 12), 51000, short=True) == "💳 لحد 12 شهر بدون فوايد (4,250/شهر)"
@@ -1010,7 +1014,7 @@ def test_interest_free_installments():
     db.set_store_installment("twob", ("فرصة", 6))
     rows = db.search("A57")
     plans = {r["store"]: db.installment(r) for r in rows}
-    assert plans == {"jumia": None, "twob": ("فرصة", 6, (6,)), "mobilaty": ("بنك مصر", 12, (6, 12))}
+    assert plans == {"jumia": None, "twob": ("فرصة", 6, (6,), ()), "mobilaty": ("بنك مصر", 12, (6, 12), ())}
     text = price_text("A57", rows, {}, {}, plan_of=db.installment)
     assert "لحد <b>12 شهر</b> في Mobilaty (بنك مصر): <b>2,500 ج.م</b>" in text   # the lowest monthly payment first
     assert "6 شهور = 5,000" in text

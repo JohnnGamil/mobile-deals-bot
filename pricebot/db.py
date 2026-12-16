@@ -499,7 +499,8 @@ class DB:
         pol = self._inst_policy().get(row["store"])
         if not pol:
             return None
-        return (pol[0], int(pol[1]), tuple(pol[2]) if len(pol) > 2 and pol[2] else (int(pol[1]),))
+        return (pol[0], int(pol[1]), tuple(pol[2]) if len(pol) > 2 and pol[2] else (int(pol[1]),),
+                tuple(tuple(x) for x in pol[3]) if len(pol) > 3 and pol[3] else ())
 
     def _inst_policy(self) -> dict:
         now = time.time()

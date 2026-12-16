@@ -87,39 +87,60 @@ def months_for(monthly: float, price: float) -> int | None:
 
 
 def best(plans) -> tuple | None:
-    """(providers of the longest plan, its months, every interest-free length on offer), e.g. ("فرصة، CIB", 12, (6, 9, 12))."""
+    """(providers of the longest plan, its months, every interest-free length, each provider's own longest),
+    e.g. ("الإمارات دبي الوطني", 24, (6, 12, 18, 24), (("الإمارات دبي الوطني", 24), ("CIB", 18), ("بنك مصر", 18)))."""
     plans = [p for p in plans or [] if p and p[1]]
     if not plans:
         return None
     months = max(p[1] for p in plans)
     names = list(dict.fromkeys(p[0] for p in plans if p[1] == months))
     options = sorted({int(m) for p in plans for m in (p[2] if len(p) > 2 and p[2] else (p[1],))})
-    return ("، ".join(names[:3]), months, tuple(options))
+    longest: dict[str, int] = {}
+    for p in plans:
+        for name in str(p[0]).split("، "):
+            longest[name] = max(longest.get(name, 0), int(p[1]))
+    per = tuple(sorted(longest.items(), key=lambda x: (-x[1], x[0])))
+    return ("، ".join(names[:3]), months, tuple(options), per if len(per) > 1 else ())
 
 
 def options_of(plan) -> tuple:
     return tuple(plan[2]) if plan and len(plan) > 2 and plan[2] else ((plan[1],) if plan else ())
 
 
+def providers_of(plan) -> tuple:
+    return tuple(plan[3]) if plan and len(plan) > 3 and plan[3] else ()
+
+
 def encode(plan) -> str | None:
+    """'name|months', plus '|6,12,18' when there are other lengths and '|CIB:18;بنك مصر:18' per provider."""
     if not plan:
         return None
-    opts = options_of(plan)
-    return f"{plan[0]}|{plan[1]}" + (f"|{','.join(map(str, opts))}" if len(opts) > 1 else "")
+    opts, per = options_of(plan), providers_of(plan)
+    out = f"{plan[0]}|{plan[1]}"
+    if len(opts) > 1 or per:
+        out += "|" + ",".join(map(str, opts))
+    if per:
+        out += "|" + ";".join(f"{n}:{m}" for n, m in per)
+    return out
 
 
 def decode(value: str | None) -> tuple | None:
-    """'بنك مصر|12' or 'بنك مصر|12|3,6,9,12' -> ('بنك مصر', 12, (3, 6, 9, 12))."""
+    """'بنك مصر|12' or 'بنك مصر|12|3,6,9,12' or '...|CIB:18;بنك مصر:18' -> (name, months, lengths, providers)."""
     if not value or "|" not in value:
         return None
     parts = value.split("|")
-    if len(parts) >= 3 and re.fullmatch(r"[\d,]+", parts[-1]) and parts[-2].isdigit():
-        name, months, opts = "|".join(parts[:-2]), int(parts[-2]), tuple(int(x) for x in parts[-1].split(",") if x)
-    elif parts[-1].isdigit():
-        name, months, opts = "|".join(parts[:-1]), int(parts[-1]), (int(parts[-1]),)
-    else:
+    name, rest = parts[0], parts[1:]
+    if not rest or not rest[0].isdigit():
         return None
-    return (name, months, opts)
+    months = int(rest[0])
+    opts = tuple(int(x) for x in rest[1].split(",") if x.isdigit()) if len(rest) > 1 and rest[1] else (months,)
+    per = []
+    if len(rest) > 2 and rest[2]:
+        for item in rest[2].split(";"):
+            n, _, m = item.rpartition(":")
+            if n and m.isdigit():
+                per.append((n, int(m)))
+    return (name, months, opts or (months,), tuple(per))
 
 
 def _months_word(n: int) -> str:
@@ -140,6 +161,9 @@ def line(plan, price: float, short: bool = False, where: str | None = None) -> s
     text = (f"💳 تقسيط بدون فوايد ولا مصاريف لحد <b>{_months_word(months)}</b>{place} ({name}): "
             f"<b>{price / months:,.0f} ج.م</b> في الشهر")
     others = [m for m in opts if m != months and m in COMMON][-4:]
+    per = providers_of(plan)
+    if per:
+        text += "\n    لحد كام شهر حسب البنك: " + " · ".join(f"{n} {m}" for n, m in per[:5])
     if others:
         text += "\n    المدد المتاحة: " + " · ".join(f"{_months_word(m)} = {price / m:,.0f}" for m in others + [months])
     return text
