@@ -1595,6 +1595,33 @@ def test_xiaomi_note_is_redmi_note():
     assert a == b == "xiaomi|redminote17pro5g|256", (a, b)
 
 
+def test_shopify_stores_share_one_gate():
+    import asyncio as _a
+    from pricebot.stores import dream2000 as d2, Tradeline, Kimo
+    times = []
+    class Fake:
+        async def get(self, url, **kw):
+            times.append(time.time())
+            class R:
+                status_code = 200; text = "{}"; headers = {}
+                def raise_for_status(self): pass
+            return R()
+    old = d2.SHOPIFY_GAP
+    d2.SHOPIFY_GAP = 0.3
+    try:
+        a, b = Tradeline(Fake(), "x"), Kimo(Fake(), "x")
+        for s in (a, b):
+            s.min_delay = s.max_delay = 0
+            s.is_challenge = lambda r: False
+        async def go():
+            await _a.gather(a._get("https://t/1"), b._get("https://k/1"), a._get("https://t/2"))
+        _a.run(go())
+    finally:
+        d2.SHOPIFY_GAP = old
+    times.sort()
+    assert all(y - x >= 0.28 for x, y in zip(times, times[1:])), times     # never two Shopify requests together
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

@@ -5,12 +5,28 @@ with its variants, price and "compare at" price, 250 per page. robots.txt allows
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 
 from .amazon import guess_brand
-from .base import looks_like_phone, Product, Store
+from .base import looks_like_phone, Product, Store, StoreBlocked
 
 BASE = "https://dream2000.com"
+# Dream 2000, Alsheikh, Tradeline and Kimo all run on Shopify, which counted our requests together: three of them
+# answered 429 within an hour once they were read side by side. So all Shopify stores share one gate: one request
+# at a time, at least SHOPIFY_GAP seconds apart, on top of each store's own pause.
+SHOPIFY_GAP = 8.0
+_gates: dict[int, asyncio.Lock] = {}
+_last_shopify = [0.0]
+
+
+def _shopify_gate() -> asyncio.Lock:
+    loop = id(asyncio.get_running_loop())         # a lock belongs to one event loop (tests start several)
+    if loop not in _gates:
+        _gates.clear()
+        _gates[loop] = asyncio.Lock()
+    return _gates[loop]
 PAGES = 30   # the catalog is over 5,000 products (Dec 2026); pages past the end come back empty
 
 
@@ -36,8 +52,8 @@ class Dream2000(Store):
     pages = PAGES
     # read on every crawl before the rotation, so phones never wait behind 5,000 other products
     priority_collections = ["mobiles"]
-    min_delay = 8.0
-    max_delay = 12.0
+    min_delay = 10.0
+    max_delay = 15.0
     min_interval = 3 * 3600   # one full pass every 3 hours is plenty for this catalog
 
     def __init__(self, client, contact: str):
@@ -46,6 +62,18 @@ class Dream2000(Store):
 
     def owns(self, url: str) -> bool:
         return self.base_url.split("//", 1)[1] in url
+
+    async def _get(self, url: str, extra_headers: dict | None = None) -> str:
+        if self.blocked:
+            raise StoreBlocked(self.label)
+        async with _shopify_gate():
+            wait = _last_shopify[0] + SHOPIFY_GAP - time.time()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            try:
+                return await super()._get(url, extra_headers)
+            finally:
+                _last_shopify[0] = time.time()
 
     async def plan(self) -> list[tuple[str, int]]:
         return [(str(n), 1) for n in range(1, self.pages + 1)]
