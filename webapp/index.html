@@ -379,7 +379,9 @@ function unpaidTwin(m) {
   return `<div class="since" style="color:var(--hint)">🧾 في نسخة مش مدفوع ضريبتها بـ ${fmt(t.o[0].p)} في ${esc(LABEL[t.o[0].s] || t.o[0].s)} (أرخص بـ ${fmt(m.o[0].p - t.o[0].p)}) — بس لازم تدفع ضريبتها بنفسك وإلا الشبكة هتقفلها</div>`;
 }
 let onlyFavs = false, budget = "", sortBy = 0;
-const SORTS = ["الأشهر", "الأرخص الأول", "أكبر فرق بين المتاجر"];
+const SORTS = ["الأشهر", "الأرخص الأول", "أكبر فرق بين المتاجر", "أطول تقسيط بدون فوايد"];
+// the longest 0% plan for your card on any store of this phone (0 = none)
+const longestPlan = (m, bank) => Math.max(0, ...m.o.map(o => cardMonths(decode(o.i), bank) || 0));
 function renderList() {
   const q = $("#q").value, bank = localStorage.bank || "";
   const fv = favs();
@@ -387,6 +389,8 @@ function renderList() {
   const inBudget = m => !budget || (m.o[0].p >= lo && (!hi || m.o[0].p < hi));
   let items = D.models.filter(m => (!onlyFavs || fv[m.id]) && (!brand || m.b === brand) && inBudget(m) && matches(m, q));
   if (sortBy === 1) items = items.slice().sort((a, b) => a.o[0].p - b.o[0].p);
+  if (sortBy === 3) items = items.map(m => [m, longestPlan(m, bank)]).filter(x => x[1])
+    .sort((a, b) => b[1] - a[1] || a[0].o[0].p - b[0].o[0].p).map(x => x[0]);
   if (sortBy === 2) items = items.filter(m => m.o.length > 1).sort((a, b) => (b.o.at(-1).p - b.o[0].p) / b.o.at(-1).p - (a.o.at(-1).p - a.o[0].p) / a.o.at(-1).p);
   items = items.slice(0, 60);
   if (onlyFavs && !items.length) {
