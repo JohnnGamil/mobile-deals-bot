@@ -475,11 +475,23 @@ function showCmp() {
   ];
   const sh = document.createElement("div");
   sh.className = "sheet"; sh.id = "cmpsheet"; sh.setAttribute("role", "dialog");
-  sh.innerHTML = `<h2>⚖️ مقارنة <button id="cmpclose">رجوع</button></h2>
+  sh.innerHTML = `<h2>⚖️ مقارنة <span><button id="cmpshare">↗️ ابعتها</button> <button id="cmpclose">رجوع</button></span></h2>
     <table class="cmp"><thead><tr><th></th>${ms.map(m => `<th>${esc(m.t)}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>
     <p class="sub" style="color:var(--hint);margin-top:10px">${bank ? "" : "اختار بنكك من تبويب التقسيط عشان تشوف شهور كارتك بالظبط. "}الأخضر = الأحسن في الصف.</p>`;
   document.body.append(sh);
   if (tg && tg.BackButton) { tg.BackButton.show(); tg.BackButton.onClick(closeCmp); }
+}
+// the comparison as text, to send in any chat
+function shareCmp() {
+  const ms = cmp.map(id => D.models.find(m => m.id === id)).filter(Boolean), bank = localStorage.bank || "";
+  const lines = ["⚖️ مقارنة أسعار:"];
+  for (const m of ms) {
+    const o = m.o[0], mo = Math.max(0, ...m.o.map(x => cardMonths(decode(x.i), bank) || 0));
+    lines.push(`\n📱 ${m.t}\n💰 ${fmt(o.p)} ج.م في ${LABEL[o.s] || o.s} (من ${m.o.length} متاجر)` + (mo ? `\n💳 لحد ${mo} شهر بدون فوايد${bank ? " بكارت " + bank : ""}` : ""));
+  }
+  const url = location.origin + location.pathname;
+  const link = "https://t.me/share/url?url=" + encodeURIComponent(url) + "&text=" + encodeURIComponent(lines.join("\n"));
+  if (tg && tg.openTelegramLink) tg.openTelegramLink(link); else window.open(link, "_blank", "noopener");
 }
 function closeCmp() {
   const sh = $("#cmpsheet"); if (sh) sh.remove();
@@ -749,6 +761,7 @@ document.addEventListener("click", e => {
   if (e.target.closest("#cmpgo")) { showCmp(); return; }
   if (e.target.closest("#cmpclear")) { toggleCmp(null); return; }
   if (e.target.closest("#cmpclose")) { closeCmp(); return; }
+  if (e.target.closest("#cmpshare")) { shareCmp(); return; }
   const share = e.target.closest(".share");
   if (share) { e.stopPropagation(); shareModel(share.dataset.t); return; }
   const open = e.target.closest(".open");
