@@ -1642,6 +1642,10 @@ def test_app_drop_is_same_store_only():
     offers = {o["s"]: o for o in m["o"]}
     assert offers["jumia"]["y"] == 18999 and offers["btech"]["y"] is None   # no "yesterday" for a new listing
     assert all("_k" not in o for o in m["o"])
+    assert offers["jumia"]["a"] == 0                                         # seen an hour ago: fresh
+    db.record(_prod("twob", "c", "Samsung Galaxy A17 5G 8/256 GB", 18000, category="mobiles"), now - 10 * 3600)
+    offers = {o["s"]: o for o in webexport.build(db, now)["models"][0]["o"]}
+    assert offers["twob"]["a"] == 10
 
 
 def test_sync_clears_stale_git_locks():

@@ -71,7 +71,8 @@ def _page_major(paths: list[str], pages: int) -> list[tuple[str, int]]:
 
 CRAWL_PLAN: dict[str, dict[str, list[tuple[str, int]]]] = {
     "jumia": {
-        "always": [("/ar/mobile-phones/", 4), ("/ar/mobile-phones/samsung/", 2), ("/ar/flash-sales/", 2)],
+        # 8 pages of phones every crawl: with 4, phones past the most popular waited for the rotation (~a day old)
+        "always": [("/ar/mobile-phones/", 8), ("/ar/mobile-phones/samsung/", 2), ("/ar/flash-sales/", 2)],
         "rotate": _page_major(JUMIA_SECTIONS, JUMIA_PAGES),
     },
     "noon": {
