@@ -767,6 +767,52 @@ def test_search_feet_and_glued_model_numbers():
     assert len(db.search("ايفون 17 برو ماكس")) == 1
 
 
+def test_new_phone_launch_needs_two_stores_and_a_mature_database():
+    db = DB(":memory:")
+    now = int(time.time())
+    db.record(_prod("jumia", "old", "Samsung Galaxy A16 128GB", 7000, category="mobiles"), now - 30 * DAY)
+    db.record(_prod("jumia", "old", "Samsung Galaxy A16 128GB", 7000, category="mobiles"), now)
+    db.record(_prod("jumia", "n1", "Samsung Galaxy S27 256GB", 50000, category="mobiles"), now - DAY)
+    db.record(_prod("btech", "n2", "Samsung Galaxy S27 5G 512GB", 49000, category="mobiles"), now - DAY)
+    db.record(_prod("jumia", "one", "Xiaomi Redmi 20 128GB", 8000, category="mobiles"), now - DAY)
+    db.record(_prod("jumia", "case", "Samsung Galaxy S27 Case cover", 3000, category="mobiles"), now)
+    got = db.new_models()
+    assert [m["base"] for m in got] == ["samsung|s27"], got
+    assert got[0]["row"]["last_price"] == 49000 and got[0]["stores"] == ["btech", "jumia"]
+    young = DB(":memory:")
+    young.record(_prod("jumia", "n1", "Samsung Galaxy S27 256GB", 50000, category="mobiles"))
+    young.record(_prod("btech", "n2", "Samsung Galaxy S27 256GB", 49000, category="mobiles"))
+    assert young.new_models() == []
+    sc = Scanner.__new__(Scanner)
+    sc.db = db
+    assert len(sc.fresh_launches()) == 1 and sc.fresh_launches() == []
+
+
+def test_gone_pages_are_skipped_for_a_while():
+    import httpx
+    from pricebot.config import Config
+
+    class Gone(Store):
+        name, label = "jumia", "Jumia"
+        calls = []
+
+        async def crawl(self, target, pages):
+            self.calls.append(target)
+            if target == "/dead/":
+                req = httpx.Request("GET", "https://x.test/dead/")
+                raise httpx.HTTPStatusError("404", request=req, response=httpx.Response(404, request=req))
+            return [_prod("jumia", target, "Samsung Galaxy A16 128GB", 7000, category="mobiles")]
+
+    db = DB(":memory:")
+    st = Gone(None)
+    sc = Scanner.__new__(Scanner)
+    sc.db, sc.store_runs = db, {}
+    asyncio.run(sc._crawl_store(st, [("/dead/", 1), ("/ok/", 1)]))
+    asyncio.run(sc._crawl_store(st, [("/dead/", 1), ("/ok/", 1)]))
+    assert st.calls == ["/dead/", "/ok/", "/ok/"], st.calls
+    assert sc.store_runs["jumia"].failed == 0
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

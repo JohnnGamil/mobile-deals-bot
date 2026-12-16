@@ -88,6 +88,7 @@ class PriceBot:
         a.add_handler(CommandHandler("track", self.cmd_track))
         a.add_handler(CommandHandler("top", self.cmd_top))
         a.add_handler(CommandHandler("week", self.cmd_week))
+        a.add_handler(CommandHandler("new", self.cmd_new))
         a.add_handler(CommandHandler("compare", self.cmd_compare))
         a.add_handler(CommandHandler("coupons", self.cmd_coupons))
         a.add_handler(CommandHandler("status", self.cmd_status))
@@ -203,6 +204,7 @@ class PriceBot:
             BotCommand("top", "أحسن العروض دلوقتي (اكتب بعدها قسم: لابتوب، تلفزيونات...)"),
             BotCommand("price", "اعرف سعر أي حاجة (أو اكتب اسمها على طول)"),
             BotCommand("week", "ملخص الأسبوع: أكبر تخفيضات حقيقية واللي غلي"),
+            BotCommand("new", "موبايلات جديدة نزلت السوق"),
             BotCommand("compare", "قارن حاجتين: /compare S26 FE و A57"),
             BotCommand("watch", "تابعلي منتج: /watch ثلاجة توشيبا 15000"),
             BotCommand("list", "اللي بتتابعه"),
@@ -384,7 +386,32 @@ class PriceBot:
                     except Exception:
                         log.exception("code alert failed")
         await self.scanner.send_coupon_digests(self.send_coupons)
+        await self.announce_launches(getattr(self.scanner, "new_launches", []))
         await self.sync_job()
+
+    async def announce_launches(self, launches: list[dict]) -> int:
+        """🆕 a phone model that just reached the market (seen in 2+ stores), to everyone who follows phones."""
+        sent = 0
+        for m in launches:
+            r = m["row"]
+            for u in self.db.users():
+                mine = [s for s in m["stores"] if s in u["stores"].split(",")]
+                if u["paused"] or not mine:
+                    continue
+                text = (f"🆕 <b>موبايل جديد نزل السوق</b>\n\n📱 {html.escape(r['title'][:120])}\n"
+                        f"💰 من <b>{r['last_price']:,.0f} ج.م</b> في {STORE_LABELS.get(r['store'], r['store'])}\n"
+                        f"🏪 موجود في {len(m['stores'])} متاجر: "
+                        + "، ".join(STORE_LABELS.get(s, s) for s in m["stores"]))
+                kb = Kb([[Btn("🛒 افتحه", url=r["url"])],
+                         [Btn("🎯 تابع سعره", callback_data=f"tw:{r['key']}"),
+                          Btn("📈 الأسعار", callback_data=f"hist:{r['key']}")]])
+                try:
+                    await self.app.bot.send_message(u["chat_id"], text, parse_mode=ParseMode.HTML,
+                                                    reply_markup=kb, disable_web_page_preview=True)
+                    sent += 1
+                except Exception:
+                    log.exception("launch alert failed for %s", u["chat_id"])
+        return sent
 
     async def weekly_report(self, c=None, force_chat: int | None = None) -> int:
         """Friday evening: the week's real drops, rises and cheapest store. Once a week (laptop or cloud)."""
@@ -478,6 +505,28 @@ class PriceBot:
                   Btn("📈 تاريخ 🅱️", callback_data=f"hist:{sides[1]['row']['key']}")]])
         await u.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=kb,
                                    disable_web_page_preview=True)
+
+    async def cmd_new(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
+        start = self.db.con.execute("SELECT MIN(first_seen) FROM products").fetchone()[0] or time.time()
+        left = 10 - int((time.time() - start) // DAY)
+        if left > 0:
+            await u.effective_message.reply_text(
+                f"🆕 لسه بنتعرف على كل الموبايلات اللي في المتاجر، عشان مانقولش على موبايل قديم إنه جديد.\n"
+                f"القايمة دي هتشتغل بعد {left} يوم، وساعتها هبعتلك أول ما موبايل جديد ينزل في متجرين أو أكتر.")
+            return
+        launches = self.db.new_models(days=30)[:15]
+        if not launches:
+            await u.effective_message.reply_text("🆕 مفيش موبايلات جديدة نزلت في آخر 30 يوم.")
+            return
+        lines = ["🆕 <b>موبايلات نزلت السوق في آخر 30 يوم</b>\n"]
+        for m in launches:
+            r = m["row"]
+            days = int((time.time() - m["first"]) // DAY)
+            lines.append(f"📱 <a href=\"{html.escape(r['url'])}\">{html.escape(r['title'][:70])}</a>\n"
+                         f"   من {r['last_price']:,.0f} ج.م · {len(m['stores'])} متاجر · "
+                         + ("النهارده" if days == 0 else f"من {days} يوم"))
+        await u.effective_message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML,
+                                             disable_web_page_preview=True)
 
     async def cmd_week(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         await self.weekly_report(force_chat=u.effective_chat.id)

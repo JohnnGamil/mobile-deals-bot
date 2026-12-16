@@ -11,6 +11,8 @@ import asyncio
 import logging
 import re
 import time
+
+import httpx
 from typing import Awaitable, Callable
 
 from .config import Config
@@ -26,6 +28,7 @@ Notify = Callable[[int | str, Product, DealInfo, str], Awaitable[None]]
 
 COUPON_DIGEST_EVERY = 24 * 3600   # resend the same coupon list at most once a day
 MAX_ALERTS_PER_RUN = 8   # per user, strongest first: a big sale day must not flood the chat
+DEAD_FOR = 30 * 86400          # a page that answered 404 is skipped this long, then tried again
 
 
 def interleave(main: list, deep: list) -> list:
@@ -124,11 +127,17 @@ class Scanner:
         found: list[Product] = []
         started = time.time()
         run = self.store_runs.setdefault(store.name, StoreRun())
+        dead_prefix = f"dead:{store.name}:"
+        dead = {k[len(dead_prefix):] for (k,) in self.db.con.execute(
+            "SELECT key FROM meta WHERE key LIKE ? AND CAST(value AS INTEGER) > ?",
+            (dead_prefix + "%", int(started) - DEAD_FOR))}
 
         async def one(target: str, pages: int) -> bool:
             if store.blocked:
                 run.blocked = True
                 return False
+            if target in dead:
+                return True                       # the page was gone last time: skip it for a while
             run.tried += 1
             try:
                 got = await store.crawl(target, pages)
@@ -139,6 +148,16 @@ class Scanner:
                 run.tried -= 1
                 run.blocked = True
                 return False
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code in (404, 410):    # the store removed this category
+                    run.empty += 1
+                    self.db.meta_set(dead_prefix + target, int(time.time()))
+                    log.info("crawl %s %s: page is gone (%d), skipping it for 30 days",
+                             store.name, target, e.response.status_code)
+                else:
+                    run.failed += 1
+                    run.last_error = f"{type(e).__name__}: {e}"
+                    log.warning("crawl %s %s failed: %s", store.name, target, e)
             except Exception as e:
                 run.failed += 1
                 run.last_error = f"{type(e).__name__}: {e}"
@@ -275,6 +294,7 @@ class Scanner:
         if time.time() - float(self.db.meta_get("pruned", "0") or 0) > 86400:
             self.db.prune()
             self.db.meta_set("pruned", time.time())
+        self.new_launches = self.fresh_launches() if warm and not getattr(self, "quiet", False) else []
         from . import health
         import os
         self.health_messages = health.update(self.db, self.store_runs,
@@ -285,6 +305,19 @@ class Scanner:
         self.last_run = {**counts, "at": int(time.time())}
         log.info("crawl done: %s", self.last_run)
         return self.last_run
+
+    def fresh_launches(self, limit: int = 3) -> list[dict]:
+        """New phone models not announced yet (each once, on the laptop or the cloud)."""
+        out = []
+        for m in self.db.new_models():
+            k = f"launch:{m['base']}"
+            if self.db.meta_get(k):
+                continue
+            self.db.meta_set(k, int(time.time()))
+            out.append(m)
+            if len(out) >= limit:
+                break
+        return out
 
     # ---------- products a user tracks by link (optional) ----------
     async def check_product(self, url: str) -> tuple[Product | None, DealInfo | None]:

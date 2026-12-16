@@ -395,6 +395,36 @@ class DB:
                 "rises": sorted(rises.values(), key=lambda x: -x[0]),
                 "wins": wins, "models": models, "wins_phones": wins_m, "models_phones": models_m}
 
+    def new_models(self, days: int = 14, min_stores: int = 2, mature_days: int = 10) -> list[dict]:
+        """Phone models that showed up in the market lately: first seen by us at most `days` ago, in at least
+        `min_stores` stores now. Nothing until the database is `mature_days` old, and only models first seen
+        after that, so a store we are still discovering doesn't look like a launch."""
+        from .catalog import PHONE_BRANDS, is_part
+        now = int(time.time())
+        start = self.con.execute("SELECT MIN(first_seen) FROM products").fetchone()[0]
+        if not start or now - start < mature_days * 86400:
+            return []
+        since = max(now - days * 86400, start + mature_days * 86400)
+        groups: dict[str, dict] = {}
+        first: dict[str, int] = {}
+        recent = now - 2 * 86400
+        for r in self.con.execute("SELECT * FROM products WHERE model_key IS NOT NULL"):
+            parts = r["model_key"].replace("5g|", "|").split("|")
+            if len(parts) < 3:
+                continue
+            base = f"{parts[0]}|{parts[1]}"
+            first[base] = min(first.get(base, r["first_seen"] or now), r["first_seen"] or now)
+            if (r["category"] != "mobiles" or (r["last_seen"] or 0) < recent or (r["last_price"] or 0) < 2500
+                    or parts[2] == "0" or parts[0] not in PHONE_BRANDS or is_part(r["title"])):
+                continue
+            g = groups.setdefault(base, {"stores": set(), "low": None})
+            g["stores"].add(r["store"])
+            if g["low"] is None or r["last_price"] < g["low"]["last_price"]:
+                g["low"] = r
+        out = [{"base": base, "first": first[base], "stores": sorted(g["stores"]), "row": g["low"]}
+               for base, g in groups.items() if first[base] >= since and len(g["stores"]) >= min_stores]
+        return sorted(out, key=lambda x: -x["first"])
+
     def model_keys(self, row) -> list[str]:
         """Every listing of the same model (any store) when its model is known, else just this one."""
         mk = row["model_key"]

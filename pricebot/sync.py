@@ -112,7 +112,7 @@ MERGE_SQL = [
        ON CONFLICT(chat_id, keyword) DO UPDATE SET best=MIN(COALESCE(keywords.best, excluded.best),
                                                             COALESCE(excluded.best, keywords.best))""",
     """INSERT INTO meta(key, value) SELECT key, value FROM r.meta
-       WHERE key IN ('digest_day', 'weekly_week', 'crawled:couponsites', 'crawled:phones7') OR key LIKE 'q:%'
+       WHERE key IN ('digest_day', 'weekly_week', 'crawled:couponsites', 'crawled:phones7') OR key LIKE 'q:%' OR key LIKE 'launch:%'
        ON CONFLICT(key) DO UPDATE SET value=MAX(meta.value, excluded.value)""",
     "INSERT OR IGNORE INTO tombstones(kind, chat_id, ref, ts) SELECT kind, chat_id, ref, ts FROM r.tombstones",
     # what either side deleted stays deleted
