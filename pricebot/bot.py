@@ -58,6 +58,7 @@ class PriceBot:
         self.scanner = Scanner(cfg, self.db, self.stores, self.send_deal)
         self.scanner.keyword_notify = self.send_keyword_alert
         self.scanner.budget_notify = self.send_budget_alert
+        self.scanner.monthly_notify = self.send_monthly_alert
         self._queries: dict[str, str] = {}   # short id -> search text, for the "watch this" button
         self._register()
 
@@ -783,29 +784,9 @@ class PriceBot:
         await u.message.reply_text("▶️ التنبيهات رجعت.")
 
     # ---------- price search & keyword watches ----------
-    def monthly_plan(self, bank: str | None):
-        """The months this listing can be split into at 0% (the user's card's when we know it), or None."""
-        def months(r):
-            plan = self.db.installment(r)
-            if not plan:
-                return None
-            if bank and installments.providers_of(plan):
-                return installments.bank_months(plan, bank)   # this card isn't on the offer: it doesn't count
-            return installments.bank_months(plan, bank) or plan[1]
-        return months
-
-    async def answer_monthly(self, u: Update, user, monthly: float, words: str) -> None:
+    async def answer_monthly(self, u: Update, user, monthly: float, words: str, query: str = "") -> None:
         bank = user["bank"]
-        months_of = self.monthly_plan(bank)
-
-        def score(r):
-            m = months_of(r)
-            return r["last_price"] / m if m and r["last_price"] / m <= monthly + 0.5 else None
-        from .query import split_section
-        if not split_section(words or "")[0]:
-            words = ("موبايل " + (words or "")).strip()   # "سامسونج قسطه 3000": its phones, not its TVs
-        section, models = self.db.budget_search(words, None, monthly * 36, user["stores"].split(","), score=score)
-        models.sort(key=lambda m: -m["row"]["last_price"])
+        words, models = self.db.monthly_search(words, monthly, bank, user["stores"].split(","))
         if not models:
             await u.message.reply_text(
                 f"📅 مش لاقي {html.escape(words)} قسطه بدون فوايد لحد {egp(monthly)} في الشهر"
@@ -813,8 +794,23 @@ class PriceBot:
                 "التقسيط بدون فوايد بنعرفه من أورنج وفودافون وموبايلاتي و2B ودريم 2000. جرب مبلغ أكبر شوية.",
                 parse_mode=ParseMode.HTML)
             return
+        qid = str(abs(hash(query or words)) % 10**8)
+        self._queries[qid] = query or words
+        self.db.meta_set(f"q:{qid}", query or words)
+        kb = Kb([[Btn("🔔 قولي لما موبايل أقوى يدخل القسط ده", callback_data=f"km:{qid}")]])
         await u.message.reply_text(monthly_text(words, monthly, models, self.db.installment, bank),
-                                   parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+                                   parse_mode=ParseMode.HTML, disable_web_page_preview=True, reply_markup=kb)
+
+    async def send_monthly_alert(self, chat_id, k, monthly: float, row, months: int) -> None:
+        store = STORE_LABELS.get(row["store"], row["store"])
+        lines = [f"🆕 <b>دخل قسطك!</b> ({html.escape(k['keyword'])})", "",
+                 f'<a href="{html.escape(row["url"])}"><b>{html.escape(short_title(row["title"], 120))}</b></a>',
+                 f"💳 <b>{row['last_price'] / months:,.0f} ج.م × {installments._months_word(months)}</b> بدون فوايد"
+                 f" = {egp(row['last_price'])} (نفس الكاش) في {store}"]
+        kb = Kb([[Btn(f"🛒 افتح على {store}", url=row["url"])],
+                 [Btn("📈 تاريخ السعر", callback_data=f"hist:{row['key']}")]])
+        await self.app.bot.send_message(chat_id, "\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=kb,
+                                        disable_web_page_preview=True)
 
     async def answer_price(self, u: Update, query: str) -> None:
         query = query.strip()
@@ -826,7 +822,7 @@ class PriceBot:
         from .query import parse_budget, parse_monthly
         monthly, monthly_words = parse_monthly(query)
         if monthly:          # "موبايل قسطه 2000 في الشهر"
-            await self.answer_monthly(u, user, monthly, monthly_words)
+            await self.answer_monthly(u, user, monthly, monthly_words, query)
             return
         inst_only = bool(re.search(r"(?:^|\s)(?:بال)?(?:تقسيط|قسط|اقساط|أقساط)(?:\s|$)|installments?", query, re.I))
         if inst_only:   # "A57 تقسيط": only offers with an interest-free plan
@@ -1048,6 +1044,16 @@ class PriceBot:
             text, kb = self.top_message(None, section)
             await c.bot.send_message(chat, text, parse_mode=ParseMode.HTML, reply_markup=kb,
                                      disable_web_page_preview=True)
+        elif action == "km":
+            query = self._queries.get(arg) or self.db.meta_get(f"q:{arg}") or None
+            if not query:
+                await q.answer("ابعت البحث تاني الأول")
+                return
+            self.db.add_keyword(chat, query, None, None)
+            await q.answer("✅ هتابعلك القسط ده")
+            await c.bot.send_message(chat, f"✅ هتابعلك: <b>{html.escape(query)}</b>\n"
+                                     "🔔 هبعتلك أول ما موبايل جديد يبقى قسطه بدون فوايد في حدود المبلغ ده "
+                                     "(نزل سعره، أو بقى عليه تقسيط أطول).", parse_mode=ParseMode.HTML)
         elif action == "kb":
             query = self._queries.get(arg) or self.db.meta_get(f"q:{arg}") or None
             if not query:

@@ -316,6 +316,31 @@ class DB:
         out.sort(key=lambda m: -m["row"]["last_price"] if high is not None else m["row"]["last_price"])
         return section, out
 
+    def card_months(self, row, bank: str | None) -> int | None:
+        """How many months this listing splits into at 0%: the user's card's length when the offer lists banks
+        (None when their bank isn't on it), else the offer's longest."""
+        from . import installments
+        plan = self.installment(row)
+        if not plan:
+            return None
+        if bank and installments.providers_of(plan):
+            return installments.bank_months(plan, bank)
+        return installments.bank_months(plan, bank) or plan[1]
+
+    def monthly_search(self, words: str, monthly: float, bank: str | None = None, stores: list[str] | None = None
+                       ) -> tuple[str, list[dict]]:
+        """'موبايل قسطه 2000 في الشهر' -> (the words searched, models whose 0% monthly payment fits, dearest first)."""
+        from .query import split_section
+        if not split_section(words or "")[0]:
+            words = ("موبايل " + (words or "")).strip()   # "سامسونج قسطه 3000": its phones, not its TVs
+
+        def score(r):
+            m = self.card_months(r, bank)
+            return r["last_price"] / m if m and r["last_price"] / m <= monthly + 0.5 else None
+        _, models = self.budget_search(words, None, monthly * 36, stores, score=score)
+        models.sort(key=lambda m: -m["row"]["last_price"])
+        return words, models
+
     def _suspiciously_cheap(self, r) -> bool:
         """Under half what the same model usually costs (any storage, any store): used, a part, or a wrong listing."""
         from .verify import below_flagship_floor

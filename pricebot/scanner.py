@@ -7,6 +7,7 @@ have been seeing.
 """
 from __future__ import annotations
 
+import json
 import asyncio
 import logging
 import re
@@ -48,6 +49,7 @@ class Scanner:
         self.new_codes: list[dict] = []
         self.keyword_notify = None   # set by the bot: (chat_id, keyword_row, matches, previous_best)
         self.budget_notify = None    # set by the bot: (chat_id, keyword_row, budget, row, price_before, n_stores)
+        self.monthly_notify = None   # set by the bot: (chat_id, keyword_row, monthly, row, months)
         self.quiet = False           # a cloud test run while the laptop is on: record prices, send nothing
         self.store_runs: dict = {}   # name -> health.StoreRun for the current crawl
         self.health_messages: list[str] = []
@@ -497,7 +499,11 @@ class Scanner:
             u = users.get(k["chat_id"])
             if u is None:
                 continue
-            from .query import parse_budget
+            from .query import parse_budget, parse_monthly
+            monthly, words = parse_monthly(k["keyword"])
+            if monthly:
+                sent += await self._scan_monthly_watch(k, monthly, words, u)
+                continue
             budget = parse_budget(k["keyword"])
             if budget.any and budget.words:
                 sent += await self._scan_budget_watch(k, budget, u["stores"])
@@ -524,6 +530,33 @@ class Scanner:
             elif price > best * 1.05:
                 self.db.set_keyword_best(k["id"], price)   # it went back up: the next drop counts again
         return sent
+
+    async def _scan_monthly_watch(self, k, monthly: float, words: str, user) -> int:
+        """'موبايل قسطه 2000 في الشهر': tell when a model *comes into* the monthly payment (cheaper, or a longer
+        0% plan). The models already in it are remembered the first time, quietly."""
+        if self.monthly_notify is None or self.quiet:
+            return 0
+        bank = user["bank"] if "bank" in user.keys() else None
+        _, models = self.db.monthly_search(words, monthly, bank, user["stores"].split(","))
+        ids = {m["row"]["model_key"] or m["row"]["key"] for m in models}
+        known_raw = self.db.meta_get(f"kwm:{k['id']}")
+        known = set(json.loads(known_raw)) if known_raw else None
+        self.db.meta_set(f"kwm:{k['id']}", json.dumps(sorted(ids | (known or set()))))
+        if known is None:
+            return 0
+        for m in models[:20]:                     # dearest first: the strongest newcomer wins
+            r = m["row"]
+            mk = r["model_key"] or r["key"]
+            if mk in known:
+                continue
+            try:
+                await self.monthly_notify(k["chat_id"], k, monthly, r, self.db.card_months(r, bank))
+                self.db.mark_alert(k["chat_id"], f"kwm:{k['id']}:{mk}", r["last_price"])
+                return 1
+            except Exception:
+                log.exception("monthly watch alert failed")
+                return 0
+        return 0
 
     async def _scan_budget_watch(self, k, budget, stores: str) -> int:
         """'موبايل سامسونج تحت 15000': tell when a model *comes into* the budget (it cost more in the last

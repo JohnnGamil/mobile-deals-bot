@@ -1143,6 +1143,41 @@ def test_monthly_budget():
     assert I.bank_months(db.installment(models[0]["row"]), "البنك الأهلي") == 6
 
 
+def test_monthly_watch():
+    db = DB(":memory:")
+    sc = Scanner(Config(), db, {}, None)
+    sent = []
+
+    async def notify(chat, k, monthly, row, months):
+        sent.append((row["title"], months))
+    sc.monthly_notify = notify
+
+    async def plain(*a):
+        pass
+    sc.keyword_notify = plain
+    db.ensure_user(1)
+    db.set_user(1, bank="CIB")
+    db.add_keyword(1, "موبايل قسطه 2500 في الشهر", None, None)
+    a = _prod("orange", "1", "Samsung Galaxy A57 256GB", 36000, category="mobiles")
+    a.installment = "تقسيط أورنج|24|12,24|تقسيط أورنج:24;CIB:24"
+    db.record(a)
+    asyncio.run(sc.scan_keywords())
+    assert sent == []                                    # the first look only remembers what fits already
+    b = _prod("orange", "2", "Samsung Galaxy S26 256GB", 52000, category="mobiles")
+    b.installment = "تقسيط أورنج|24|12,24|تقسيط أورنج:24;CIB:24;البنك الأهلي:6"
+    db.record(b)
+    asyncio.run(sc.scan_keywords())
+    assert sent == [("Samsung Galaxy S26 256GB", 24)]
+    asyncio.run(sc.scan_keywords())
+    assert len(sent) == 1                                # told once
+    db.set_user(1, bank="البنك الأهلي")
+    c = _prod("orange", "3", "Samsung Galaxy S26 Plus 256GB", 58000, category="mobiles")
+    c.installment = "تقسيط أورنج|24|12,24|تقسيط أورنج:24;البنك الأهلي:6"
+    db.record(c)
+    asyncio.run(sc.scan_keywords())
+    assert len(sent) == 1                                # 58000 / 6 months is not 2500 a month on that card
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
