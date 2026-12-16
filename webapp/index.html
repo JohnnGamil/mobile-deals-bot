@@ -357,6 +357,13 @@ function upgrade(m) {
   if (d / m.o[0].p > 0.25) return "";
   return `<div class="since" style="color:var(--hint)">📦 نسخة ${label} بـ +${fmt(d)}${d / m.o[0].p < 0.12 ? " بس" : ""}</div>`;
 }
+// the same phone sold with its tax not paid: much cheaper, but the buyer has to pay the tax or the networks block it
+function unpaidTwin(m) {
+  if (m.k.endsWith("|unpaid")) return "";
+  const t = D.models.find(x => x.k === m.k + "|unpaid");
+  if (!t || t.o[0].p >= m.o[0].p) return "";
+  return `<div class="since" style="color:var(--hint)">🧾 في نسخة مش مدفوع ضريبتها بـ ${fmt(t.o[0].p)} في ${esc(LABEL[t.o[0].s] || t.o[0].s)} (أرخص بـ ${fmt(m.o[0].p - t.o[0].p)}) — بس لازم تدفع ضريبتها بنفسك وإلا الشبكة هتقفلها</div>`;
+}
 let onlyFavs = false, budget = "", sortBy = 0;
 const SORTS = ["الأشهر", "الأرخص الأول", "أكبر فرق بين المتاجر"];
 function renderList() {
@@ -385,7 +392,7 @@ function renderList() {
     return `<article class="card model" data-i="${D.models.indexOf(m)}" tabindex="0">
       <div class="top"><h3><button class="star" data-fav="${esc(m.id)}" aria-label="احفظ">${favs()[m.id] ? "⭐" : "☆"}</button>${esc(m.t)}</h3>
         <span class="price">${fmt(best.p)} <small>ج.م</small></span></div>
-      ${verdict(m)}${sinceSaved(m)}${upgrade(m)}
+      ${verdict(m)}${sinceSaved(m)}${upgrade(m)}${unpaidTwin(m)}
       <div class="sub">${m.o.length > 1 ? `في ${m.o.length} متاجر · أغلاهم بـ ${fmt(m.o.at(-1).p)}` : "في متجر واحد"}${plan ? `<br>💳 ${bank ? `بكارت ${esc(bank)} ` : ""}لحد ${monthsWord(plan)} بدون فوايد${where}` : (bank && m.o.some(o => o.i) ? ` · 💳 مفيش تقسيط بدون فوايد بكارت ${esc(bank)}` : "")}</div>
       ${m.o.length > 1 ? ladder(m.o) : ""}<div class="more"></div></article>`;
   }).join("") : `<p class="empty">مفيش موبايل بالاسم ده في آخر يومين. جرّب اسم أقصر، زي A57 أو S26.</p>`;
