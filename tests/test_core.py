@@ -1866,6 +1866,14 @@ def test_model_key_brand_number_phones():
     assert k("xiaomi", "بوكو X8 برو 5G (مع هديه مجانيه ساعه شاومي 5 اكتف) - 12 جيجا بايت / 512 جيجا بايت") == "xiaomi|x8pro5g|512"
 
 
+def test_pc_parts_are_computers():
+    from pricebot.catalog import section_for
+    for t in ("ايه ام دي رايزن 7 5700X معالج", "Apacer RAM 16GB DDR5 5600MHz", "Seagate Exos X18 18TB Internal Hard Drive",
+              "باور سبلاي 8.5 امبير 100 وات", "Kingston DataTraveler Exodia 64GB", "MSI PRO B860M-E DDR5 Motherboard"):
+        assert section_for(t) == "لابتوب وكمبيوتر", t
+    assert section_for("ساتر رضاعه قطن معالج بيكرف") != "لابتوب وكمبيوتر"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
