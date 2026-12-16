@@ -858,6 +858,26 @@ def test_flat_history_is_compacted_but_deals_and_verdicts_still_work():
     assert db.con.execute("SELECT COUNT(*) FROM products WHERE sku='k1'").fetchone()[0] == 1
 
 
+def test_mobilaty_listing_and_product_page():
+    from pricebot.stores.mobilaty import Mobilaty
+    item = """<div class="wd-product product instock" data-id="1"><h3 class="wd-entities-title">
+      <a href="https://mobilaty.com/ar/product/a57/?x=1">Samsung Galaxy A57 – 256 GB, 8 GB, اسود</a></h3>
+      <span class="price"><del><span class="woocommerce-Price-amount amount">38,000EGP</span></del>
+      <ins><span class="woocommerce-Price-amount amount">31,500EGP</span></ins></span>
+      <div class="wd-product-detail wd-product-sku">رمز المنتج 8806099</div></div>"""
+    gone = item.replace("instock", "outofstock").replace('data-id="1"', 'data-id="2"').replace("8806099", "1")
+    m = Mobilaty(None, "x")
+    got = m.parse_listing(item + gone, phones=True)
+    assert len(got) == 1 and got[0].price == 31500 and got[0].list_price == 38000
+    assert got[0].sku == "8806099" and got[0].url.endswith("/a57/") and got[0].category == "mobiles"
+    assert len(m.parse_listing(item + gone, sold_out_too=True)) == 2
+    page = """<script type="application/ld+json">{"@graph":[{"@type":"Product","name":"Apple iPhone 15 128GB","sku":"19",
+      "offers":[{"price":"63300","availability":"https://schema.org/InStock","priceSpecification":[
+      {"price":"76000","priceType":"https://schema.org/ListPrice"}]}]}]}</script>"""
+    p = m.parse_product(page, "https://mobilaty.com/ar/product/iphone-15/")
+    assert p.price == 63300 and p.list_price == 76000 and p.in_stock and p.category == "mobiles"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
