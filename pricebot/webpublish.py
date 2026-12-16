@@ -39,6 +39,7 @@ def enabled() -> bool:
 def _workdir() -> Path:
     work = Path(os.getenv("PAGES_DIR", Path(__file__).resolve().parent.parent / ".sync" / "pages"))
     work.mkdir(parents=True, exist_ok=True)
+    sync.clear_stale_locks(work)
     if not (work / ".git").exists():
         sync._git(work, "init", "-q")
         sync._git(work, "config", "user.name", "price-bot")

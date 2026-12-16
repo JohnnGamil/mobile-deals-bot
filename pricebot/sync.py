@@ -44,7 +44,10 @@ def _remote() -> str | None:
 
 
 def _git(work: Path, *args: str, check: bool = True, capture: bool = False) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(work), *args], check=check, timeout=300,
+    # a stalled connection (GitHub slow) aborts after 60 s instead of hanging: a hung fetch outlived the bot's
+    # restart and kept .git/shallow.lock, so every later sync failed
+    net = ["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60"]
+    return subprocess.run(["git", "-C", str(work), *net, *args], check=check, timeout=300,
                           capture_output=True, creationflags=NO_WINDOW,
                           text=not capture if capture else True)
 
