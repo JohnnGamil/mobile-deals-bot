@@ -85,10 +85,12 @@ def update(db, runs: dict[str, StoreRun], labels: dict[str, str], runner: str) -
                            "غالباً الموقع غيّر شكله. البوت هيفضل يحاول، وهقولك أول ما يرجع.")
                 st["alerted"] = now
         elif v == "blocked":
+            if not st["blocked"]:
+                st["blocked_since"] = now
             st["blocked"] += 1
             if runner != "cloud" and st["blocked"] >= BLOCKED_RUNS_HOME and not st.get("alerted"):
                 out.append(f"⛔ <b>{label}</b> رافض البوت من النت بتاع البيت بقاله حوالي "
-                           f"{_ago(st['blocked'] * 30 * 60)}. البوت بيستنى ويرجع يحاول لوحده، "
+                           f"{_ago(now - st.get('blocked_since', now - st['blocked'] * 30 * 60))}. البوت بيستنى ويرجع يحاول لوحده، "
                            "ومش هيحاول يتحايل على الحماية.")
                 st["alerted"] = now
         db.meta_set(key, json.dumps(st, ensure_ascii=False))

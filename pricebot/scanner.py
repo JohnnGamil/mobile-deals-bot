@@ -52,6 +52,12 @@ class Scanner:
         self.monthly_notify = None   # set by the bot: (chat_id, keyword_row, monthly, row, months)
         self.model_notify = None     # set by the bot: (chat_id, model_watch_row, cheapest_row)
         self.quiet = False           # a cloud test run while the laptop is on: record prices, send nothing
+        for name, store in stores.items():   # a store that told us to stop stays paused, saved the moment it says so
+            if not hasattr(store, "blocked_until"):
+                continue
+            store.blocked_until = max(store.blocked_until, float(db.meta_get(f"blocked:{name}", "0") or 0))
+            store.block_streak = int(db.meta_get(f"blockstreak:{name}", "0") or 0)
+            store.on_block = self._saver(name)
         self.store_runs: dict = {}   # name -> health.StoreRun for the current crawl
         self.health_messages: list[str] = []
 
@@ -290,6 +296,12 @@ class Scanner:
             if c["store"] == store and (m is None or re.search(rf"\b{m.group(1)}\s*%", c["details"])):
                 return c["code"]
         return None
+
+    def _saver(self, name: str):
+        def save(until: float, streak: int) -> None:
+            self.db.meta_set(f"blocked:{name}", until)
+            self.db.meta_set(f"blockstreak:{name}", streak)
+        return save
 
     async def crawl_all(self) -> dict:
         started = time.time()

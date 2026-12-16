@@ -97,6 +97,8 @@ class Store:
         self.client = client
         self._lock = asyncio.Lock()
         self.blocked_until = 0.0
+        self.block_streak = 0      # refusals in a row: each one doubles the pause (3 h, 6 h, 12 h, then 24 h)
+        self.on_block = None       # set by the scanner: (blocked_until, streak) -> saved at once
 
     @property
     def blocked(self) -> bool:
@@ -122,10 +124,20 @@ class Store:
             finally:
                 await asyncio.sleep(random.uniform(self.min_delay, self.max_delay))
         if r.status_code in (403, 429, 503) or self.is_challenge(r):
-            self.blocked_until = time.time() + self.block_cooldown
-            log.warning("%s is blocking us (HTTP %s): pausing it for %d min",
-                        self.label, r.status_code, self.block_cooldown // 60)
+            if self.blocked:                   # another request in flight already got the refusal
+                raise StoreBlocked(self.label)
+            self.block_streak += 1
+            pause = self.block_cooldown * 2 ** min(self.block_streak - 1, 3)
+            self.blocked_until = time.time() + pause
+            log.warning("%s is blocking us (HTTP %s, %d in a row): pausing it for %d min",
+                        self.label, r.status_code, self.block_streak, pause // 60)
+            if self.on_block:
+                self.on_block(self.blocked_until, self.block_streak)
             raise StoreBlocked(self.label)
+        if self.block_streak and r.status_code < 400:      # it answers again: back to the short pause
+            self.block_streak = 0
+            if self.on_block:
+                self.on_block(0.0, 0)
         r.raise_for_status()
         return r.text
 

@@ -1420,6 +1420,40 @@ def test_webapp_search_files():
     assert meta["cats"][recs[meta["starts"][1]][5]] == meta["cats"][1]
 
 
+def test_block_pause_saved_and_grows():
+    import httpx
+    from pricebot.stores.base import Store, StoreBlocked
+    calls = []
+
+    def handler(req):
+        calls.append(1)
+        return httpx.Response(503 if len(calls) <= 2 else 200, text="ok")
+
+    class S(Store):
+        name, label, block_cooldown, min_delay, max_delay = "amazon", "Amazon.eg", 3600, 0, 0
+    db = DB(":memory:")
+
+    async def run():
+        st = S(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+        Scanner(Config(), db, {"amazon": st}, None)
+        for expect in (1, 2):
+            try:
+                await st._get("https://www.amazon.eg/x")
+            except StoreBlocked:
+                pass
+            assert st.block_streak == expect
+            saved = float(db.meta_get("blocked:amazon"))
+            assert abs(saved - (time.time() + 3600 * expect)) < 5      # 1 h, then 2 h, saved at once
+            st.blocked_until = 0                                       # the pause is over
+        st2 = S(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+        Scanner(Config(), db, {"amazon": st2}, None)                   # a restart keeps the streak
+        assert st2.block_streak == 2 and st2.blocked
+        st2.blocked_until = 0
+        assert await st2._get("https://www.amazon.eg/x") == "ok"
+        assert st2.block_streak == 0 and db.meta_get("blockstreak:amazon") == "0"
+    asyncio.run(run())
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
