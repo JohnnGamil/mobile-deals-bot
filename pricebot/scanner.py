@@ -420,7 +420,7 @@ class Scanner:
 
     # Shopify stores: the whole catalogue comes from products.json every crawl, and their pages rate-limit
     # (Kimo answered 429 to a refresh right after its crawl); noon/phones7 pages are never fetched
-    NO_PAGE_REFRESH = frozenset({"kimo", "tradeline", "dream2000", "alsheikh", "noon", "phones7"})
+    NO_PAGE_REFRESH = frozenset({"kimo", "tradeline", "dream2000", "alsheikh", "noon", "phones7", "btech"})
 
     async def refresh_stale_best(self, per_store: int = 6) -> list[Product]:
         """Open the product page of each cheapest-of-its-model offer the crawl didn't reach for 6+ hours (a few

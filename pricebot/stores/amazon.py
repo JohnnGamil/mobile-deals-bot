@@ -150,8 +150,13 @@ class Amazon(Store):
             or soup.select_one("#corePriceDisplay_desktop_feature_div span.a-price:not(.a-text-price) span.a-offscreen")
         )
         price = parse_price(price_el.get_text()) if price_el else None
+        if title and not price and not soup.select_one("#add-to-cart-button, #buy-now-button"):
+            # the product page itself, with no price and no way to order it ("شاهد كل خيارات الشراء" at most):
+            # not sold now. A captcha or a block page has no #productTitle, so it never lands here.
+            return Product(store=self.name, sku=asin, title=title.get_text(" ", strip=True), price=0.0,
+                           url=self.product_url(asin), in_stock=False)
         if not (title and price):
-            return None  # out of stock, captcha, or layout change
+            return None  # captcha, or layout change
         was = soup.select_one("#corePriceDisplay_desktop_feature_div span.a-price.a-text-price span.a-offscreen")
         img = soup.select_one("#landingImage")
         seller = soup.select_one("#merchantInfoFeature_feature_div .offer-display-feature-text-message")

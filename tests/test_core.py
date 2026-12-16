@@ -1914,6 +1914,19 @@ def test_jumia_sold_out_redirect():
     assert p is not None and not p.in_stock and p.sku == "134147172" and p.store == "jumia"
 
 
+def test_amazon_page_without_a_buy_box_is_sold_out():
+    from pricebot.stores.amazon import Amazon
+    a = Amazon.__new__(Amazon)
+    page = open("D:/pricebot_lab/amz_oos.html", encoding="utf-8").read() if os.path.exists("D:/pricebot_lab/amz_oos.html") \
+        else '<span id="productTitle">Samsung Galaxy A57</span><a id="buybox-see-all-buying-choices">شاهد كل خيارات الشراء</a>'
+    p = a.parse_product(page, "B0FLDZHTYG")
+    assert p is not None and not p.in_stock and p.sku == "B0FLDZHTYG"
+    assert a.parse_product("<html><form action='/errors/validateCaptcha'></form></html>", "B0X") is None   # captcha: unknown
+    ok = a.parse_product('<span id="productTitle">Galaxy A57</span><span class="priceToPay"><span class="a-offscreen">'
+                         '29,000 جنيه</span></span><input id="add-to-cart-button">', "B0Y")
+    assert ok.in_stock and ok.price == 29000
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
