@@ -1300,6 +1300,29 @@ def test_store_ranking():
     assert "🥇 <b>Jumia</b>: الأرخص في 100%" in ranking_text(rank, [("twob", 3, 5)])
 
 
+def test_trending_searches():
+    from pricebot.messages import trending_text
+    db = DB(":memory:")
+    db.record(_prod("jumia", "1", "Samsung Galaxy A57 256GB", 30000, category="mobiles"))
+    for chat in (1, 2, 3):
+        db.log_search("A57", chat)
+    db.log_search("a57 ", 1)                                  # the same person the same day: once
+    db.log_search("S26 Ultra", 1)
+    assert db.trending() == [("a57", 3), ("s26 ultra", 1)]
+    assert all("1" != w and "2" != w for (w,) in db.con.execute("SELECT who FROM searches"))
+    text = trending_text([("a57", 3, db.search("a57")[0]), ("s26 ultra", 1, None)])
+    assert "1. <b>a57</b> (3 بحث)" in text and "30,000" in text
+
+
+def test_weekly_market_text():
+    from pricebot.messages import weekly_market_text
+    rank = {"models": 50, "stores": [("alsheikh", 20, 5, 40, 2.0), ("jumia", 30, 5, 70, 4.0), ("twob", 5, 5, 50, 9.0)]}
+    idx = {"windows": [("آخر أسبوع", 7, -1.0, -1.2, 500, 40, 120)]}
+    text = weekly_market_text(rank, [("twob", 30, 40), ("jumia", 0, 10)], idx)
+    assert "رخصت (-1.20% آخر أسبوع)" in text and "Jumia 50%" in text and "2B 75%" in text and "Jumia 0%" not in text
+    assert weekly_market_text({"stores": []}, [], {}) == ""
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

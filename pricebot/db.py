@@ -112,6 +112,8 @@ class DB:
             self.con.execute("ALTER TABLE users ADD COLUMN scope TEXT DEFAULT 'all'")   # 'all' or 'mobiles'
         if "night" not in ucols:      # 1: alerts between midnight and 8 AM wait for the morning
             self.con.execute("ALTER TABLE users ADD COLUMN night INTEGER DEFAULT 1")
+        # what people search for, for /trending: the words, the day and a salted hash of the chat, never the chat id
+        self.con.execute("CREATE TABLE IF NOT EXISTS searches (q TEXT, day TEXT, who TEXT, UNIQUE(q, day, who))")
         self.con.execute("CREATE TABLE IF NOT EXISTS inst_events (key TEXT, before INTEGER, after INTEGER, ts INTEGER)")
         self.con.execute("CREATE TABLE IF NOT EXISTS held (chat_id INTEGER, key TEXT, price REAL, reason TEXT, ts INTEGER)")
         if "bank" not in ucols:       # the user's bank card, for installment lengths
@@ -376,6 +378,30 @@ class DB:
             if len(out) == limit:
                 break
         return out
+
+    def log_search(self, query: str, chat_id: int, now: int | None = None) -> None:
+        """Remember a search that found something (one per person per day), without who made it."""
+        import hashlib
+        import secrets
+        from .catalog import normalize_text
+        q = " ".join(normalize_text(query).split())[:60]
+        if len(q) < 2:
+            return
+        salt = self.meta_get("search_salt")
+        if not salt:
+            salt = secrets.token_hex(16)
+            self.meta_set("search_salt", salt)
+        who = hashlib.sha256(f"{salt}:{chat_id}".encode()).hexdigest()[:12]
+        day = time.strftime("%Y-%m-%d", time.gmtime(now or time.time()))
+        self.con.execute("INSERT OR IGNORE INTO searches(q, day, who) VALUES(?,?,?)", (q, day, who))
+        self.con.commit()
+
+    def trending(self, days: int = 7, limit: int = 10, now: int | None = None) -> list[tuple[str, int]]:
+        """[(search words, how many person-days)] most searched first."""
+        since = time.strftime("%Y-%m-%d", time.gmtime((now or time.time()) - days * 86400))
+        return [(q, n) for q, n in self.con.execute(
+            "SELECT q, COUNT(*) n FROM searches WHERE day>=? GROUP BY q ORDER BY n DESC, MAX(day) DESC LIMIT ?",
+            (since, limit))]
 
     TIERS = (1000, 1500, 2000, 2500, 3000, 4000, 5000, 7000)
 

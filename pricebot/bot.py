@@ -24,7 +24,7 @@ from . import installments
 from .db import ALL_STORES, DB
 from .deals import DAY, DealInfo
 from .catalog import short_title, SECTION_NAMES, find_section, normalize_brand
-from .messages import (fake_text, ranking_text, installment_digest_text, market_text, monthly_text, installment_map_text, HELP, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text,
+from .messages import (trending_text, weekly_market_text, fake_text, ranking_text, installment_digest_text, market_text, monthly_text, installment_map_text, HELP, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text,
                        keyword_alert_text, price_text, budget_text)
 from .scanner import Scanner
 from .stores.couponsites import CouponSites
@@ -110,6 +110,7 @@ class PriceBot:
         a.add_handler(CommandHandler("index", self.cmd_index))
         a.add_handler(CommandHandler("fake", self.cmd_fake))
         a.add_handler(CommandHandler("rank", self.cmd_rank))
+        a.add_handler(CommandHandler("trending", self.cmd_trending))
         a.add_handler(CommandHandler("compare", self.cmd_compare))
         a.add_handler(CommandHandler("coupons", self.cmd_coupons))
         a.add_handler(CommandHandler("status", self.cmd_status))
@@ -228,6 +229,7 @@ class PriceBot:
             BotCommand("week", "ملخص الأسبوع: أكبر تخفيضات حقيقية واللي غلي"),
             BotCommand("new", "موبايلات جديدة نزلت السوق"),
             BotCommand("night", "التنبيهات بالليل: تستنى للصبح ولا فورًا"),
+            BotCommand("trending", "الناس بتدور على إيه الأسبوع ده، وأرخص سعر لكل حاجة"),
             BotCommand("rank", "مين أرخص متجر موبايلات: ترتيب المتاجر"),
             BotCommand("fake", "خصومات وهمية: خصم كبير ونفس الموبايل أرخص في متجر تاني"),
             BotCommand("index", "مؤشر أسعار الموبايلات: غليت ولا رخصت، وحسب الماركة"),
@@ -508,12 +510,22 @@ class PriceBot:
             self.db.meta_set("weekly_week", week)
         sent = 0
         users = self.db.users() if force_chat is None else [self.db.ensure_user(force_chat)]
+        from . import market
+        try:                                     # the same for everyone: computed once
+            rank = market.store_ranking(self.db)
+            fakes = market.fake_by_store(self.db)
+            extra = weekly_market_text(rank, fakes, market.index(self.db))
+        except Exception:
+            log.exception("weekly market part failed")
+            extra = ""
         for u in users:
             if force_chat is None and u["paused"]:
                 continue
             try:
                 ch = self.db.weekly_changes(7, u["stores"].split(","))
                 text = weekly_text(ch, phones_only=(u["scope"] or "all") != "all")
+                if text and extra:
+                    text += "\n\n" + extra
                 if text:
                     await self.app.bot.send_message(u["chat_id"], text, parse_mode=ParseMode.HTML,
                                                     disable_web_page_preview=True)
@@ -623,6 +635,16 @@ class PriceBot:
                          + ("النهارده" if days == 0 else f"من {days} يوم"))
         await u.effective_message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML,
                                              disable_web_page_preview=True)
+
+    async def cmd_trending(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
+        def build():
+            out = []
+            for q, n in self.db.trending():
+                rows = self.db.search(q)
+                out.append((q, n, rows[0] if rows else None))
+            return out
+        items = await asyncio.to_thread(build)
+        await u.message.reply_text(trending_text(items), parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
     async def cmd_rank(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         from . import market
@@ -944,6 +966,10 @@ class PriceBot:
                 f"وتقدر تقوله يتابعها ويبعتلك أول ما تظهر: <code>/watch {html.escape(query)}</code>",
                 parse_mode=ParseMode.HTML)
             return
+        try:
+            self.db.log_search(query, u.effective_chat.id)
+        except Exception:
+            log.exception("search log failed")
         keys = [r["key"] for r in rows[:300]]
         stats = self.db.price_stats(keys, 0)
         stats30 = self.db.price_stats(keys, int(time.time()) - 30 * DAY)

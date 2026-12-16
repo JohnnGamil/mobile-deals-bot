@@ -329,6 +329,39 @@ def installment_digest_text(longer, tiers, bank: str | None = None) -> str | Non
     return "\n".join(lines)
 
 
+def weekly_market_text(rank: dict, fakes: list[tuple], idx: dict) -> str:
+    """The weekly report's market part: the price index, the cheapest stores and the fake-discount champions."""
+    lines = ["📊 <b>السوق الأسبوع ده</b>"]
+    if idx.get("windows"):
+        label, days, median, mean, n, up, down = idx["windows"][-1]
+        word = "غليت" if mean > 0.05 else ("رخصت" if mean < -0.05 else "ثابتة تقريبًا")
+        lines.append(f"• أسعار الموبايلات {word} ({mean:+.2f}% {label}) · {down:,} نزل و{up:,} زاد")
+    if rank.get("stores"):
+        top = " · ".join(f"{STORE_LABELS.get(s, s)} {(w + t) / n * 100:.0f}%" for s, w, t, n, _ in rank["stores"][:3])
+        lines.append(f"• أرخص متاجر (الأرخص في كام % من موبايلاته): {top}")
+    worst = [(s, f, n) for s, f, n in fakes if f][:2]
+    if worst:
+        lines.append("• 🎭 أكتر خصومات وهمية: " + " · ".join(
+            f"{STORE_LABELS.get(s, s)} {f / n * 100:.0f}%" for s, f, n in worst))
+    lines.append("التفاصيل: /index · /rank · /fake")
+    return "\n".join(lines) if len(lines) > 2 else ""
+
+
+def trending_text(items: list[tuple]) -> str:
+    """/trending: what people searched for most this week, with the cheapest offer now."""
+    if not items:
+        return "لسه مفيش بحث كفاية الأسبوع ده. ابدأ انت: اكتب اسم أي حاجة 🔎"
+    lines = ["🔥 <b>الناس بتدور على إيه الأسبوع ده</b>", ""]
+    for n, (q, count, row) in enumerate(items, 1):
+        line = f"{n}. <b>{html.escape(q)}</b> ({count} بحث)"
+        if row is not None:
+            line += (f'\n    أرخص دلوقتي: <a href="{html.escape(row["url"])}">{egp(row["last_price"])}</a>'
+                     f' في {STORE_LABELS.get(row["store"], row["store"])}')
+        lines.append(line)
+    lines.append("\n💡 دوس على أي اسم واكتبه عشان تشوف كل العروض. البحث بيتسجل من غير اسمك.")
+    return "\n".join(lines)
+
+
 def ranking_text(rank: dict, fakes: list[tuple] | None = None) -> str:
     """/rank: which store is cheapest most often for the phones several stores sell."""
     if not rank["stores"]:
@@ -485,6 +518,7 @@ HELP = """أهلاً بيك في بوت العروض 🛒
 📊 /index ← مؤشر أسعار الموبايلات: السوق بيغلى ولا بيرخص، وحسب كل ماركة، وأكتر حاجات نزلت وغليت
 🎭 /fake ← خصومات وهمية: متجر كاتب خصم كبير ونفس الموبايل أرخص في متجر تاني، ونسبتها في كل متجر
 🏪 /rank ← مين أرخص متجر موبايلات: كل متجر أرخص في كام % من موبايلاته
+🔥 /trending ← الناس بتدور على إيه الأسبوع ده، وأرخص سعر لكل حاجة
 🔍 في أي شات اكتب <code>@MobileDealsEG_bot A26</code> وابعت السعر لصاحبك
 🔔 ابعت لينك منتج خلصان وهقولك أول ما يرجع
 🎟️ /coupons ← أكواد الخصم الشغالة (مترتبة من الأكبر)
