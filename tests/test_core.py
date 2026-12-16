@@ -1100,6 +1100,9 @@ def test_my_bank_installments():
     assert "🏦 بكارتك CIB: لحد <b>18 شهر</b> = <b>2,833 ج.م</b>" in I.line(vf, 51000, bank="CIB")
     assert "QNB مش من البنوك" in I.line(vf, 51000, bank="QNB")
     assert "🏦" not in I.line(vf, 51000)
+    assert I.line(("بنك مصر", 12, (6, 12), ()), 12000, short=True, bank="CIB") == "💳 لحد 12 شهر بدون فوايد بكارت بنك مصر بس، مش CIB"
+    assert "مش بكارت QNB" in I.line(vf, 51000, short=True, bank="QNB")
+    assert I.line(("فرصة", 6, (6,), ()), 12000, short=True, bank="CIB") == "💳 لحد 6 شهور بدون فوايد (2,000/شهر)"
     db = DB(":memory:")
     db.ensure_user(5)
     db.set_user(5, bank="CIB")

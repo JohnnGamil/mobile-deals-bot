@@ -172,15 +172,20 @@ def line(plan, price: float, short: bool = False, where: str | None = None, bank
     name, months = plan[0], plan[1]
     opts = options_of(plan)
     mine = bank_months(plan, bank)
+    per = providers_of(plan)
     if short:
         if mine:
             return f"💳 بكارتك {bank} لحد {_months_word(mine)} بدون فوايد ({price / mine:,.0f}/شهر)"
+        names = str(name).split("، ")
+        if bank and not per and all(n in BANKS for n in names):
+            return f"💳 لحد {_months_word(months)} بدون فوايد بكارت {name} بس، مش {bank}"
+        if bank and per:
+            return f"💳 لحد {_months_word(months)} بدون فوايد بس مش بكارت {bank}"
         return f"💳 لحد {_months_word(months)} بدون فوايد ({price / months:,.0f}/شهر)"
     place = f" في {where}" if where else ""
     text = (f"💳 تقسيط بدون فوايد ولا مصاريف لحد <b>{_months_word(months)}</b>{place} ({name}): "
             f"<b>{price / months:,.0f} ج.م</b> في الشهر")
     others = [m for m in opts if m != months and m in COMMON][-4:]
-    per = providers_of(plan)
     if per:
         text += "\n    لحد كام شهر حسب البنك أو الشركة: " + " · ".join(f"{n} {m}" for n, m in per[:5])
     if mine:
