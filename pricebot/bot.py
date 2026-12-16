@@ -772,12 +772,18 @@ class PriceBot:
                  [Btn(f"🛒 أرخص واحد ({STORE_LABELS.get(rows[0]['store'], rows[0]['store'])})", url=rows[0]["url"])]])
         verdict = self.db.price_verdict(self.db.model_keys(rows[0]), rows[0]["last_price"])
         text = price_text(query, rows, stats, stats30, verdict=verdict)
-        tip = self.db.storage_tip(rows[0], user["stores"].split(","))
+        sized = next((r for r in rows[:10] if (r["model_key"] or "").count("|") >= 2
+                      and (r["model_key"] or "").split("|")[2] not in ("", "0")), None)
+        base = lambda r: "|".join((r["model_key"] or r["key"]).split("|")[:2])
+        if sized and base(sized) != base(rows[0]):
+            sized = None                         # a mixed list ("سامسونج"): a tip would name no phone
+        tip = self.db.storage_tip(sized, user["stores"].split(",")) if sized else None
         if tip:
-            size = f"{tip['size'] // 1024}TB" if tip["size"] >= 1024 else f"{tip['size']}GB"
+            gb = lambda n: f"{n // 1024}TB" if n >= 1024 else f"{n}GB"
+            size = f"<b>{gb(tip['size'])}</b> (بدل الـ {gb(int(sized['model_key'].split('|')[2]))})"
             extra = (f"وأرخص بـ {-tip['extra']:,.0f} ج.م" if tip["extra"] < -1 else "بنفس السعر"
                      if tip["extra"] <= 1 else f"بفرق {tip['extra']:,.0f} ج.م بس")
-            text += (f'\n\n💡 نسخة الـ <b>{size}</b> {extra}: <a href="{html.escape(tip["row"]["url"])}">'
+            text += (f'\n\n💡 نسخة الـ {size} {extra}: <a href="{html.escape(tip["row"]["url"])}">'
                      f'{tip["row"]["last_price"]:,.0f} ج.م في {STORE_LABELS.get(tip["row"]["store"], tip["row"]["store"])}</a>')
         if fixed:
             text = f"🤔 قصدك: <b>{html.escape(fixed)}</b>؟\n\n" + text
