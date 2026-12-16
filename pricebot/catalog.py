@@ -79,6 +79,7 @@ _WEAK_ALIAS = re.compile(r"galaxy|جالاكسي|جالكسي|جلاكسي", re.
 def normalize_brand(brand: str | None, title: str = "") -> str | None:
     """'سامسونج' / 'Samsung' / a title with Galaxy -> 'samsung'."""
     for i, text in enumerate((brand or "", title or "")):
+        text = text.replace("ى", "ي")          # "شاومى", "ريلمى": the same names
         found = []
         for key, rx in _BRAND_RE:
             # in titles "1.5 HP" is an air conditioner's power, not the brand

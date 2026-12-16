@@ -10,7 +10,7 @@ import time
 from .stores import Product
 
 ALL_STORES = "amazon,jumia,noon,btech,dream2000,vodafone,alsheikh,mobilaty"
-KEYS_VERSION = "13"
+KEYS_VERSION = "14"
 KEEP_DAYS = 120    # price history kept
 GONE_DAYS = 21     # a non-phone product not seen this long is gone from the store (full rotation takes ~3 days)   # bump when brand / section / model-key rules change: stored products get recomputed
 

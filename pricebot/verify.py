@@ -52,7 +52,7 @@ def model_key(brand: str | None, title: str) -> str | None:
     """'Samsung جالاكسي A37 ... 256 جيجابايت' -> 'samsung|a37|256', 'S26 FE' -> 's26fe'."""
     if not brand:
         return None
-    t = _ascii_names(title.lower().translate(_ARABIC_DIGITS))
+    t = _ascii_names(title.lower().translate(_ARABIC_DIGITS).replace("ى", "ي"))
     model, end = None, 0
     m = _IPHONE.search(t)
     if m:
