@@ -1255,6 +1255,26 @@ def test_installment_digest():
     assert installment_digest_text([], []) is None
 
 
+def test_fake_discounts():
+    from pricebot import market
+    from pricebot.messages import fake_text
+    db = DB(":memory:")
+    a = _prod("twob", "1", "Samsung Galaxy A17 128GB", 13999, list_price=19799, category="mobiles")
+    b = _prod("jumia", "2", "Samsung Galaxy A17 128GB", 12999, category="mobiles")
+    c = _prod("twob", "3", "Samsung Galaxy A57 256GB", 30000, list_price=40000, category="mobiles")
+    d = _prod("jumia", "4", "Samsung Galaxy A57 256GB", 32000, category="mobiles")   # the discount is real here
+    e = _prod("twob", "5", "Samsung Galaxy A07 64GB", 6000, list_price=9000, category="mobiles")
+    f = _prod("alsheikh", "6", "Samsung Galaxy A07 64GB (مش مدفوع الضريبة)", 5000, category="mobiles")
+    for p in (a, b, c, d, e, f):
+        db.record(p)
+    db.con.execute("UPDATE products SET tax='unpaid' WHERE key='alsheikh:6'")
+    fakes = market.fake_discounts(db)
+    assert [x["row"]["key"] for x in fakes] == ["twob:1"]
+    assert fakes[0]["other_store"] == "jumia" and round(fakes[0]["claimed"]) == 29
+    text = fake_text(fakes, [])
+    assert "خصم 29%" in text and "12,999" in text
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

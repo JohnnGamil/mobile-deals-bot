@@ -321,6 +321,28 @@ def installment_digest_text(longer, tiers, bank: str | None = None) -> str | Non
     return "\n".join(lines)
 
 
+def fake_text(fakes: list[dict], by_store: list[tuple], limit: int = 8) -> str:
+    """/fake: big store discounts that other stores beat for the very same phone."""
+    if not fakes:
+        return "✅ مفيش خصومات وهمية واضحة على الموبايلات دلوقتي."
+    lines = ["🎭 <b>خصومات وهمية على الموبايلات</b>",
+             "المتجر كاتب خصم كبير، بس نفس الموبايل بنفس المساحة في متجر تاني بنفس السعر أو أرخص، "
+             "يعني الخصم مش بيوفرلك حاجة:", ""]
+    for n, f in enumerate(fakes[:limit], 1):
+        r = f["row"]
+        lines.append(f'{n}. <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 60))}</a>\n'
+                     f'    {STORE_LABELS.get(r["store"], r["store"])}: مكتوب <b>خصم {f["claimed"]:.0f}%</b> '
+                     f'(<s>{egp(f["was"])}</s> ← {egp(r["last_price"])})\n'
+                     f'    بس في <a href="{html.escape(f["other_url"])}">{STORE_LABELS.get(f["other_store"], f["other_store"])}</a>'
+                     f' بـ <b>{egp(f["other_price"])}</b> من غير "خصم"')
+    if by_store:
+        lines += ["", "🏪 <b>نسبة الخصومات الكبيرة (20%+) اللي طلعت وهمية في كل متجر</b>:"]
+        for store, fake, checked in by_store:
+            lines.append(f"   • {STORE_LABELS.get(store, store)}: {fake} من {checked} ({fake / checked * 100:.0f}%)")
+    lines.append(f"\nلقيت {len(fakes)} خصم وهمي النهارده. تنبيهات البوت بتتحسب من الأسعار اللي شافها بنفسه، مش من الخصم اللي المتجر كاتبه.")
+    return "\n".join(lines)
+
+
 def market_text(idx: dict, limit: int = 4) -> str:
     """/index: did phone prices go up or down, by brand, and the biggest movers."""
     if not idx["windows"]:
@@ -433,6 +455,7 @@ HELP = """أهلاً بيك في بوت العروض 🛒
 📅 <code>موبايل قسطه 2000 في الشهر</code> ← أقوى موبايلات تقسطها بدون فوايد بالمبلغ ده في الشهر
 🗺️ /taqseet ← خريطة التقسيط: أقوى موبايل تقسطه بدون فوايد بكل مبلغ في الشهر
 📊 /index ← مؤشر أسعار الموبايلات: السوق بيغلى ولا بيرخص، وحسب كل ماركة، وأكتر حاجات نزلت وغليت
+🎭 /fake ← خصومات وهمية: متجر كاتب خصم كبير ونفس الموبايل أرخص في متجر تاني، ونسبتها في كل متجر
 🔍 في أي شات اكتب <code>@MobileDealsEG_bot A26</code> وابعت السعر لصاحبك
 🔔 ابعت لينك منتج خلصان وهقولك أول ما يرجع
 🎟️ /coupons ← أكواد الخصم الشغالة (مترتبة من الأكبر)

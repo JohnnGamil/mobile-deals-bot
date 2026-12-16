@@ -134,3 +134,68 @@ def index_chart(series: list[tuple[int, float]]) -> bytes | None:
         return buf.getvalue()
     finally:
         plt.close(fig)
+
+
+def fake_discounts(db, min_claim: float = 20, max_age: int = 12 * 3600, now: int | None = None) -> list[dict]:
+    """Phones whose store shows a big "was" price, while other stores sell the very same model (same storage)
+    for the same money or less: the discount isn't real. One per model, the biggest claim first.
+    -> [{'row', 'claimed': %, 'was', 'other_store', 'other_price', 'n_others'}]"""
+    import re
+    now = now or int(time.time())
+    rows = [r for r in db.con.execute(
+        "SELECT * FROM products WHERE category='mobiles' AND last_seen>=? AND model_key IS NOT NULL",
+        (now - max_age,)) if not re.search(r"\|0(\||$)", r["model_key"])]
+    by_model: dict[str, dict[str, object]] = {}
+    for r in rows:                               # each store's cheapest tax-paid offer for each model
+        if (r["tax"] or "") == "unpaid":
+            continue                             # a phone without the tax isn't the same deal
+        cur = by_model.setdefault(r["model_key"], {}).get(r["store"])
+        if cur is None or r["last_price"] < cur["last_price"]:
+            by_model[r["model_key"]][r["store"]] = r
+    out, seen = [], set()
+    for r in rows:
+        was, price = r["last_list_price"], r["last_price"]
+        if not was or was <= price:
+            continue
+        claimed = (was - price) / was * 100
+        if claimed < min_claim:
+            continue
+        others = [o for s, o in by_model.get(r["model_key"], {}).items() if s != r["store"]]
+        if not others:
+            continue
+        best = min(others, key=lambda o: o["last_price"])
+        # the same or cheaper elsewhere, and close enough to be the same phone (not a part or a mix-up)
+        if not (price * 0.55 <= best["last_price"] <= price):
+            continue
+        if r["model_key"] in seen:
+            continue
+        seen.add(r["model_key"])
+        out.append({"row": r, "claimed": claimed, "was": was, "other_store": best["store"],
+                    "other_price": best["last_price"], "other_url": best["url"], "n_others": len(others)})
+    out.sort(key=lambda x: -x["claimed"])
+    return out
+
+
+def fake_by_store(db, min_claim: float = 20, now: int | None = None) -> list[tuple[str, int, int]]:
+    """(store, fake discounts, discounts we could check) — the share of a store's big discounts that other stores
+    beat. A discount we could check = a big "was" price on a phone some other store also sells."""
+    now = now or int(time.time())
+    fakes = fake_discounts(db, min_claim, now=now)
+    fake_keys = {}
+    for f in fakes:
+        fake_keys.setdefault(f["row"]["store"], set()).add(f["row"]["model_key"])
+    checked: dict[str, set] = {}
+    models_by_store: dict[str, set] = {}
+    rows = list(db.con.execute(
+        "SELECT store, model_key, last_price, last_list_price, tax FROM products WHERE category='mobiles' "
+        "AND last_seen>=? AND model_key IS NOT NULL", (now - 12 * 3600,)))
+    for r in rows:
+        if (r["tax"] or "") != "unpaid":
+            models_by_store.setdefault(r["model_key"], set()).add(r["store"])
+    for r in rows:
+        was, price = r["last_list_price"], r["last_price"]
+        if was and was > price and (was - price) / was * 100 >= min_claim \
+                and len(models_by_store.get(r["model_key"], set()) - {r["store"]}) > 0:
+            checked.setdefault(r["store"], set()).add(r["model_key"])
+    out = [(s, len(fake_keys.get(s, ())), len(v)) for s, v in checked.items() if len(v) >= 5]
+    return sorted(out, key=lambda x: -x[1] / x[2])
