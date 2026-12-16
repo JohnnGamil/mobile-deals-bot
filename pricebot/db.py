@@ -460,10 +460,7 @@ class DB:
         None until there are `min_days` days of history (never a verdict from a few hours of data)."""
         if not keys:
             return None
-        q = ",".join("?" for _ in keys)
-        daily = [p for (_, p) in self.con.execute(
-            f"SELECT ts/86400 AS d, MIN(price) FROM prices WHERE key IN ({q}) AND ts>=? GROUP BY d",
-            [*keys, int(time.time()) - days * 86400])]
+        daily = self.daily_lows(keys, days)
         if len(daily) < min_days:
             return None
         low, high = min(daily), max(daily)
@@ -476,6 +473,29 @@ class DB:
         if high > low * 1.03 and cheaper_days / n >= 0.75:
             return f"🔴 أغلى من المعتاد: في آخر {n} يوم كان بيوصل لـ {low:,.0f}، لو مش مستعجل استنى"
         return f"🟡 سعر عادي: في آخر {n} يوم كان بين {low:,.0f} و {high:,.0f}"
+
+    def daily_lows(self, keys: list[str], days: int) -> list[float]:
+        """The cheapest price of these listings on each day of the last `days` that any of them was known,
+        holding each listing's price from one recorded point to the next (flat stretches keep only their ends)."""
+        now = int(time.time())
+        start = now - days * 86400
+        q = ",".join("?" for _ in keys)
+        rows = self.con.execute(
+            f"""SELECT key, price, ts FROM prices WHERE key IN ({q}) AND ts>=?
+                UNION ALL SELECT key, price, MAX(ts) FROM prices WHERE key IN ({q}) AND ts<? GROUP BY key
+                ORDER BY ts""", [*keys, start, *keys, start]).fetchall()
+        seen = {r[0]: int(self.con.execute("SELECT MAX(last_seen) FROM products WHERE key=?", (r[0],)).fetchone()[0]
+                          or now) for r in rows}
+        lows: dict[int, float] = {}
+        series: dict[str, list] = {}
+        for k, price, ts in rows:
+            series.setdefault(k, []).append((max(ts, start), price))
+        for k, pts in series.items():
+            for i, (ts, price) in enumerate(pts):
+                end = pts[i + 1][0] if i + 1 < len(pts) else max(seen.get(k, ts), ts)
+                for d in range(ts // 86400, end // 86400 + 1):
+                    lows[d] = min(lows.get(d, price), price)
+        return [lows[d] for d in sorted(lows)]
 
     def price_stats(self, keys: list[str], since: int) -> dict:
         """Average and lowest price over a period for a set of products."""
@@ -500,6 +520,7 @@ class DB:
                          "AND key NOT IN (SELECT key FROM watches)", (cut, now - GONE_DAYS * 86400))
         self.con.execute("DELETE FROM prices WHERE key NOT IN (SELECT key FROM products)")
         self.con.execute("DELETE FROM alerts WHERE ts<?", (cut,))
+        compact_history(self.con)
         self.con.commit()
 
     def product(self, key: str) -> sqlite3.Row | None:
@@ -655,3 +676,14 @@ class DB:
             (chat_id, key, price, int(time.time())),
         )
         self.con.commit()
+
+
+def compact_history(con, keep_recent: int = 3 * 86400) -> int:
+    """Drop the points inside a stretch of the same price (older than `keep_recent`): its first and last point
+    say it all. Keeps the database small; the newest days stay whole for the deal checks."""
+    cur = con.execute(
+        """DELETE FROM prices WHERE rowid IN (
+             SELECT rid FROM (SELECT rowid AS rid, price, ts, LAG(price) OVER w AS prev, LEAD(price) OVER w AS nxt
+                              FROM prices WINDOW w AS (PARTITION BY key ORDER BY ts))
+             WHERE price=prev AND price=nxt AND ts<?)""", (int(time.time()) - keep_recent,))
+    return cur.rowcount

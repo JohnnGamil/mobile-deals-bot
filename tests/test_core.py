@@ -834,6 +834,30 @@ def test_bigger_storage_tip_and_arabic_c_suffix():
     assert db.storage_tip(row, ["jumia"]) is None          # only the 512 there, and that's 50% more
 
 
+def test_flat_history_is_compacted_but_deals_and_verdicts_still_work():
+    from pricebot.db import compact_history
+    from pricebot.sync import shrink_for_sharing
+    db = DB(":memory:")
+    now = int(time.time())
+    for d in range(40, 0, -1):                      # 40 days at 1000, daily points
+        db.record(_prod("btech", "k1", "غسالة توشيبا 8 كيلو", 1000), now - d * DAY)
+    before = db.con.execute("SELECT COUNT(*) FROM prices").fetchone()[0]
+    compact_history(db.con)
+    after = db.con.execute("SELECT COUNT(*) FROM prices").fetchone()[0]
+    assert before >= 40 and after <= 6, (before, after)
+    key = db.con.execute("SELECT key FROM products").fetchone()[0]
+    assert len(db.daily_lows([key], 60)) >= 40           # the flat stretch still counts day by day
+    p = _prod("btech", "k1", "غسالة توشيبا 8 كيلو", 700)
+    db.record(p)
+    d = analyze(db, p)
+    assert d.has_history and d.is_deal(20)                 # a 30% drop is still a deal after compaction
+    assert "أقل سعر" in db.price_verdict([key], 700)
+    for i in range(5):
+        db.record(_prod("jumia", f"x{i}", f"كوباية {i}", 50 + i))
+    assert shrink_for_sharing(db.con, max_products=3) == 3
+    assert db.con.execute("SELECT COUNT(*) FROM products WHERE sku='k1'").fetchone()[0] == 1
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

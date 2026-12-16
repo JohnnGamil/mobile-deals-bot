@@ -208,6 +208,29 @@ def snapshot(db) -> tuple[str, float]:
     return snap, time.time()
 
 
+MAX_SHARED_PRODUCTS = 120_000   # keeps the shared file far below GitHub's 100 MB limit
+
+
+def shrink_for_sharing(con, max_products: int = MAX_SHARED_PRODUCTS) -> int:
+    """Make the shared copy smaller (our own database keeps everything): flat price stretches keep only their
+    ends, and past `max_products` the non-phone products whose price never moved and that nobody follows go,
+    those seen longest ago first. Returns how many products were left out."""
+    from .db import compact_history
+    compact_history(con)
+    extra = con.execute("SELECT COUNT(*) FROM products").fetchone()[0] - max_products
+    dropped = 0
+    if extra > 0:
+        dropped = con.execute(
+            """DELETE FROM products WHERE key IN (
+                 SELECT p.key FROM products p
+                 WHERE p.category <> 'mobiles' AND p.key NOT IN (SELECT key FROM watches)
+                   AND (SELECT COUNT(DISTINCT price) FROM prices h WHERE h.key = p.key) < 2
+                 ORDER BY p.last_seen LIMIT ?)""", (extra,)).rowcount
+        con.execute("DELETE FROM prices WHERE key NOT IN (SELECT key FROM products)")
+    con.commit()
+    return dropped
+
+
 def upload(snap: str, saved_at: float, runner: str) -> bool:
     """Compress and push a snapshot as the shared copy (slow; fine to run in a thread)."""
     remote = _remote()
@@ -216,6 +239,7 @@ def upload(snap: str, saved_at: float, runner: str) -> bool:
     work = _workdir()
     try:
         out = sqlite3.connect(snap)
+        shrink_for_sharing(out)
         out.execute("VACUUM")
         out.close()
         with open(snap, "rb") as f:
