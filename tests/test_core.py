@@ -1220,6 +1220,21 @@ def test_market_index():
     assert "رخصت" in market_text(idx) and len(idx["series"]) >= 3
 
 
+def test_longer_installment_alert():
+    db = DB(":memory:")
+    sc = Scanner(Config(), db, {}, None)
+    p = _prod("vodafone", "1", "Samsung Galaxy S26 256GB", 51999, category="mobiles")
+    p.installment = "فودافون|12"
+    db.record(p)
+    before = db.installment(db.product(p.key))[1]
+    assert sc._longer_installment(p.key, before) is None            # nothing changed
+    p.installment = "الإمارات دبي الوطني|24|6,12,18,24|الإمارات دبي الوطني:24;CIB:18"
+    db.record(p)
+    msg = sc._longer_installment(p.key, before)
+    assert msg and "لحد 24 شهر" in msg and "كان لحد 12 شهر" in msg and "2,167" in msg
+    assert sc._longer_installment(p.key, before) is None            # told once
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

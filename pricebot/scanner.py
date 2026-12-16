@@ -389,6 +389,8 @@ class Scanner:
             by_key.setdefault(w["key"], []).append(w)
         users = {u["chat_id"]: u for u in self.db.users()}
         for key, ws in by_key.items():
+            before = self.db.product(key)
+            months_before = (self.db.installment(before) or (None, 0))[1] if before is not None else 0
             try:
                 p, d = await self.check_product(ws[0]["url"])
             except (StoreBlocked, StoreUnavailable):
@@ -409,6 +411,7 @@ class Scanner:
                 continue
             if d is None:
                 continue
+            longer = self._longer_installment(key, months_before)
             for w in ws:
                 u = users.get(w["chat_id"])
                 if not u:
@@ -417,6 +420,23 @@ class Scanner:
                     await self._alert(w["chat_id"], p, d, f"🎯 وصل للسعر اللي طلبته ({w['target']:,.0f} ج.م)")
                 elif d.drop_vs_prev >= 3 or d.is_deal(u["min_drop"]):
                     await self._alert(w["chat_id"], p, d, "👀 منتج بتتابعه سعره نزل")
+                elif longer and not self.quiet:
+                    await self._alert(w["chat_id"], p, d, longer)
+
+    def _longer_installment(self, key: str, months_before: int) -> str | None:
+        """'💳 التقسيط بدون فوايد اتمد': a watched product's 0% plan got longer (each length told once)."""
+        from .installments import _months_word
+        row = self.db.product(key)
+        plan = self.db.installment(row) if row is not None else None
+        if not plan or plan[1] <= months_before:
+            return None
+        if int(self.db.meta_get(f"instwatch:{key}", "0") or 0) >= plan[1]:
+            return None
+        self.db.meta_set(f"instwatch:{key}", plan[1])
+        monthly = row["last_price"] / plan[1]
+        was = f" (كان لحد {_months_word(months_before)})" if months_before else " (ماكانش عليه)"
+        return (f"💳 التقسيط بدون فوايد اتمد! بقى لحد {_months_word(plan[1])}{was}: "
+                f"{monthly:,.0f} ج.م في الشهر بنفس سعر الكاش")
 
     # ---------- best current phone deals, for /top and digests ----------
     def _current_phones(self, brand: str | None = None, section: str | None = "mobiles",
