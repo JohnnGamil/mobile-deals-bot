@@ -520,6 +520,13 @@ def test_handoff_knows_when_the_cloud_answers_telegram():
     assert not run_is_answering(job("in_progress", done, ("completed", "skipped"),
                                     ("in_progress", None)))                       # forced test: crawl only
     assert not run_is_answering(job("in_progress", done, done))                   # finished answering, saving
+    standby = [{"status": "in_progress", "steps": [
+        {"name": "Is the laptop running the bot?", "status": "completed", "conclusion": "success"},
+        {"name": "Stand by while the laptop runs the bot", "status": "in_progress", "conclusion": None},
+        {"name": "Run the bot once", "status": "pending", "conclusion": None}]}]
+    assert not run_is_answering(standby)                                          # waiting to start the next run
+    standby[0]["steps"][1].update(status="completed", conclusion="skipped")
+    assert run_is_answering(standby)                                              # laptop was off: it will answer
 
 
 def test_budget_questions_are_understood():

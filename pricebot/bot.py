@@ -400,6 +400,8 @@ class PriceBot:
     async def heartbeat(self, c) -> None:
         """Tell the GitHub Actions copy we are on, so it stays quiet (needs GH_TOKEN + GH_REPO)."""
         import os
+        from . import handoff
+        await handoff.keep_cloud_chain()          # a cloud copy always waiting to take over
         token, repo = os.getenv("GH_TOKEN", ""), os.getenv("GH_REPO", "")
         if not (token and repo):
             return

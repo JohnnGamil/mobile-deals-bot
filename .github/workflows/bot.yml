@@ -13,6 +13,7 @@ on:
 permissions:
   contents: write            # the shared database (data branch) and the keep-alive commit
   pages: write               # rebuild the Mini App page after its prices are published
+  actions: write             # each run starts the next one (GitHub's own schedule fired about once a day)
 
 concurrency:
   group: price-bot           # never two runs at once: they would share one Telegram bot
@@ -35,6 +36,12 @@ jobs:
           if [ "$age" -lt 1200 ]; then laptop=true; else laptop=false; fi
           echo "laptop_on=$laptop" >> "$GITHUB_OUTPUT"
           if [ "$laptop" = true ] && [ "${{ inputs.force }}" != "true" ]; then echo "on=true" >> "$GITHUB_OUTPUT"; else echo "on=false" >> "$GITHUB_OUTPUT"; fi
+
+      # the laptop is on: stand by, then hand over to the next run, so a copy is always ready to take over
+      # within ~30 min of the laptop going off (GitHub's "*/15" schedule alone fired about once a day)
+      - name: Stand by while the laptop runs the bot
+        if: steps.laptop.outputs.on == 'true'
+        run: sleep 720
 
       - uses: actions/checkout@v4
 
@@ -110,6 +117,18 @@ jobs:
         with:
           path: data/pricebot.db
           key: pricebot-db-${{ github.run_id }}
+
+      - name: Start the next run
+        if: always() && inputs.force != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # one waiting run is enough: skip when another run is already queued or running
+          others=$(gh run list --workflow bot.yml --limit 20 --json databaseId,status \
+            --jq "[.[] | select(.databaseId != ${{ github.run_id }}) | select(.status == \"queued\" or .status == \"in_progress\" or .status == \"waiting\" or .status == \"pending\")] | length")
+          echo "other active runs: ${others:-?}"
+          if [ "${others:-0}" = "0" ]; then gh workflow run bot.yml --ref "${{ github.ref_name }}"; fi
 
       # GitHub pauses scheduled workflows in repos with no commits for 60 days
       - name: Keep the schedule alive

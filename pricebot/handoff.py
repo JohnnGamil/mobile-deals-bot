@@ -28,6 +28,7 @@ WORKFLOW = "bot.yml"
 CHECK_STEP = "Is the laptop running the bot?"
 POLL_STEP = "Run the bot once"          # the only step that asks Telegram for messages
 QUIET_STEP = "Crawl only (the laptop answers Telegram)"
+STANDBY_STEP = "Stand by while the laptop runs the bot"   # saw the laptop on at its start: never polls
 _WIN_GH = r"C:\Program Files\GitHub CLI\gh.exe"
 
 
@@ -67,6 +68,9 @@ def run_is_answering(jobs: list[dict]) -> bool:
         check, poll = steps.get(CHECK_STEP), steps.get(POLL_STEP)
         if not check or check.get("status") != "completed":
             return True                           # still deciding whether the laptop is on
+        standby = steps.get(STANDBY_STEP)
+        if standby and standby.get("conclusion") != "skipped" and standby.get("status") in ("in_progress", "completed"):
+            continue                              # it saw the laptop on: it only waits, then starts the next run
         if poll is None:
             if job.get("status") != "completed" and QUIET_STEP not in steps:
                 return True                       # steps not listed yet: can't tell, so wait
@@ -91,6 +95,36 @@ async def cloud_is_answering() -> bool | None:
     except Exception as e:
         log.info("handoff: can't ask GitHub about cloud runs (%s)", e)
         return None
+
+
+_chain_checked = [0.0]
+
+
+async def keep_cloud_chain() -> None:
+    """Each cloud run starts the next one (GitHub's own 15-minute schedule fired about once a day). If that chain
+    broke, start it again, so a cloud copy is always there to take over when the laptop goes off.
+    Checked at most every 20 minutes."""
+    import time
+    if not enabled() or time.time() - _chain_checked[0] < 20 * 60:
+        return
+    _chain_checked[0] = time.time()
+    repo = os.getenv("SYNC_REPO", "")
+    try:
+        active = 0
+        for status in ("queued", "in_progress", "waiting"):
+            data = await _gh(f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?status={status}&per_page=5")
+            active += (data or {}).get("total_count", 0)
+        if active:
+            return
+        flags = 0x08000000 if os.name == "nt" else 0
+        proc = await asyncio.create_subprocess_exec(
+            gh_path(), "workflow", "run", WORKFLOW, "-R", repo, "--ref", "main",
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE, creationflags=flags)
+        _, err = await asyncio.wait_for(proc.communicate(), 60)
+        log.info("handoff: no cloud run waiting, started one (%s)", "ok" if proc.returncode == 0
+                 else err.decode("utf-8", "replace").strip()[:120])
+    except Exception as e:
+        log.info("handoff: can't check the cloud runs (%s)", e)
 
 
 async def heartbeat() -> None:
