@@ -249,6 +249,19 @@ class PriceBot:
             BotCommand("pause", "وقف التنبيهات"),
             BotCommand("resume", "شغّل التنبيهات"),
         ])
+        await self.set_app_button(app.bot)
+
+    async def set_app_button(self, bot) -> None:
+        """The button next to the message box opens the Mini App, so nobody has to know about /app."""
+        from telegram import MenuButtonCommands, MenuButtonWebApp
+        url = self.cfg.webapp_url
+        try:
+            if url.startswith("https://"):
+                await bot.set_chat_menu_button(menu_button=MenuButtonWebApp("📱 الأسعار", WebAppInfo(url=url)))
+            else:
+                await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+        except Exception as e:
+            log.info("menu button not set: %s", e)
 
     # ---------- @bot search from any chat ----------
     async def on_inline(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
@@ -414,7 +427,7 @@ class PriceBot:
         import asyncio
         import os
         from . import webpublish
-        if not webpublish.enabled() or os.getenv("RUNNER") == "cloud" or not webpublish.due(self.db):
+        if not webpublish.enabled() or not webpublish.due(self.db):   # laptop or cloud: whoever crawled
             return
         try:
             if await asyncio.to_thread(webpublish.publish, self.cfg.webapp_dir):

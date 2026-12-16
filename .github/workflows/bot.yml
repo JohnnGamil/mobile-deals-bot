@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: write            # the shared database (data branch) and the keep-alive commit
+  pages: write               # rebuild the Mini App page after its prices are published
 
 concurrency:
   group: price-bot           # never two runs at once: they would share one Telegram bot
@@ -64,6 +65,9 @@ jobs:
           POLL_SECONDS: ${{ inputs.force && '20' || '180' }}
           RUNNER: cloud
           LAPTOP_ON: "false"
+          # the Mini App: publish its prices (gh-pages) while the laptop is off, and the /app button
+          WEBAPP_PUBLISH: "1"
+          WEBAPP_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
           OWNER_CHAT_ID: ${{ vars.OWNER_CHAT_ID }}
           PYTHONIOENCODING: utf-8
           STORE_BUDGET: ${{ inputs.force && '120' || '200' }}   # Jumia gets twice this

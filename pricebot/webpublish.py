@@ -49,7 +49,21 @@ def publish(src: str = "webapp") -> bool:
         log.warning("webapp publish failed: %s", (r.stderr or "").strip()[:300])
         return False
     sync._git(work, "gc", "-q", "--prune=now", check=False)
+    _request_build()
     return True
+
+
+def _request_build() -> None:
+    """A push made with the Actions token may not rebuild the page by itself: ask GitHub for a build."""
+    token, repo = os.getenv("SYNC_TOKEN", ""), os.getenv("SYNC_REPO", "")
+    if not (token and repo):
+        return
+    try:
+        import httpx
+        httpx.post(f"https://api.github.com/repos/{repo}/pages/builds", timeout=30,
+                   headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+    except Exception as e:
+        log.info("pages build request failed: %s", e)
 
 
 def due(db) -> bool:
