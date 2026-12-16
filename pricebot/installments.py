@@ -150,12 +150,30 @@ def _months_word(n: int) -> str:
 COMMON = (3, 6, 9, 12, 18, 24, 30, 36)
 
 
-def line(plan, price: float, short: bool = False, where: str | None = None) -> str:
+BANKS = ("CIB", "بنك مصر", "البنك الأهلي", "الإمارات دبي الوطني", "QNB", "أبوظبي التجاري")
+
+
+def bank_months(plan, bank: str | None) -> int | None:
+    """The longest 0% length the user's own bank card gets on this plan, when we know it."""
+    if not plan or not bank:
+        return None
+    per = dict(providers_of(plan))
+    if bank in per:
+        return per[bank]
+    if bank in str(plan[0]).split("، "):
+        return int(plan[1])
+    return None
+
+
+def line(plan, price: float, short: bool = False, where: str | None = None, bank: str | None = None) -> str:
     """Short: '💳 لحد 24 شهر بدون فوايد (2,125/شهر)'.
     Full: the longest plan first, then the monthly amount of every other length on offer."""
     name, months = plan[0], plan[1]
     opts = options_of(plan)
+    mine = bank_months(plan, bank)
     if short:
+        if mine:
+            return f"💳 بكارتك {bank} لحد {_months_word(mine)} بدون فوايد ({price / mine:,.0f}/شهر)"
         return f"💳 لحد {_months_word(months)} بدون فوايد ({price / months:,.0f}/شهر)"
     place = f" في {where}" if where else ""
     text = (f"💳 تقسيط بدون فوايد ولا مصاريف لحد <b>{_months_word(months)}</b>{place} ({name}): "
@@ -164,6 +182,10 @@ def line(plan, price: float, short: bool = False, where: str | None = None) -> s
     per = providers_of(plan)
     if per:
         text += "\n    لحد كام شهر حسب البنك: " + " · ".join(f"{n} {m}" for n, m in per[:5])
+    if mine:
+        text += f"\n    🏦 بكارتك {bank}: لحد <b>{_months_word(mine)}</b> = <b>{price / mine:,.0f} ج.م</b> في الشهر"
+    elif bank and per:
+        text += f"\n    🏦 {bank} مش من البنوك اللي عليها العرض ده"
     if others:
         text += "\n    المدد المتاحة: " + " · ".join(f"{_months_word(m)} = {price / m:,.0f}" for m in others + [months])
     return text

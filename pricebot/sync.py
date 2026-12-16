@@ -126,6 +126,7 @@ MERGE_SQL = [
               paused=(SELECT paused FROM r.users ru WHERE ru.chat_id=users.chat_id),
               scope=(SELECT scope FROM r.users ru WHERE ru.chat_id=users.chat_id),
               night=(SELECT night FROM r.users ru WHERE ru.chat_id=users.chat_id),
+              bank=(SELECT bank FROM r.users ru WHERE ru.chat_id=users.chat_id),
               changed=(SELECT changed FROM r.users ru WHERE ru.chat_id=users.chat_id)
        WHERE EXISTS (SELECT 1 FROM r.users ru WHERE ru.chat_id=users.chat_id
                      AND COALESCE(ru.changed, 0) > COALESCE(users.changed, 0))""",

@@ -176,7 +176,7 @@ def _median(values: list[float]) -> float:
 
 
 def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8, verdict: str | None = None,
-               plan_of=None, installments_only: bool = False) -> str:
+               plan_of=None, installments_only: bool = False, bank: str | None = None) -> str:
     """Answer to "how much is X": cheapest now, average, lowest ever, per store, the cheapest offers."""
     prices = [r["last_price"] for r in rows]
     stores = {}
@@ -207,8 +207,10 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8, ver
     planned = [(r, plan_of(r)) for r in rows[:300]]
     planned = [(r, p) for r, p in planned if p]
     if planned:
-        r, p = min(planned, key=lambda x: (x[0]["last_price"] / x[1][1], x[0]["last_price"]))
-        first, _, more = installments.line(p, r["last_price"], where=STORE_LABELS.get(r["store"], r["store"])).partition("\n")
+        r, p = min(planned, key=lambda x: (x[0]["last_price"] / (installments.bank_months(x[1], bank) or x[1][1]),
+                                           x[0]["last_price"]))
+        first, _, more = installments.line(p, r["last_price"], where=STORE_LABELS.get(r["store"], r["store"]),
+                                           bank=bank).partition("\n")
         lines.append(f'{first} — <a href="{html.escape(r["url"])}">{egp(r["last_price"])} إجمالي</a>، يعني نفس سعر الكاش')
         if more:
             lines.append(more)
@@ -225,7 +227,7 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8, ver
         was = f" <s>{egp(r['last_list_price'])}</s>" if r["last_list_price"] and r["last_list_price"] > r["last_price"] else ""
         tax = {"unpaid": " · 🧾❌ مش مدفوع الضريبة", "paid": " · 🧾✅ مدفوع الضريبة"}.get(r["tax"] or "", "")
         p = plan_of(r)
-        inst = f" · {installments.line(p, r['last_price'], short=True)}" if p else ""
+        inst = f" · {installments.line(p, r['last_price'], short=True, bank=bank)}" if p else ""
         lines.append(f'{n}. <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 70))}</a>\n'
                      f'    <b>{egp(r["last_price"])}</b>{was} · {STORE_LABELS.get(r["store"], r["store"])}{tax}{inst}')
     if len(rows) > 60:
@@ -335,6 +337,7 @@ HELP = """أهلاً بيك في بوت العروض 🛒
 🆕 /new ← موبايلات جديدة نزلت السوق (وبيوصلك تنبيه أول ما واحد ينزل)
 💳 اكتب <code>A57 تقسيط</code> ← بس العروض اللي ليها تقسيط بدون فوايد ولا مصاريف (أورنج، فودافون، موبايلاتي، 2B، دريم 2000)، ومكتوب جنب كل سعر لحد كام شهر من غير فوايد والقسط الشهري، والمدد التانية المتاحة
 🌙 /night ← التنبيهات بالليل (من 12 لـ 8 الصبح) بتستنى وتوصلك في رسالة واحدة الصبح، أو خليها فورًا
+🏦 /bank ← اختار بنك كارتك، وأقولك جنب كل عرض تقسيط بكارتك لحد كام شهر بدون فوايد
 🔍 في أي شات اكتب <code>@MobileDealsEG_bot A26</code> وابعت السعر لصاحبك
 🔔 ابعت لينك منتج خلصان وهقولك أول ما يرجع
 🎟️ /coupons ← أكواد الخصم الشغالة (مترتبة من الأكبر)

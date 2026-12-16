@@ -20,6 +20,7 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, Con
 
 from .config import Config
 from .verify import product_key
+from . import installments
 from .db import ALL_STORES, DB
 from .deals import DAY, DealInfo
 from .catalog import short_title, SECTION_NAMES, find_section, normalize_brand
@@ -103,6 +104,7 @@ class PriceBot:
         a.add_handler(CommandHandler("week", self.cmd_week))
         a.add_handler(CommandHandler("new", self.cmd_new))
         a.add_handler(CommandHandler("night", self.cmd_night))
+        a.add_handler(CommandHandler("bank", self.cmd_bank))
         a.add_handler(CommandHandler("compare", self.cmd_compare))
         a.add_handler(CommandHandler("coupons", self.cmd_coupons))
         a.add_handler(CommandHandler("status", self.cmd_status))
@@ -221,6 +223,7 @@ class PriceBot:
             BotCommand("week", "ملخص الأسبوع: أكبر تخفيضات حقيقية واللي غلي"),
             BotCommand("new", "موبايلات جديدة نزلت السوق"),
             BotCommand("night", "التنبيهات بالليل: تستنى للصبح ولا فورًا"),
+            BotCommand("bank", "بنكك: عشان أقولك تقسط بكارتك لحد كام شهر بدون فوايد"),
             BotCommand("compare", "قارن حاجتين: /compare S26 FE و A57"),
             BotCommand("watch", "تابعلي منتج: /watch ثلاجة توشيبا 15000"),
             BotCommand("list", "اللي بتتابعه"),
@@ -468,6 +471,19 @@ class PriceBot:
         on = 1 if on is None else on
         return Kb([[Btn(("✅ " if on else "") + "🌙 استنى للصبح (من 12 بالليل لـ 8)", callback_data="nt:1")],
                    [Btn(("✅ " if not on else "") + "⚡ ابعت فورًا حتى بالليل", callback_data="nt:0")]])
+
+    def bank_kb(self, chat: int) -> Kb:
+        mine = self.db.ensure_user(chat)["bank"]
+        rows = [[Btn(("✅ " if mine == b else "") + "🏦 " + b, callback_data=f"bk:{i}")]
+                for i, b in enumerate(installments.BANKS)]
+        rows.append([Btn(("✅ " if not mine else "") + "مش فارق / معنديش كارت", callback_data="bk:-")])
+        return Kb(rows)
+
+    async def cmd_bank(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
+        await u.message.reply_text(
+            "🏦 كارت الائتمان بتاعك من أنهي بنك؟\n"
+            "هقولك جنب كل عرض تقسيط بدون فوايد: بكارتك تقسط لحد كام شهر وقسطك كام.",
+            reply_markup=self.bank_kb(u.effective_chat.id))
 
     async def cmd_night(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         await u.message.reply_text("التنبيهات اللي بتظهر بالليل تعمل فيها إيه؟", reply_markup=self.night_kb(u.effective_chat.id))
@@ -855,7 +871,7 @@ class PriceBot:
                  [Btn(f"🛒 أرخص واحد ({STORE_LABELS.get(rows[0]['store'], rows[0]['store'])})", url=rows[0]["url"])]])
         verdict = self.db.price_verdict(self.db.model_keys(rows[0]), rows[0]["last_price"])
         text = price_text(query, rows, stats, stats30, verdict=verdict, plan_of=self.db.installment,
-                          installments_only=inst_only)
+                          installments_only=inst_only, bank=user["bank"])
         sized = next((r for r in rows[:10] if (r["model_key"] or "").count("|") >= 2
                       and (r["model_key"] or "").split("|")[2] not in ("", "0")), None)
         base = lambda r: "|".join((r["model_key"] or r["key"]).split("|")[:2])
@@ -1011,6 +1027,13 @@ class PriceBot:
                 return
             words, rows = self._add_keyword(chat, query, None)
             await q.answer("✅ هبعتلك كل ما أرخص واحدة ترخص")
+        elif action == "bk":
+            self.db.ensure_user(chat)
+            bank = None if arg == "-" or not arg.isdigit() or int(arg) >= len(installments.BANKS) \
+                else installments.BANKS[int(arg)]
+            self.db.set_user(chat, bank=bank)
+            await q.answer(f"تمام ✅ {bank}" if bank else "تمام ✅")
+            await q.edit_message_reply_markup(self.bank_kb(chat))
         elif action == "nt":
             self.db.ensure_user(chat)
             self.db.set_user(chat, night=int(arg))

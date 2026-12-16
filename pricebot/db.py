@@ -113,6 +113,8 @@ class DB:
         if "night" not in ucols:      # 1: alerts between midnight and 8 AM wait for the morning
             self.con.execute("ALTER TABLE users ADD COLUMN night INTEGER DEFAULT 1")
         self.con.execute("CREATE TABLE IF NOT EXISTS held (chat_id INTEGER, key TEXT, price REAL, reason TEXT, ts INTEGER)")
+        if "bank" not in ucols:       # the user's bank card, for installment lengths
+            self.con.execute("ALTER TABLE users ADD COLUMN bank TEXT")
         if "changed" not in ucols:
             self.con.execute("ALTER TABLE users ADD COLUMN changed INTEGER DEFAULT 0")  # settings changed at
         # stores added later are switched on for everyone who had the original three
@@ -668,7 +670,7 @@ class DB:
 
     def set_user(self, chat_id: int, **fields) -> None:
         for k, v in fields.items():
-            assert k in {"stores", "min_drop", "paused", "scope", "night"}
+            assert k in {"stores", "min_drop", "paused", "scope", "night", "bank"}
             self.con.execute(f"UPDATE users SET {k}=?, changed=? WHERE chat_id=?", (v, int(time.time()), chat_id))
         self.con.commit()
 

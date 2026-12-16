@@ -1091,6 +1091,21 @@ def test_vodafone_checked_plans():
     assert zero_plans(table, 50999) == [("بنك مصر", 18, 1500.0)]   # 24 months has 21.5% fees, NBE has interest
 
 
+def test_my_bank_installments():
+    from pricebot import installments as I
+    vf = I.best([("بنك مصر", 18), ("CIB", 18), ("الإمارات دبي الوطني", 24)])
+    assert I.bank_months(vf, "CIB") == 18 and I.bank_months(vf, "QNB") is None and I.bank_months(vf, None) is None
+    assert I.bank_months(("بنك مصر", 12, (6, 12), ()), "بنك مصر") == 12
+    assert I.line(vf, 51000, short=True, bank="CIB") == "💳 بكارتك CIB لحد 18 شهر بدون فوايد (2,833/شهر)"
+    assert "🏦 بكارتك CIB: لحد <b>18 شهر</b> = <b>2,833 ج.م</b>" in I.line(vf, 51000, bank="CIB")
+    assert "QNB مش من البنوك" in I.line(vf, 51000, bank="QNB")
+    assert "🏦" not in I.line(vf, 51000)
+    db = DB(":memory:")
+    db.ensure_user(5)
+    db.set_user(5, bank="CIB")
+    assert db.user(5)["bank"] == "CIB"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
