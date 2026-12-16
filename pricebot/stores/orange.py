@@ -11,6 +11,7 @@ The listing's installment counts as interest free only when monthly x months is 
 from __future__ import annotations
 
 import json
+import time
 from urllib.parse import quote
 
 from .. import installments
@@ -32,15 +33,37 @@ def _amount(node) -> float | None:
     return v or None
 
 
-def _plan(item: dict, price: float) -> tuple[str, int] | None:
+def _plan(item: dict, price: float, lengths=()) -> tuple | None:
+    """The listing's plan (monthly x months) when it adds up to the price; the shorter interest-free lengths the
+    shop offers come with it, e.g. ("أورنج", 24, (6, 12, 18, 24))."""
     inst = item.get("InstallmentPrice") or {}
     try:
         monthly, months = float(inst.get("Price") or 0), int(inst.get("Month") or 0)
     except (TypeError, ValueError):
         return None
     if monthly and months and installments.adds_up(monthly, months, price):
-        return ("أورنج", months)
+        return ("أورنج", months, tuple(sorted({m for m in lengths if m <= months} | {months})))
     return None
+
+
+def zero_lengths(data: dict) -> set[int]:
+    """Installments/GetProductDetailsInstallments: every length some provider offers with 0 fees and 0 interest."""
+    out = set()
+    for group in (data or {}).values():
+        for prov in group if isinstance(group, list) else []:
+            for d in prov.get("Durations") or []:
+                try:
+                    if float(d.get("AdminFees") or 0) == 0 and float(d.get("Interest") or 0) == 0:
+                        out.add(int(d.get("Months")))
+                except (TypeError, ValueError):
+                    continue
+    return out
+
+
+def product_url(se_name: str, crumbs) -> str:
+    """The shop's working address is /ar/<category>/p/<name> (the bare /ar/<name> is refused by its firewall)."""
+    cat = next((c.get("SeName") for c in crumbs or [] if c.get("SeName") and c.get("SeName") != se_name), None)
+    return f"{SHOP}/ar/{cat}/p/{se_name}" if cat else f"{SHOP}/ar/smart-phones/p/{se_name}"
 
 
 class Orange(Store):
@@ -56,6 +79,19 @@ class Orange(Store):
         self._pages = 19
         self._phone_cursor = 0
         self._read_all = False
+        self._lengths: tuple[float, set[int]] = (0.0, set())
+
+    async def lengths(self) -> set[int]:
+        """The shop's interest-free lengths, read at most every 6 hours."""
+        at, got = self._lengths
+        if time.time() - at > 6 * 3600:
+            try:
+                data = json.loads(await self._get(f"{API}/Installments/GetProductDetailsInstallments"))
+                got = zero_lengths(data.get("Data") or {})
+            except Exception:
+                got = got or set()
+            self._lengths = (time.time(), got)
+        return got
 
     def headers(self) -> dict:
         return {**super().headers(), "Accept": "application/json"}
@@ -81,10 +117,11 @@ class Orange(Store):
         if target == "phones":
             return await self._phones()
         page = int(target.split("|")[1])
+        lengths = await self.lengths()
         data = await self._list(page)
         if data.get("TotalPages"):
             self._pages = max(1, min(40, int(data["TotalPages"])))
-        return [p for p in self.parse_listing(data.get("Products") or []) if p.category != "mobiles"]
+        return [p for p in self.parse_listing(data.get("Products") or [], lengths) if p.category != "mobiles"]
 
     async def _phones(self) -> list[Product]:
         """The phone list (2 pages), then the versions of a share of the phones (all of them on the first run)."""
@@ -96,6 +133,7 @@ class Orange(Store):
                 break
         if not items:
             return []
+        lengths = await self.lengths()
         if not self._read_all:
             self._read_all, share = True, items
         else:
@@ -105,7 +143,7 @@ class Orange(Store):
             self._phone_cursor = start + len(share)
         out = []
         for it in share:
-            plan = _plan(it, _amount(it.get("CashPrice")) or 0)
+            plan = _plan(it, _amount(it.get("CashPrice")) or 0, lengths)
             try:
                 detail = json.loads(await self._get(f"{API}/Products/GetProductDetails?seName={quote(it['SEName'])}"))
             except Exception:
@@ -113,7 +151,7 @@ class Orange(Store):
             out += self.parse_details(detail.get("Data") or {}, plan)
         return out
 
-    def parse_listing(self, items: list[dict]) -> list[Product]:
+    def parse_listing(self, items: list[dict], lengths=()) -> list[Product]:
         out = []
         for it in items:
             price = _amount(it.get("CashPrice"))
@@ -127,10 +165,10 @@ class Orange(Store):
             was = _amount((it.get("CashPrice") or {}).get("OldPrice"))
             images = it.get("Images") or []
             out.append(Product(
-                store=self.name, sku=str(it.get("Id")), title=name, price=price, url=f"{SHOP}/ar/{it['SEName']}",
+                store=self.name, sku=str(it.get("Id")), title=name, price=price, url=product_url(it["SEName"], it.get("Breadcrumb")),
                 list_price=was if was and was > price else None, image=images[0].get("Url") if images else None,
                 brand=guess_brand(name), category=category, in_stock=bool(it.get("IsAvailableForAddToCart", True)),
-                installment=installments.encode(_plan(it, price)),
+                installment=installments.encode(_plan(it, price, lengths)),
             ))
         return out
 
@@ -141,7 +179,7 @@ class Orange(Store):
             return []
         values = {v["Id"]: (a.get("Name") or "", v.get("Name") or "") for a in d.get("Attributes") or []
                   for v in a.get("Values") or []}
-        url = f"{SHOP}/ar/{d['SeName']}"
+        url = product_url(d["SeName"], d.get("Breadcrumb"))
         images = d.get("Images") or []
         image = images[0].get("Url") if images else None
         best: dict[str, Product] = {}

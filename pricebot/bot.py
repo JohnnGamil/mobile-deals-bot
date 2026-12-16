@@ -559,7 +559,8 @@ class PriceBot:
             if s.get("plan"):
                 from . import installments
                 pr, pp = s["plan"]
-                lines.append(f"    {installments.line(pp, pr['last_price'])} في {STORE_LABELS.get(pr['store'], pr['store'])}")
+                lines.append("    " + installments.line(pp, pr['last_price'], where=STORE_LABELS.get(pr['store'], pr['store']))
+                             .replace("\n", "\n    "))
             lines.append("")
         a, b = (s["row"]["last_price"] for s in sides)
         if abs(a - b) < 1:

@@ -994,20 +994,26 @@ def test_interest_free_installments():
       {"months":24,"deposit":"0%","fees":"0%","interest":null,"monthly":"2900"}]},
       {"name":"valu","plans":[{"months":6,"deposit":"0%","fees":"5%","interest":"0%","monthly":"8833"}]}]}</script>"""
     assert I.twob_plans(page, 52999) == [("فرصة", 12)]          # 24 months costs more, valU has a 5% fee
-    assert I.best([("فرصة", 12), ("CIB", 12), ("فرصة", 6)]) == ("فرصة، CIB", 12)
-    assert I.mobilaty_plan("تقسيط بنك مصر (0% رسوم شراء، 0% فوائد) — 6 شهور, تقسيط بنك مصر (0% رسوم شراء، 0% فوائد) — 12 شهر") == ("بنك مصر", 12)
+    assert I.best([("فرصة", 12), ("CIB", 12), ("فرصة", 6)]) == ("فرصة، CIB", 12, (6, 12))
+    assert I.mobilaty_plan("تقسيط بنك مصر (0% رسوم شراء، 0% فوائد) — 6 شهور, تقسيط بنك مصر (0% رسوم شراء، 0% فوائد) — 12 شهر") == ("بنك مصر", 12, (6, 12))
+    assert I.decode(I.encode(("أورنج", 24, (6, 12, 18, 24)))) == ("أورنج", 24, (6, 12, 18, 24))
+    assert I.decode("بنك مصر|12") == ("بنك مصر", 12, (12,))            # plans saved before the lengths list
+    full = I.line(("أورنج", 24, (6, 12, 15, 18, 24)), 48000, where="Orange")
+    assert "لحد <b>24 شهر</b> في Orange" in full and "6 شهور = 8,000" in full and "15 شهر" not in full
+    assert I.line(("فودافون", 12), 51000, short=True) == "💳 لحد 12 شهر بدون فوايد (4,250/شهر)"
     db = DB(":memory:")
     p = _prod("mobilaty", "m1", "Samsung Galaxy A57 256GB", 30000, category="mobiles")
-    p.installment = I.encode(("بنك مصر", 12))
+    p.installment = I.encode(("بنك مصر", 12, (6, 12)))
     db.record(p)
     db.record(_prod("twob", "t1", "Samsung Galaxy A57 256GB", 29000, category="mobiles"))
     db.record(_prod("jumia", "j1", "Samsung Galaxy A57 256GB", 28000, category="mobiles"))
     db.set_store_installment("twob", ("فرصة", 6))
     rows = db.search("A57")
     plans = {r["store"]: db.installment(r) for r in rows}
-    assert plans == {"jumia": None, "twob": ("فرصة", 6), "mobilaty": ("بنك مصر", 12)}
+    assert plans == {"jumia": None, "twob": ("فرصة", 6, (6,)), "mobilaty": ("بنك مصر", 12, (6, 12))}
     text = price_text("A57", rows, {}, {}, plan_of=db.installment)
-    assert "2,500 ج.م</b> × 12 شهر (بنك مصر)" in text           # the lowest monthly payment comes first
+    assert "لحد <b>12 شهر</b> في Mobilaty (بنك مصر): <b>2,500 ج.م</b>" in text   # the lowest monthly payment first
+    assert "6 شهور = 5,000" in text
 
 
 def test_vodafone_phones_first():
@@ -1045,6 +1051,8 @@ def test_orange_store():
                 "InstallmentPrice": {"Price": 30, "Month": 12}, "Breadcrumb": [{"SeName": "accessories"}]}]
     a, b = o.parse_listing(listing)
     assert a.category == "mobiles" and a.list_price == 45950 and a.installment == "أورنج|12"
+    assert o.parse_listing(listing, {6, 12, 24})[0].installment == "أورنج|12|6,12"  # lengths up to the product's own
+    assert a.url == "https://eshop.orange.eg/ar/smart-phones/p/samsung-galaxy-s26-fe"     # the bare /ar/<name> is refused
     assert b.installment is None                                          # 30 x 12 = 360, not 249: it has interest
     detail = {"Id": 1, "Name": "Samsung Galaxy S26 FE", "SeName": "samsung-galaxy-s26-fe",
               "Attributes": [{"Name": "Storage", "Values": [{"Id": 10, "Name": "8/256 GB"}, {"Id": 11, "Name": "8/512 GB"}]},

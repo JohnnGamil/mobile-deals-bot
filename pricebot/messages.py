@@ -208,8 +208,10 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8, ver
     planned = [(r, p) for r, p in planned if p]
     if planned:
         r, p = min(planned, key=lambda x: (x[0]["last_price"] / x[1][1], x[0]["last_price"]))
-        lines.append(f'{installments.line(p, r["last_price"])} في {STORE_LABELS.get(r["store"], r["store"])}'
-                     f' — <a href="{html.escape(r["url"])}">{egp(r["last_price"])} إجمالي</a>، يعني نفس سعر الكاش')
+        first, _, more = installments.line(p, r["last_price"], where=STORE_LABELS.get(r["store"], r["store"])).partition("\n")
+        lines.append(f'{first} — <a href="{html.escape(r["url"])}">{egp(r["last_price"])} إجمالي</a>، يعني نفس سعر الكاش')
+        if more:
+            lines.append(more)
     lines += ["", "<b>أرخص العروض:</b>"]
     shown, seen = [], set()
     for r in rows:                       # one line per offer, not one per colour of it
@@ -331,7 +333,7 @@ HELP = """أهلاً بيك في بوت العروض 🛒
 ⚖️ <code>قارن S26 FE و A57</code> ← مقارنة جنب بعض
 📅 /week ← ملخص الأسبوع: أكبر تخفيضات حقيقية واللي غلي (وبيوصلك كل جمعة)
 🆕 /new ← موبايلات جديدة نزلت السوق (وبيوصلك تنبيه أول ما واحد ينزل)
-💳 اكتب <code>A57 تقسيط</code> ← بس العروض اللي ليها تقسيط بدون فوايد ولا مصاريف (أورنج، فودافون، موبايلاتي، 2B، دريم 2000)، والقسط الشهري مكتوب جنب كل سعر
+💳 اكتب <code>A57 تقسيط</code> ← بس العروض اللي ليها تقسيط بدون فوايد ولا مصاريف (أورنج، فودافون، موبايلاتي، 2B، دريم 2000)، ومكتوب جنب كل سعر لحد كام شهر من غير فوايد والقسط الشهري، والمدد التانية المتاحة
 🌙 /night ← التنبيهات بالليل (من 12 لـ 8 الصبح) بتستنى وتوصلك في رسالة واحدة الصبح، أو خليها فورًا
 🔍 في أي شات اكتب <code>@MobileDealsEG_bot A26</code> وابعت السعر لصاحبك
 🔔 ابعت لينك منتج خلصان وهقولك أول ما يرجع

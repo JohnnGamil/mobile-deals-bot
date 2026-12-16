@@ -72,10 +72,10 @@ def dream_plans(html: str) -> list[tuple[str, int]]:
 _MOBILATY = re.compile(r"تقسيط\s+([^,(]+?)\s*\(0%\s*رسوم شراء،\s*0%\s*فوائد\)\s*—\s*(\d+)\s*شه")
 
 
-def mobilaty_plan(text: str) -> tuple[str, int] | None:
-    """The longest 'تقسيط <bank> (0% رسوم شراء، 0% فوائد) — N شهر' a Mobilaty product lists."""
+def mobilaty_plan(text: str) -> tuple | None:
+    """The 'تقسيط <bank> (0% رسوم شراء، 0% فوائد) — N شهر' plans a Mobilaty product lists: the longest, with every length."""
     found = [(m.group(1).strip(), int(m.group(2))) for m in _MOBILATY.finditer(text or "")]
-    return max(found, key=lambda x: x[1]) if found else None
+    return best(found)
 
 
 def months_for(monthly: float, price: float) -> int | None:
@@ -86,30 +86,60 @@ def months_for(monthly: float, price: float) -> int | None:
     return None
 
 
-def best(plans) -> tuple[str, int] | None:
-    """The longest plan; when several providers give it, their names together ("فرصة، CIB")."""
+def best(plans) -> tuple | None:
+    """(providers of the longest plan, its months, every interest-free length on offer), e.g. ("فرصة، CIB", 12, (6, 9, 12))."""
     plans = [p for p in plans or [] if p and p[1]]
     if not plans:
         return None
     months = max(p[1] for p in plans)
     names = list(dict.fromkeys(p[0] for p in plans if p[1] == months))
-    return ("، ".join(names[:3]), months)
+    options = sorted({int(m) for p in plans for m in (p[2] if len(p) > 2 and p[2] else (p[1],))})
+    return ("، ".join(names[:3]), months, tuple(options))
 
 
-def encode(plan: tuple[str, int] | None) -> str | None:
-    return f"{plan[0]}|{plan[1]}" if plan else None
+def options_of(plan) -> tuple:
+    return tuple(plan[2]) if plan and len(plan) > 2 and plan[2] else ((plan[1],) if plan else ())
 
 
-def decode(value: str | None) -> tuple[str, int] | None:
+def encode(plan) -> str | None:
+    if not plan:
+        return None
+    opts = options_of(plan)
+    return f"{plan[0]}|{plan[1]}" + (f"|{','.join(map(str, opts))}" if len(opts) > 1 else "")
+
+
+def decode(value: str | None) -> tuple | None:
+    """'بنك مصر|12' or 'بنك مصر|12|3,6,9,12' -> ('بنك مصر', 12, (3, 6, 9, 12))."""
     if not value or "|" not in value:
         return None
-    name, _, months = value.rpartition("|")
-    return (name, int(months)) if months.isdigit() else None
+    parts = value.split("|")
+    if len(parts) >= 3 and re.fullmatch(r"[\d,]+", parts[-1]) and parts[-2].isdigit():
+        name, months, opts = "|".join(parts[:-2]), int(parts[-2]), tuple(int(x) for x in parts[-1].split(",") if x)
+    elif parts[-1].isdigit():
+        name, months, opts = "|".join(parts[:-1]), int(parts[-1]), (int(parts[-1]),)
+    else:
+        return None
+    return (name, months, opts)
 
 
-def line(plan: tuple[str, int], price: float, short: bool = False) -> str:
-    name, months = plan
-    monthly = price / months
+def _months_word(n: int) -> str:
+    return f"{n} شهور" if 3 <= n <= 10 else f"{n} شهر"
+
+
+COMMON = (3, 6, 9, 12, 18, 24, 30, 36)
+
+
+def line(plan, price: float, short: bool = False, where: str | None = None) -> str:
+    """Short: '💳 لحد 24 شهر بدون فوايد (2,125/شهر)'.
+    Full: the longest plan first, then the monthly amount of every other length on offer."""
+    name, months = plan[0], plan[1]
+    opts = options_of(plan)
     if short:
-        return f"💳 {monthly:,.0f}×{months} بدون فوايد"
-    return f"💳 تقسيط بدون فوايد ولا مصاريف: <b>{monthly:,.0f} ج.م</b> × {months} شهر ({name})"
+        return f"💳 لحد {months} شهر بدون فوايد ({price / months:,.0f}/شهر)"
+    place = f" في {where}" if where else ""
+    text = (f"💳 تقسيط بدون فوايد ولا مصاريف لحد <b>{_months_word(months)}</b>{place} ({name}): "
+            f"<b>{price / months:,.0f} ج.م</b> في الشهر")
+    others = [m for m in opts if m != months and m in COMMON][-4:]
+    if others:
+        text += "\n    المدد المتاحة: " + " · ".join(f"{_months_word(m)} = {price / m:,.0f}" for m in others + [months])
+    return text
