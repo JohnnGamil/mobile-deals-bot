@@ -208,3 +208,18 @@ def write_search(db, folder: str) -> dict:
     os.replace(tmp, final)
     shutil.rmtree(old, ignore_errors=True)
     return meta
+
+
+def todays_drops(models: list[dict]) -> list[dict]:
+    """Phones whose cheapest store cut its own price since yesterday (a cheaper store showing up is no drop):
+    at least 100 EGP and 2%, under 50% (more is a listing error). Biggest cut first. Same rule as the app's tab."""
+    out = []
+    for m in models:
+        o = m["o"][0]
+        before = o.get("y")
+        if not before:
+            continue
+        d = before - o["p"]
+        if d >= 100 and 0.02 <= d / before < 0.5:
+            out.append({"t": m["t"], "s": o["s"], "u": o["u"], "now": o["p"], "before": before, "pct": d / before * 100})
+    return sorted(out, key=lambda x: -x["pct"])

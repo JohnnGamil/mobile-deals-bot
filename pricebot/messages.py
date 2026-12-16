@@ -533,3 +533,17 @@ HELP = """أهلاً بيك في بوت العروض 🛒
 ⏸️ /pause و ▶️ /resume ← وقف أو شغّل التنبيهات
 
 🌙 كل يوم الساعة 8 بالليل: ملخص أحسن العروض."""
+
+
+def drops_digest_text(drops: list[dict], limit: int = 6) -> str | None:
+    """📉 the day's real price cuts, for the evening message."""
+    if not drops:
+        return None
+    lines = [f"📉 <b>نزلت النهارده</b> — المتجر الأرخص نزّل سعره هو نفسه عن امبارح ({len(drops)} موبايل):", ""]
+    for x in drops[:limit]:
+        store = STORE_LABELS.get(x["s"], x["s"])
+        lines.append(f"• <a href=\"{html.escape(x['u'], quote=True)}\">{html.escape(short_title(x['t'], 40))}</a>\n"
+                     f"  {x['now']:,.0f} ج.م في {html.escape(store)} <i>(كان {x['before']:,.0f}، −{x['pct']:.0f}%)</i>")
+    if len(drops) > limit:
+        lines.append(f"\nوالباقي في تبويب العروض ← 📉 نزلت النهارده في التطبيق.")
+    return "\n".join(lines)

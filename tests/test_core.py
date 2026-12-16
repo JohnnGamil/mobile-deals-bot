@@ -1765,6 +1765,20 @@ def test_model_key_arabic_titles_without_brand():
     assert "جوال" in "سامسونج جوال جالكسي" and k("samsung", "سامسونج جوال جالكسي اس 25 اف اي 256 جيجا") == "samsung|s25fe|256"
 
 
+def test_todays_drops_for_the_digest():
+    from pricebot import webexport
+    from pricebot.messages import drops_digest_text
+    models = [{"t": "Galaxy A57 8/256", "o": [{"s": "raya", "u": "https://r/a57", "p": 18000, "y": 19000}]},
+              {"t": "Redmi 17 4/256", "o": [{"s": "amazon", "u": "https://a/r17", "p": 10999}]},            # no yesterday price
+              {"t": "Honor X7d", "o": [{"s": "jumia", "u": "https://j/x", "p": 5000, "y": 12000}]},        # -58%: an error
+              {"t": "Oppo A6X", "o": [{"s": "twob", "u": "https://t/o", "p": 9950, "y": 10000}]}]          # -50 EGP: noise
+    drops = webexport.todays_drops(models)
+    assert [d["t"] for d in drops] == ["Galaxy A57 8/256"] and round(drops[0]["pct"]) == 5
+    text = drops_digest_text(drops)
+    assert "18,000" in text and "19,000" in text and "Raya Shop" in text and "https://r/a57" in text
+    assert drops_digest_text([]) is None
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

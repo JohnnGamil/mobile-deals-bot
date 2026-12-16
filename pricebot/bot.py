@@ -755,6 +755,15 @@ class PriceBot:
     async def daily_digest(self, c) -> None:
         from datetime import datetime
         self.db.meta_set("digest_day", datetime.now(ZoneInfo("Africa/Cairo")).strftime("%Y-%m-%d"))
+        drops_text = None
+        try:
+            import asyncio
+            from . import webexport
+            from .messages import drops_digest_text
+            data = await asyncio.to_thread(webexport.build, self.db)
+            drops_text = drops_digest_text(webexport.todays_drops(data["models"]))
+        except Exception:
+            log.exception("today's drops for the digest failed")
         for u in self.db.users():
             try:
                 sections = ["mobiles"] + ([None] if (u["scope"] or "all") == "all" else [])
@@ -764,6 +773,9 @@ class PriceBot:
                         await self.app.bot.send_message(u["chat_id"], ("🌙 ملخص النهارده\n\n" if n == 0 else "") + text,
                                                         parse_mode=ParseMode.HTML, reply_markup=kb,
                                                         disable_web_page_preview=True)
+                if drops_text:
+                    await self.app.bot.send_message(u["chat_id"], drops_text, parse_mode=ParseMode.HTML,
+                                                    disable_web_page_preview=True)
                 longer = self.db.longer_installments(int(time.time()) - 86400)
                 bank = u["bank"] if "bank" in u.keys() else None
                 tiers = self.db.installment_map(bank, u["stores"].split(","), per_tier=1,
