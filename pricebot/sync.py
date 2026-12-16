@@ -49,9 +49,28 @@ def _git(work: Path, *args: str, check: bool = True, capture: bool = False) -> s
                           text=not capture if capture else True)
 
 
+def clear_stale_locks(work: Path, older_than: float = 600) -> list[str]:
+    """A git command killed half way (the bot restarted mid-fetch) leaves e.g. .git/shallow.lock behind, and every
+    later sync fails on it. No git step runs anywhere near 10 minutes (each has a 5-minute limit): such a lock
+    is stale."""
+    import time
+    gone = []
+    git = work / ".git"
+    if git.exists():
+        for lock in list(git.glob("*.lock")) + list(git.glob("refs/**/*.lock")):
+            try:
+                if time.time() - lock.stat().st_mtime > older_than:
+                    lock.unlink()
+                    gone.append(lock.name)
+            except OSError:
+                pass
+    return gone
+
+
 def _workdir() -> Path:
     work = Path(os.getenv("SYNC_DIR", Path(__file__).resolve().parent.parent / ".sync"))
     work.mkdir(parents=True, exist_ok=True)
+    clear_stale_locks(work)
     if not (work / ".git").exists():
         _git(work, "init", "-q")
         _git(work, "config", "user.name", "price-bot")

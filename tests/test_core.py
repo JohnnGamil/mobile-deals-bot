@@ -1644,6 +1644,18 @@ def test_app_drop_is_same_store_only():
     assert all("_k" not in o for o in m["o"])
 
 
+def test_sync_clears_stale_git_locks():
+    import tempfile
+    from pathlib import Path as _P
+    from pricebot.sync import clear_stale_locks
+    with tempfile.TemporaryDirectory() as tmp:
+        g = _P(tmp) / ".git"; g.mkdir()
+        old, new = g / "shallow.lock", g / "index.lock"
+        old.write_text("x"); new.write_text("x")
+        os.utime(old, (time.time() - 3600, time.time() - 3600))
+        assert clear_stale_locks(_P(tmp)) == ["shallow.lock"] and new.exists() and not old.exists()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
