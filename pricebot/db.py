@@ -225,6 +225,10 @@ class DB:
             sql += f" AND store IN ({','.join('?' for _ in stores)})"
             args += stores
         rows = [r for r in self.con.execute(sql, args) if not terms or matches(r["title"], terms)]
+        wanted = self._brand_in(rest_text)
+        if wanted:          # "سامسونج": a Tecno in "Galaxy Black" or an Adidas "Galaxy" shoe is not Samsung
+            from .catalog import normalize_brand
+            rows = [r for r in rows if normalize_brand(r["brand"], r["title"]) in (wanted, None, "")]
         from .query import main_item_pattern
         main_rx = main_item_pattern(words)
         if main_rx:                                # "لابتوب": laptops, not the drives and mice of that section
@@ -271,6 +275,51 @@ class DB:
             cache[base] = prices[len(prices) // 2] if len(prices) >= 3 else None
         median = cache[base]
         return bool(median) and r["last_price"] < median * 0.5
+
+    @staticmethod
+    def _brand_in(text: str) -> str | None:
+        from .catalog import BRANDS, normalize_text
+        t = " " + " ".join(normalize_text(text or "").split()) + " "
+        for brand, names in BRANDS.items():
+            if any(f" {normalize_text(n)} " in t for n in names):
+                return brand
+        return None
+
+    def corrected(self, query: str) -> str | None:
+        """'سامسنج A57' -> 'سامسونج a57': each unknown word swapped for the closest word the stores use.
+        None when nothing needed (or could be) corrected."""
+        import difflib
+        from collections import Counter
+        from .catalog import BRANDS, _TOKEN, normalize_text
+        if time.time() - getattr(self, "_vocab_at", 0) > 3600:
+            counts = Counter()
+            for (norm,) in self.con.execute("SELECT norm FROM products WHERE last_seen>=?",
+                                            (int(time.time()) - 7 * 86400,)):
+                counts.update(t for t in _TOKEN.findall(norm or "") if len(t) >= 3 and not any(c.isdigit() for c in t))
+            vocab = {t: n for t, n in counts.items() if n >= 3}
+            brands = {normalize_text(w) for words in BRANDS.values() for w in words if " " not in w}
+            for b in brands:
+                vocab.setdefault(b, 3)
+            self._vocab, self._brands, self._vocab_at = vocab, brands, time.time()
+        out, changed = [], False
+        for tok in normalize_text(query).split():
+            if len(tok) < 4 or any(c.isdigit() for c in tok) or tok in self._vocab:
+                out.append(tok)
+                continue
+            # closest first; on a tie a brand, then the word the stores use most ("شاومي" over "مشاوي")
+            near = difflib.get_close_matches(tok, list(self._vocab), n=8, cutoff=0.72)
+            scored = []
+            for w in near:
+                ratio = difflib.SequenceMatcher(None, tok, w).ratio()
+                is_brand = w in self._brands
+                if ratio >= 0.8 or (is_brand and ratio >= 0.72):
+                    scored.append((round(ratio, 2), is_brand, self._vocab.get(w, 0), w))
+            if scored:
+                out.append(max(scored)[3])
+                changed = True
+            else:
+                out.append(tok)
+        return " ".join(out) if changed else None
 
     def model_keys(self, row) -> list[str]:
         """Every listing of the same model (any store) when its model is known, else just this one."""

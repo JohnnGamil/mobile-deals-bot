@@ -73,15 +73,27 @@ _BRAND_RE = [(key, re.compile(r"(?<![\w؀-ۿ])(" + "|".join(map(re.escape, words
              for key, words in BRANDS.items()]
 
 
+_WEAK_ALIAS = re.compile(r"galaxy|جالاكسي|جالكسي|جلاكسي", re.I)
+
+
 def normalize_brand(brand: str | None, title: str = "") -> str | None:
     """'سامسونج' / 'Samsung' / a title with Galaxy -> 'samsung'."""
     for i, text in enumerate((brand or "", title or "")):
+        found = []
         for key, rx in _BRAND_RE:
             # in titles "1.5 HP" is an air conditioner's power, not the brand
             if key == "hp" and i == 1 and not re.match(r"\s*(hp|اتش بي|إتش بي)\b", text, re.I):
                 continue
-            if rx.search(text):
-                return key
+            m = rx.search(text)
+            if m:
+                # the name written first wins; "Galaxy" alone is weak: "Tecno ... Galaxy Black" is a Tecno
+                weak = _WEAK_ALIAS.fullmatch(m.group(0).strip()) is not None
+                found.append((weak, m.start(), key))
+        if found:
+            weak, _, key = min(found)
+            if weak and i == 1 and (brand or "").strip():
+                return (brand or "").strip().lower()   # "ADIDAS" + "جالاكسي 7" is an Adidas shoe
+            return key
     b = (brand or "").strip().lower()
     return b or None
 

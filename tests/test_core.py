@@ -636,6 +636,27 @@ def test_budget_watch_tells_when_a_model_comes_into_the_budget():
     assert asyncio.run(sc._scan_budget_watch(k, parse_budget(k["keyword"]), "jumia,btech")) == 0   # once
 
 
+def test_typos_are_corrected_to_words_the_stores_use():
+    db = DB(":memory:")
+    for i, t in enumerate(["شاومي ريدمي 15", "شاومي ريدمي نوت 15", "شاومي بوكو", "مكواة بخار تيفال", "مكواة بخار فيليبس",
+                           "مكواة بخار سوكاني", "مشاوي كهربائية", "سامسونج A57"]):
+        db.record(_prod("jumia", str(i), t, 1000 + i))
+    assert db.corrected("تلفزيون شاوي") == "تلفزيون شاومي"          # the brand, not "مشاوي"
+    assert db.corrected("سامسنج a57") == "سامسونج a57"
+    assert db.corrected("مكوه بخار") == "مكواه بخار"
+    assert db.corrected("شاومي") is None                              # nothing to fix
+    assert db.corrected("A57 256") is None                            # model numbers are never "fixed"
+
+
+def test_galaxy_alone_does_not_make_samsung():
+    from pricebot.catalog import normalize_brand
+    assert normalize_brand("", "Tecno Camon 40 Pro Dual SIM Galaxy Black 12GB RAM 256GB") == "tecno"
+    assert normalize_brand("ADIDAS", "ADIDAS حذاء أديداس جالاكسي 7 للجري") == "adidas"
+    assert normalize_brand("", "Samsung Galaxy A57 5G") == "samsung"
+    assert normalize_brand("", "جالاكسي A57 256 جيجا") == "samsung"
+    assert normalize_brand("Samsung", "Galaxy Buds 3 Pro") == "samsung"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import html
 import logging
 import re
@@ -466,12 +467,19 @@ class PriceBot:
         budget = parse_budget(query)
         if budget.any and budget.words:
             section, models = self.db.budget_search(budget.words, budget.low, budget.high, user["stores"].split(","))
+            fixed_words = None if models or section else self.db.corrected(budget.words)
+            if fixed_words:                          # "سامسنج تحت 20 ألف"
+                section2, models2 = self.db.budget_search(fixed_words, budget.low, budget.high, user["stores"].split(","))
+                if models2 or section2:
+                    section, models = section2, models2
+                    budget = dataclasses.replace(budget, words=fixed_words)
             if models:
                 qid = str(abs(hash(query)) % 10**8)
                 self._queries[qid] = query
                 self.db.meta_set(f"q:{qid}", query)
                 kb = Kb([[Btn("🔔 قولي لما حاجة أقوى تدخل الميزانية", callback_data=f"kb:{qid}")]])
-                await u.message.reply_text(budget_text(budget, section, models), parse_mode=ParseMode.HTML,
+                head = f"🤔 قصدك: <b>{html.escape(fixed_words)}</b>؟\n\n" if fixed_words and budget.words == fixed_words else ""
+                await u.message.reply_text(head + budget_text(budget, section, models), parse_mode=ParseMode.HTML,
                                            reply_markup=kb, disable_web_page_preview=True)
                 return
             if section:
@@ -489,6 +497,17 @@ class PriceBot:
         rows = [r for r in self.db.search(query) if r["store"] in user["stores"].split(",")
                 and (budget.low is None or r["last_price"] >= budget.low)
                 and (budget.high is None or r["last_price"] <= budget.high)]
+        fixed = None
+        if not rows:                                 # a typo? "سامسنج" -> "سامسونج"
+            fixed = self.db.corrected(query)
+            if fixed:
+                rows = [r for r in self.db.search(fixed) if r["store"] in user["stores"].split(",")
+                        and (budget.low is None or r["last_price"] >= budget.low)
+                        and (budget.high is None or r["last_price"] <= budget.high)]
+                if rows:
+                    query = fixed
+                else:
+                    fixed = None
         if not rows and budget.any:
             await u.message.reply_text(
                 f"مش لاقي \"{html.escape(query)}\" في الميزانية دي من اللي البوت شافه في آخر 3 أيام 🤔\n"
@@ -512,7 +531,10 @@ class PriceBot:
         kb = Kb([[Btn("🔔 تابعلي البحث ده", callback_data=f"kw:{qid}")],
                  [Btn(f"🛒 أرخص واحد ({STORE_LABELS.get(rows[0]['store'], rows[0]['store'])})", url=rows[0]["url"])]])
         verdict = self.db.price_verdict(self.db.model_keys(rows[0]), rows[0]["last_price"])
-        await u.message.reply_text(price_text(query, rows, stats, stats30, verdict=verdict), parse_mode=ParseMode.HTML,
+        text = price_text(query, rows, stats, stats30, verdict=verdict)
+        if fixed:
+            text = f"🤔 قصدك: <b>{html.escape(fixed)}</b>؟\n\n" + text
+        await u.message.reply_text(text, parse_mode=ParseMode.HTML,
                                    reply_markup=kb, disable_web_page_preview=True)
 
     async def cmd_price(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
