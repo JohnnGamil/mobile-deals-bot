@@ -45,15 +45,26 @@ class Vodafone(Store):
         return [(p, 1) for p in self._pages]
 
     async def crawl(self, target: str, pages: int) -> list[Product]:
-        p = self.parse_product(await self._get(BASE + target.split("|")[0]), BASE + target.split("|")[0])
-        return [p] if p else []
+        url = BASE + target.split("|")[0]
+        return self.parse_products(await self._get(url), url)
 
     async def fetch(self, url: str) -> Product | None:
         if "?" in url:
             url = url.split("?", 1)[0]   # colour/storage pages are disallowed: read the main page
-        return self.parse_product(await self._get(url), url)
+        found = self.parse_products(await self._get(url), url)
+        return min(found, key=lambda p: p.price) if found else None
 
     def parse_product(self, html: str, url: str) -> Product | None:
+        found = self.parse_products(html, url)
+        return min(found, key=lambda p: p.price) if found else None
+
+    def parse_products(self, html: str, url: str) -> list[Product]:
+        """Every version on the page that is in stock.
+
+        The page's product data lists each version (storage + colour) with its own price
+        (hasVariant), so the versions are read here without opening their own pages.
+        The page title in that data is written for search engines ("ايفون 17 في مصر |
+        السعر والمواصفات"); a version's own name ("iPhone 17 256GB White") is the real one."""
         main = None
         for m in _LD.finditer(html):
             try:
@@ -68,25 +79,50 @@ class Vodafone(Store):
             if main:
                 break
         if not main:
-            return None
-        offer = main["offers"] if isinstance(main["offers"], dict) else (main["offers"] or [{}])[0]
-        if "InStock" not in str(offer.get("availability", "InStock")):
-            return None
-        try:
-            price = float(offer.get("price") or 0)
-        except (TypeError, ValueError):
-            return None
-        if price <= 0:
-            return None
+            return []
         meta = dict(_META.findall(html))
         was = float(meta.get("price", 0) or 0)
-        title = (main.get("name") or "").strip()
         brand_name = (main.get("brand") or {}).get("name") if isinstance(main.get("brand"), dict) else None
+        image = main.get("image") if isinstance(main.get("image"), str) else None
+        page_url = (main.get("url") or url).split("?", 1)[0]
+
+        def make(node: dict, title: str, sku: str, list_price: float | None) -> Product | None:
+            offer = node.get("offers") if isinstance(node.get("offers"), dict) else (node.get("offers") or [{}])[0]
+            if not isinstance(offer, dict) or "InStock" not in str(offer.get("availability", "InStock")):
+                return None
+            try:
+                price = float(offer.get("price") or 0)
+            except (TypeError, ValueError):
+                return None
+            if price <= 0:
+                return None
+            title = clean_title(title)
+            return Product(
+                store=self.name, sku=sku, title=title, price=price, url=page_url,
+                list_price=list_price if list_price and list_price > price else None,
+                image=node.get("image") if isinstance(node.get("image"), str) else image,
+                brand=guess_brand(title) or (brand_name.lower() if brand_name else None),
+                category="mobiles" if looks_like_phone(title, price) else None,
+            )
+
+        out = []
+        for v in main.get("hasVariant") or []:
+            if isinstance(v, dict) and v.get("name"):
+                p = make(v, v["name"], str(v.get("sku") or v.get("@id") or v["name"]), None)
+                if p:
+                    out.append(p)
+        if out:
+            return out
         sku = str(main.get("sku") or main.get("@id") or url.rsplit("/", 1)[-1]).lstrip("#")
-        return Product(
-            store=self.name, sku=sku, title=title, price=price, url=main.get("url") or url,
-            list_price=was if was > price else None,
-            image=main.get("image") if isinstance(main.get("image"), str) else None,
-            brand=guess_brand(title) or (brand_name.lower() if brand_name else None),
-            category="mobiles" if looks_like_phone(title, price) else None,
-        )
+        p = make(main, main.get("name") or "", sku, was)
+        return [p] if p else []
+
+
+_SEO_TAIL = re.compile(r"\s*(?:\||:|-)\s*(?:السعر|سعر|المواصفات|price|specs).*$|\s+في مصر\b.*$", re.I)
+
+
+def clean_title(title: str) -> str:
+    """'ايفون 17 في مصر | السعر والمواصفات والألوان' -> 'ايفون 17'."""
+    t = (title or "").strip()
+    t2 = _SEO_TAIL.sub("", t).strip()
+    return t2 or t

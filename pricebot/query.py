@@ -72,7 +72,7 @@ def parse_budget(text: str) -> Budget:
         low, high = round(v * 0.85), round(v * 1.1)            # "موبايل 15 ألف" means about that
         t = t[:m.start()] + " " + t[m.end():]
     for v in (low, high):
-        if v is not None and v < 50:                            # "تحت 5" is not a budget
+        if v is not None and v < 10:                            # "تحت 5" is not a budget
             return Budget(words=(text or "").strip())
     words = _FILLER.sub(" ", t) if (low is not None or high is not None) else t
     words = re.sub(r"\s+", " ", words).strip(" ،,.-")

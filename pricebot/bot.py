@@ -412,6 +412,13 @@ class PriceBot:
         rows = [r for r in self.db.search(query) if r["store"] in user["stores"].split(",")
                 and (budget.low is None or r["last_price"] >= budget.low)
                 and (budget.high is None or r["last_price"] <= budget.high)]
+        if not rows and budget.any:
+            await u.message.reply_text(
+                f"مش لاقي \"{html.escape(query)}\" في الميزانية دي من اللي البوت شافه في آخر 3 أيام 🤔\n"
+                "جرب توسّع النطاق، أو قوله يتابعلك ويبعتلك أول ما توصل للسعر ده:\n"
+                f"<code>/watch {html.escape(query)} {int(budget.high or budget.low)}</code>",
+                parse_mode=ParseMode.HTML)
+            return
         if not rows:
             await u.message.reply_text(
                 f"مش لاقي \"{html.escape(query)}\" في اللي البوت شافه في آخر 3 أيام 🤔\n"
