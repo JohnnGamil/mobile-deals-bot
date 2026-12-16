@@ -181,6 +181,14 @@ def merge_into(db, other_path: str) -> None:
 
 
 # ---------- exchange ----------
+def _seen(work: Path, sha: str | None = None) -> str:
+    """The shared copy's commit we last pushed or downloaded (no need to download it again)."""
+    f = work / ".git" / "seen-shared"
+    if sha:
+        f.write_text(sha, encoding="utf-8")
+        return sha
+    return f.read_text(encoding="utf-8").strip() if f.exists() else ""
+
 def fetch(merged_at: float) -> tuple[str, dict] | None:
     """Download the shared copy if it is newer than the one we merged last: (temp db path, stamp).
     Touches no database, so it can run in a thread."""
@@ -188,10 +196,20 @@ def fetch(merged_at: float) -> tuple[str, dict] | None:
     if not remote:
         return None
     work = _workdir()
-    r = _git(work, "fetch", "-q", "--depth", "1", remote, BRANCH, check=False)
+    try:
+        # the shared copy is ~18 MB: ask for its commit id first, and download it only if we haven't seen it
+        # (usually the laptop pushed it itself)
+        head = _git(work, "ls-remote", remote, f"refs/heads/{BRANCH}", check=False).stdout.split()
+        if head and head[0] == _seen(work):
+            return None
+        r = _git(work, "fetch", "-q", "--depth", "1", remote, BRANCH, check=False)
+    except subprocess.TimeoutExpired:
+        log.info("sync: GitHub too slow to download the shared copy, trying next time")
+        return None
     if r.returncode != 0:
         log.info("sync: no shared copy yet (%s)", (r.stderr or "").strip()[:200])
         return None
+    _seen(work, _git(work, "rev-parse", "FETCH_HEAD").stdout.strip())
     stamp = json.loads(_git(work, "show", "FETCH_HEAD:stamp.json").stdout or "{}")
     if stamp.get("saved_at", 0) <= merged_at:
         return None                       # already merged that one
@@ -280,7 +298,13 @@ def upload(snap: str, saved_at: float, runner: str) -> bool:
     _git(work, "add", DATA_FILE, "stamp.json")
     tree = _git(work, "write-tree").stdout.strip()
     commit = _git(work, "commit-tree", tree, "-m", f"shared database ({runner})").stdout.strip()
-    r = _git(work, "push", "-q", "-f", remote, f"{commit}:refs/heads/{BRANCH}", check=False)
+    try:
+        r = _git(work, "push", "-q", "-f", remote, f"{commit}:refs/heads/{BRANCH}", check=False)
+    except subprocess.TimeoutExpired:
+        log.warning("sync: GitHub too slow to take the shared copy, trying next time")
+        return False
+    if r.returncode == 0:
+        _seen(work, commit)
     if r.returncode != 0:
         log.warning("sync: push failed: %s", (r.stderr or "").strip()[:300])
         return False

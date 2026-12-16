@@ -1660,6 +1660,30 @@ def test_sync_clears_stale_git_locks():
         assert clear_stale_locks(_P(tmp)) == ["shallow.lock"] and new.exists() and not old.exists()
 
 
+def test_sync_skips_download_of_a_copy_it_has_seen():
+    import tempfile, subprocess as sp
+    from pathlib import Path as _P
+    from pricebot import sync
+    with tempfile.TemporaryDirectory() as tmp:
+        (_P(tmp) / ".git").mkdir()
+        calls = []
+        class R:
+            def __init__(s, out=""): s.stdout, s.stderr, s.returncode = out, "", 0
+        def fake(work, *a, **k):
+            calls.append(a[0])
+            if a[0] == "ls-remote": return R("abc123\trefs/heads/data")
+            raise sp.TimeoutExpired("git", 300)
+        old = (sync._git, sync._workdir, sync._remote)
+        sync._git, sync._workdir, sync._remote = fake, (lambda: _P(tmp)), (lambda: "https://x")
+        try:
+            sync._seen(_P(tmp), "abc123")
+            assert sync.fetch(0) is None and calls == ["ls-remote"]          # already have it: no download
+            sync._seen(_P(tmp), "old")
+            assert sync.fetch(0) is None and calls[-1] == "fetch"           # slow GitHub: no crash
+        finally:
+            sync._git, sync._workdir, sync._remote = old
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
