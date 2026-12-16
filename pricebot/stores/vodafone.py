@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 
 from .. import installments
 from .amazon import guess_brand
@@ -27,6 +28,52 @@ _NOT_PHONE = re.compile(r"case|cover|watch|buds|tab|charger|band|screen|glass|fo
 
 def is_phone_page(path: str) -> bool:
     return bool(_PHONE_PAGE.search(path)) and not _NOT_PHONE.search(path.rsplit("/", 1)[-1])
+
+
+# The installment table the product page opens ("خطط التقسيط"), read from Vodafone on 16/12/2026 (the same at every
+# price; minimum price per plan). Offers end (the 24-month Black Friday one did), so it counts for 7 days only;
+# after that the product page's own monthly amount (12 months) is used until the table is checked again.
+CHECKED_PLANS = [("بنك مصر", 6, 500), ("بنك مصر", 9, 1000), ("بنك مصر", 12, 1000), ("بنك مصر", 18, 1500),
+                 ("CIB", 6, 500), ("CIB", 12, 500), ("CIB", 18, 500),
+                 ("الإمارات دبي الوطني", 6, 1000), ("الإمارات دبي الوطني", 12, 1000),
+                 ("الإمارات دبي الوطني", 18, 1000), ("الإمارات دبي الوطني", 24, 1000)]
+CHECKED_AT = 1797379200          # 16/12/2026
+CHECKED_FOR = 7 * 86400
+SAMPLE_PRICE = 50000
+_PROVIDER = {"misr": "بنك مصر", "banq-misr": "بنك مصر", "cib": "CIB", "nbd": "الإمارات دبي الوطني",
+             "nbe": "البنك الأهلي", "qnb": "QNB", "adcb": "أبوظبي التجاري", "valu": "فاليو", "contact": "كونتكت",
+             "forsa": "فرصة", "souhoola": "سهولة", "halan": "حالًا", "aman": "أمان", "mylo": "مايلو", "sympl": "سيمبل",
+             "premium": "بريميم", "seven": "Seven", "klivvr": "كليفر", "tru": "ترو"}
+
+
+def provider_name(entry: dict) -> str:
+    """Banque Misr comes with no name: its logo (MISR-2.png) and link (installments-info/banq-misr) say it."""
+    raw = (entry.get("bankName") or entry.get("name") or entry.get("partnerName") or "").strip()
+    keys = [raw.lower().replace(" bank", "").strip(), (entry.get("redirectionUrl") or "").rsplit("/", 1)[-1].lower()]
+    logo = (entry.get("logo") or "").split("?", 1)[0].rsplit("/", 1)[-1].lower()
+    keys.append(re.sub(r"[-_.].*$", "", logo))
+    for k in keys:
+        if k in _PROVIDER:
+            return _PROVIDER[k]
+    return raw or "بنك"
+
+
+def zero_plans(data: dict, sample_price: float = SAMPLE_PRICE) -> list[tuple[str, int, float]]:
+    """(provider, months, minimum price) for each plan with 0% interest and 0% fees whose monthly amount
+    times its months is the price asked about."""
+    out = []
+    for group in ("bankInstallments", "installmentPartners"):
+        for entry in (data or {}).get(group) or []:
+            name = provider_name(entry)
+            for p in entry.get("plans") or []:
+                try:
+                    months, amount = int(p.get("months")), float(p.get("installmentAmount") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if (installments._pct_is_zero(p.get("interest")) and installments._pct_is_zero(p.get("fees"))
+                        and amount and installments.adds_up(amount, months, sample_price)):
+                    out.append((name, months, float(p.get("minTransactions") or 0)))
+    return out
 
 
 class Vodafone(Store):
@@ -70,14 +117,25 @@ class Vodafone(Store):
         self._phone_cursor = start + len(share)
         return [(p, 1) for p in share]
 
+    def apply_plans(self, products: list[Product], table=None, now: float | None = None) -> list[Product]:
+        """Each product gets the checked plans its price qualifies for, while the check is recent; otherwise the
+        product page's own monthly amount stays."""
+        if table is None:
+            table = CHECKED_PLANS if (now or time.time()) - CHECKED_AT < CHECKED_FOR else []
+        for p in products:
+            fits = [(name, months) for name, months, least in table if p.price >= least]
+            if fits:
+                p.installment = installments.encode(installments.best(fits))
+        return products
+
     async def crawl(self, target: str, pages: int) -> list[Product]:
         url = BASE + target.split("|")[0]
-        return self.parse_products(await self._get(url), url)
+        return self.apply_plans(self.parse_products(await self._get(url), url))
 
     async def fetch(self, url: str) -> Product | None:
         if "?" in url:
             url = url.split("?", 1)[0]   # colour/storage pages are disallowed: read the main page
-        found = self.parse_products(await self._get(url), url)
+        found = self.apply_plans(self.parse_products(await self._get(url), url))
         return min(found, key=lambda p: p.price) if found else None
 
     def parse_product(self, html: str, url: str) -> Product | None:

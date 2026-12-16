@@ -1069,6 +1069,28 @@ def test_orange_store():
     assert found == {"Samsung Galaxy S26 FE 8/256 GB": (38999, True), "Samsung Galaxy S26 FE 8/512 GB": (50999, True)}
 
 
+def test_vodafone_checked_plans():
+    import json
+    from pricebot import installments as I
+    from pricebot.stores.vodafone import Vodafone, CHECKED_AT, zero_plans, provider_name
+    v = Vodafone(None, "x")
+    p = _prod("vodafone", "1", "Samsung Galaxy S26 FE 512GB", 50999, category="mobiles")
+    p.installment = I.encode(("فودافون", 12))
+    v.apply_plans([p], now=CHECKED_AT + 86400)
+    plan = I.decode(p.installment)
+    assert plan[1] == 24 and dict(plan[3])["CIB"] == 18 and dict(plan[3])["بنك مصر"] == 18
+    old = _prod("vodafone", "2", "Samsung Galaxy S26 FE 512GB", 50999, category="mobiles")
+    old.installment = I.encode(("فودافون", 12))
+    v.apply_plans([old], now=CHECKED_AT + 30 * 86400)          # a month later: back to the product page's 12
+    assert I.decode(old.installment)[1] == 12
+    table = {"bankInstallments": [
+        {"bankName": None, "logo": "https://x/MISR-2.png?c=1", "redirectionUrl": "installments-info/banq-misr",
+         "plans": [{"months": 18, "interest": "0.0%", "fees": "0.0%", "installmentAmount": 2833.28, "minTransactions": 1500},
+                   {"months": 24, "interest": "0.0%", "fees": "21.5%", "installmentAmount": 2124.96}]},
+        {"bankName": "NBE Bank", "plans": [{"months": 12, "interest": "15.0%", "fees": "0.0%", "installmentAmount": 4888}]}]}
+    assert zero_plans(table, 50999) == [("بنك مصر", 18, 1500.0)]   # 24 months has 21.5% fees, NBE has interest
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

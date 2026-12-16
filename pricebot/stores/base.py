@@ -112,12 +112,13 @@ class Store:
     def is_challenge(self, r: httpx.Response) -> bool:
         return False
 
-    async def _get(self, url: str) -> str:
+    async def _get(self, url: str, extra_headers: dict | None = None) -> str:
         if self.blocked:
             raise StoreBlocked(self.label)
         async with self._lock:
             try:
-                r = await self.client.get(url, headers=self.headers(), follow_redirects=True, timeout=30)
+                r = await self.client.get(url, headers={**self.headers(), **(extra_headers or {})},
+                                          follow_redirects=True, timeout=30)
             finally:
                 await asyncio.sleep(random.uniform(self.min_delay, self.max_delay))
         if r.status_code in (403, 429, 503) or self.is_challenge(r):
