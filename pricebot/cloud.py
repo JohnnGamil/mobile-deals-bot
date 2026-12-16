@@ -77,7 +77,9 @@ async def main() -> None:
     cfg = Config()
     if not cfg.bot_token:
         sys.exit("BOT_TOKEN is missing")
+    started = time.time()
     poll_seconds = float(os.getenv("POLL_SECONDS", "180"))
+    script_seconds = float(os.getenv("SCRIPT_SECONDS", "0") or 0)   # 0 = no limit
     # a forced test run while the laptop is on: crawl and sync only. The laptop answers Telegram,
     # sends the alerts and the digest; asking Telegram for messages here would clash with it.
     quiet = os.getenv("LAPTOP_ON") == "true"
@@ -130,11 +132,21 @@ async def main() -> None:
             await bot.daily_digest(None)
             meta_set(bot.db, "digest_day", today.strftime("%Y-%m-%d"))
 
-        if not quiet:
-            n = await pump_updates(bot, poll_seconds)
-            log.info("answered %d messages while polling", n)
-    finally:
+        # save the shared copy now: if anything cuts the run short later, the crawl isn't lost
+        pushed = False
         if sync.enabled() and sync.push_due(bot.db):
+            try:
+                pushed = sync.push(bot.db, "cloud")
+            except Exception:
+                log.exception("sync push failed")   # tried again at the end
+
+        if not quiet:
+            if script_seconds:   # keep 45 s for closing down inside the time GitHub gives the run
+                poll_seconds = max(0.0, min(poll_seconds, started + script_seconds - 45 - time.time()))
+            n = await pump_updates(bot, poll_seconds)
+            log.info("answered %d messages while polling (%.0f s)", n, poll_seconds)
+    finally:
+        if not locals().get("pushed") and sync.enabled() and sync.push_due(bot.db):
             try:
                 sync.push(bot.db, "cloud")
             except Exception:

@@ -20,7 +20,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15        # the bot keeps itself under SCRIPT_SECONDS; this is only a safety net
     steps:
       - name: Is the laptop running the bot?
         id: laptop
@@ -66,7 +66,8 @@ jobs:
           LAPTOP_ON: "false"
           OWNER_CHAT_ID: ${{ vars.OWNER_CHAT_ID }}
           PYTHONIOENCODING: utf-8
-          STORE_BUDGET: ${{ inputs.force && '120' || '300' }}   # Jumia gets twice this
+          STORE_BUDGET: ${{ inputs.force && '120' || '200' }}   # Jumia gets twice this
+          SCRIPT_SECONDS: "660"   # whole run incl. polling, so GitHub never cuts it off
           # one shared database with the laptop, kept on the "data" branch
           SYNC_REPO: ${{ github.repository }}
           SYNC_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -89,7 +90,8 @@ jobs:
           LAPTOP_ON: "true"
           OWNER_CHAT_ID: ${{ vars.OWNER_CHAT_ID }}
           PYTHONIOENCODING: utf-8
-          STORE_BUDGET: ${{ inputs.force && '120' || '300' }}   # Jumia gets twice this
+          STORE_BUDGET: ${{ inputs.force && '120' || '200' }}   # Jumia gets twice this
+          SCRIPT_SECONDS: "660"   # whole run incl. polling, so GitHub never cuts it off
           # one shared database with the laptop, kept on the "data" branch
           SYNC_REPO: ${{ github.repository }}
           SYNC_TOKEN: ${{ secrets.GITHUB_TOKEN }}
