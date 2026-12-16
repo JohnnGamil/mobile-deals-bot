@@ -298,6 +298,25 @@ def budget_text(budget, section: str | None, models: list[dict], limit: int = 10
     return "\n".join(lines)
 
 
+def installment_map_text(tiers, bank: str | None = None) -> str:
+    """/taqseet: the strongest phone you can split at 0% for each monthly amount."""
+    card = f" بكارتك <b>{html.escape(bank)}</b>" if bank else ""
+    lines = [f"🗺️ <b>خريطة التقسيط بدون فوايد</b>{card}",
+             "أقوى موبايل تقدر تقسطه بكل مبلغ في الشهر (من غير ولا جنيه زيادة عن الكاش):", ""]
+    for tier, models in tiers:
+        lines.append(f"💳 <b>لحد {egp(tier)} في الشهر</b>")
+        for m in models:
+            r = m["row"]
+            lines.append(f'   • <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 55))}</a>\n'
+                         f'      {m["monthly"]:,.0f} × {installments._months_word(m["months"])} = {egp(r["last_price"])}'
+                         f' · {STORE_LABELS.get(r["store"], r["store"])}')
+    lines.append("")
+    lines.append("📅 عايز مبلغ معين؟ اكتب: <code>موبايل قسطه 2200 في الشهر</code>")
+    if not bank:
+        lines.append("🏦 اختار بنك كارتك من /bank عشان أحسب على المدة اللي كارتك بياخدها")
+    return "\n".join(lines)
+
+
 def monthly_text(words: str, monthly: float, models: list[dict], plan_of, bank: str | None = None,
                  limit: int = 10) -> str:
     """Answer to "موبايل قسطه 2000 في الشهر": the strongest models whose interest-free plan fits the payment."""
@@ -359,6 +378,7 @@ HELP = """أهلاً بيك في بوت العروض 🛒
 🌙 /night ← التنبيهات بالليل (من 12 لـ 8 الصبح) بتستنى وتوصلك في رسالة واحدة الصبح، أو خليها فورًا
 🏦 /bank ← اختار بنك كارتك، وأقولك جنب كل عرض تقسيط بكارتك لحد كام شهر بدون فوايد
 📅 <code>موبايل قسطه 2000 في الشهر</code> ← أقوى موبايلات تقسطها بدون فوايد بالمبلغ ده في الشهر
+🗺️ /taqseet ← خريطة التقسيط: أقوى موبايل تقسطه بدون فوايد بكل مبلغ في الشهر
 🔍 في أي شات اكتب <code>@MobileDealsEG_bot A26</code> وابعت السعر لصاحبك
 🔔 ابعت لينك منتج خلصان وهقولك أول ما يرجع
 🎟️ /coupons ← أكواد الخصم الشغالة (مترتبة من الأكبر)

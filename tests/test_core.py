@@ -1178,6 +1178,25 @@ def test_monthly_watch():
     assert len(sent) == 1                                # 58000 / 6 months is not 2500 a month on that card
 
 
+def test_installment_map():
+    db = DB(":memory:")
+    for sku, title, price, inst in (("1", "Samsung Galaxy A57 256GB", 36000, "تقسيط أورنج|24|12,24|تقسيط أورنج:24;CIB:24;البنك الأهلي:6"),
+                                    ("2", "Samsung Galaxy S26 256GB", 52000, "تقسيط أورنج|24|12,24|تقسيط أورنج:24;CIB:24"),
+                                    ("3", "Samsung Galaxy A17 128GB", 9000, "بنك مصر|12|6,12"),
+                                    ("4", "Samsung Galaxy S26 Ultra 512GB", 90000, None)):
+        p = _prod("orange", sku, title, price, category="mobiles")
+        p.installment = inst
+        db.record(p)
+    tiers = dict(db.installment_map())
+    assert [m["row"]["title"] for m in tiers[1000]] == ["Samsung Galaxy A17 128GB"]
+    assert [m["row"]["title"] for m in tiers[1500]] == ["Samsung Galaxy A57 256GB"]
+    assert [m["row"]["title"] for m in tiers[2500]] == ["Samsung Galaxy S26 256GB"]
+    cib = dict(db.installment_map("CIB"))
+    assert 1000 not in cib                                # the A17 offer is Banque Misr only... with no bank list
+    nbe = dict(db.installment_map("البنك الأهلي"))
+    assert [m["months"] for m in nbe[7000]] == [6]        # 36000 over 6 months on that card
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

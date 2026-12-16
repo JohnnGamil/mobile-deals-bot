@@ -295,11 +295,11 @@ class DB:
             prices = sorted(r["last_price"] for r in rows)
             floor = prices[len(prices) // 2] * 0.08
             rows = [r for r in rows if r["last_price"] >= floor]
-        rows = [r for r in rows if not self._suspiciously_cheap(r)]
         scored = {}
         if score:            # e.g. the monthly payment: rows without one drop out, the lowest one stands for the model
             scored = {r["key"]: score(r) for r in rows}
             rows = [r for r in rows if scored[r["key"]] is not None]
+        rows = [r for r in rows if not self._suspiciously_cheap(r)]
         rank = (lambda r: (scored[r["key"]], r["last_price"])) if score else (lambda r: r["last_price"])
         models: dict[str, dict] = {}
         for r in rows:
@@ -325,7 +325,13 @@ class DB:
             return None
         if bank and installments.providers_of(plan):
             return installments.bank_months(plan, bank)
-        return installments.bank_months(plan, bank) or plan[1]
+        mine = installments.bank_months(plan, bank)
+        if mine:
+            return mine
+        names = str(plan[0]).split("، ")
+        if bank and all(n in installments.BANKS for n in names):
+            return None              # "بنك مصر" only, and the card is another bank's
+        return plan[1]
 
     def monthly_search(self, words: str, monthly: float, bank: str | None = None, stores: list[str] | None = None
                        ) -> tuple[str, list[dict]]:
@@ -341,6 +347,28 @@ class DB:
         models.sort(key=lambda m: -m["row"]["last_price"])
         return words, models
 
+    TIERS = (1000, 1500, 2000, 2500, 3000, 4000, 5000, 7000)
+
+    def installment_map(self, bank: str | None = None, stores: list[str] | None = None, per_tier: int = 2
+                        ) -> list[tuple[int, list[dict]]]:
+        """/taqseet: for each monthly amount, the strongest phones (dearest) whose 0% payment is above the tier
+        below and within this one. One entry per model, its lowest monthly offer."""
+        def score(r):
+            m = self.card_months(r, bank)
+            return r["last_price"] / m if m else None
+        _, models = self.budget_search("موبايل", None, None, stores, score=score)
+        for m in models:
+            m["months"] = self.card_months(m["row"], bank)
+            m["monthly"] = m["row"]["last_price"] / m["months"]
+        out, low = [], 0
+        for tier in self.TIERS:
+            inside = [m for m in models if low < m["monthly"] <= tier]
+            inside.sort(key=lambda m: -m["row"]["last_price"])
+            if inside:
+                out.append((tier, inside[:per_tier]))
+            low = tier
+        return out
+
     def _suspiciously_cheap(self, r) -> bool:
         """Under half what the same model usually costs (any storage, any store): used, a part, or a wrong listing."""
         from .verify import below_flagship_floor
@@ -349,14 +377,18 @@ class DB:
             return False
         if r["category"] == "mobiles" and below_flagship_floor(mk, r["last_price"]):
             return True
-        base = "|".join(mk.split("|")[:2]) + "|%"
-        cache = self.__dict__.setdefault("_base_median", {})
-        if base not in cache:
-            prices = sorted(p for (p,) in self.con.execute(
-                "SELECT last_price FROM products WHERE model_key LIKE ? AND last_seen>=?",
-                (base, int(time.time()) - 14 * 86400)))
-            cache[base] = prices[len(prices) // 2] if len(prices) >= 3 else None
-        median = cache[base]
+        base = "|".join(mk.split("|")[:2])
+        cache = self.__dict__.get("_base_median")
+        if not cache:            # every model's median in one pass (one query per model took seconds)
+            groups: dict[str, list[float]] = {}
+            for key, price in self.con.execute(
+                    "SELECT model_key, last_price FROM products WHERE model_key IS NOT NULL AND last_seen>=?",
+                    (int(time.time()) - 14 * 86400,)):
+                groups.setdefault("|".join(key.split("|")[:2]), []).append(price)
+            cache = {b: (sorted(v)[len(v) // 2] if len(v) >= 3 else None) for b, v in groups.items()}
+            cache["_"] = None    # filled, even with no models
+            self._base_median = cache
+        median = cache.get(base)
         return bool(median) and r["last_price"] < median * 0.5
 
     @staticmethod
