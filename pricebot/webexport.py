@@ -66,8 +66,21 @@ def build(db, now: int | None = None) -> dict:
     idx = market.index(db, now=now)
     rank = market.store_ranking(db, now=now)
     fakes = market.fake_discounts(db, now=now)
+    stores = {}
+    for name in STORE_LABELS:                      # is each store working, paused, or failing, and since when
+        try:
+            st = json.loads(db.meta_get(f"health:{name}", "") or "{}")
+        except ValueError:
+            st = {}
+        last = st.get("last") or {}
+        if not last:
+            continue
+        paused = float(db.meta_get(f"blocked:{name}", "0") or 0)
+        stores[name] = {"v": last.get("verdict"), "at": last.get("at"), "n": last.get("products", 0),
+                        "ok": st.get("ok_at"), "until": round(paused) if paused > now else None}
     return {
         "at": now,
+        "stores": stores,
         "bot": os.getenv("BOT_USERNAME", "MobileDealsEG_bot"),
         "labels": STORE_LABELS,
         "banks": list(installments.BANKS),

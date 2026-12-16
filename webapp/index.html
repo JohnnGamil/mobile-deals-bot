@@ -131,6 +131,12 @@
   .item .meta { grid-column: 1 / -1; font-size: 12.5px; color: var(--hint); }
   .deal .why { color: var(--real); font-weight: 600; font-size: 13px; }
   .deal .pct { font: 700 13px var(--num); background: var(--real); color: #fff; border-radius: 8px; padding: 2px 7px; direction: ltr; unicode-bidi: isolate; display: inline-block; }
+  .verdict { font-size: 12.5px; font-weight: 600; margin-top: 3px; }
+  .v-low { color: var(--real); } .v-mid { color: var(--brass); } .v-high { color: var(--fake); }
+  .star { border: 0; background: transparent; font-size: 20px; cursor: pointer; padding: 0 2px; line-height: 1; }
+  .since { font-size: 12.5px; font-weight: 600; }
+  .st { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+  .st .w { color: var(--hint); font-size: 12px; grid-column: 1 / -1; }
   .empty { text-align: center; color: var(--hint); padding: 30px 10px; }
   @media (prefers-reduced-motion: no-preference) { .card { transition: transform .12s; } .model:active { transform: scale(.99); } }
 </style>
@@ -284,9 +290,42 @@ function offerRow(o, bank) {
     ${plan ? (w => `<details class="inst"><summary>💳 ${w ? `${monthsWord(w.months)} × ${fmt(o.p / w.months)} بدون فوايد ${esc(w.who)}`
       : `بدون فوايد بكروت تانية، مش ${esc(bank)}`} · مين كمان؟</summary>${planTable(plan, o.p, bank)}</details>`)(planWho(plan, bank)) : ""}</div>`;
 }
+// is now a good time? today's cheapest vs the lowest and the average of the days the bot has seen
+function verdict(m) {
+  const past = (m.h || []).slice(0, -1).map(p => p[1]);        // the days before today
+  if (past.length < 2) return "";
+  const now = m.o[0].p, low = Math.min(...past), avg = past.reduce((a, b) => a + b, 0) / past.length;
+  const days = `آخر ${past.length + 1} أيام`;
+  if (now < low * 0.995) return `<div class="verdict v-low">🟢 أرخص سعر شافه البوت في ${days} (كان ${fmt(low)})</div>`;
+  if (now > avg * 1.02) return `<div class="verdict v-high">🔴 أغلى من متوسط ${days} بـ ${((now / avg - 1) * 100).toFixed(0)}% — لو مش مستعجل استنى</div>`;
+  return `<div class="verdict v-mid">🟡 سعره العادي في ${days}</div>`;
+}
+// saved phones: kept on this phone only (no account), with the price when you saved it
+const favs = () => { try { return JSON.parse(localStorage.favs || "{}"); } catch (e) { return {}; } };
+function toggleFav(id) {
+  const f = favs(), m = D.models.find(x => x.id === id);
+  if (f[id]) delete f[id]; else if (m) f[id] = {p: m.o[0].p, at: Date.now(), t: m.t};
+  localStorage.favs = JSON.stringify(f);
+  renderList();
+}
+function sinceSaved(m) {
+  const f = favs()[m.id];
+  if (!f) return "";
+  const d = m.o[0].p - f.p, days = Math.max(0, Math.round((Date.now() - f.at) / 864e5));
+  const when = days ? `من ${days} يوم` : "من النهارده";
+  if (Math.abs(d) < 1) return `<div class="since" style="color:var(--hint)">⭐ محفوظ ${when} بنفس السعر ${fmt(f.p)}</div>`;
+  return d < 0 ? `<div class="since v-low">⭐ نزل ${fmt(-d)} ج.م من ساعة ما حفظته (${when})</div>`
+               : `<div class="since v-high">⭐ زاد ${fmt(d)} ج.م من ساعة ما حفظته (${when})</div>`;
+}
+let onlyFavs = false;
 function renderList() {
   const q = $("#q").value, bank = localStorage.bank || "";
-  const items = D.models.filter(m => (!brand || m.b === brand) && matches(m, q)).slice(0, 60);
+  const fv = favs();
+  const items = D.models.filter(m => (!onlyFavs || fv[m.id]) && (!brand || m.b === brand) && matches(m, q)).slice(0, 60);
+  if (onlyFavs && !items.length) {
+    $("#list").innerHTML = `<p class="empty">لسه ماحفظتش موبايلات. دوس ☆ جنب اسم أي موبايل، وهيفضل هنا وتشوف سعره نزل ولا زاد.</p>`;
+    $("#more").innerHTML = ""; return;
+  }
   searchProducts(q);
   if (!items.length && q.trim().length >= 2) { $("#list").innerHTML = ""; return; }
   $("#list").innerHTML = items.length ? items.map((m, i) => {
@@ -298,7 +337,9 @@ function renderList() {
     const where = inst ? (inst.o === best ? " (في نفس المتجر الأرخص)"
       : ` في <bdi>${esc(LABEL[inst.o.s] || inst.o.s)}</bdi> بـ ${fmt(inst.o.p)} (${fmt(inst.o.p / inst.mo)} في الشهر)`) : "";
     return `<article class="card model" data-i="${D.models.indexOf(m)}" tabindex="0">
-      <div class="top"><h3>${esc(m.t)}</h3><span class="price">${fmt(best.p)} <small>ج.م</small></span></div>
+      <div class="top"><h3><button class="star" data-fav="${esc(m.id)}" aria-label="احفظ">${favs()[m.id] ? "⭐" : "☆"}</button>${esc(m.t)}</h3>
+        <span class="price">${fmt(best.p)} <small>ج.م</small></span></div>
+      ${verdict(m)}${sinceSaved(m)}
       <div class="sub">${m.o.length > 1 ? `في ${m.o.length} متاجر · أغلاهم بـ ${fmt(m.o.at(-1).p)}` : "في متجر واحد"}${plan ? `<br>💳 ${bank ? `بكارت ${esc(bank)} ` : ""}لحد ${monthsWord(plan)} بدون فوايد${where}` : (bank && m.o.some(o => o.i) ? ` · 💳 مفيش تقسيط بدون فوايد بكارت ${esc(bank)}` : "")}</div>
       ${m.o.length > 1 ? ladder(m.o) : ""}<div class="more"></div></article>`;
   }).join("") : `<p class="empty">مفيش موبايل بالاسم ده في آخر يومين. جرّب اسم أقصر، زي A57 أو S26.</p>`;
@@ -524,11 +565,26 @@ function renderMarket() {
         <span class="meta"><span class="flag-fake">${esc(LABEL[f.s] || f.s)}: خصم ${f.c}%</span> (<s>${fmt(f.w)}</s> ← ${fmt(f.p)}) ·
         ${esc(LABEL[f.os] || f.os)} بـ <b>${fmt(f.op)}</b></span></div>`).join("") + `</div>`;
   }
+  const st = Object.entries(D.stores || {});
+  if (st.length) {
+    const ago = t => { const m = Math.max(1, Math.round((D.at - t) / 60)); return m < 60 ? `${m} دقيقة` : m < 1440 ? `${Math.round(m / 60)} ساعة` : `${Math.round(m / 1440)} يوم`; };
+    html += `<div class="card"><div class="section-title">حالة المتاجر</div>
+      <p class="sub">البوت بيلف على كل متجر بنفسه. لو متجر طلب منه يبطّل شوية، بيستنى ومابيتحايلش.</p>` +
+      st.sort((a, b) => (LABEL[a[0]] || a[0]).localeCompare(LABEL[b[0]] || b[0])).map(([s, x]) => {
+        const icon = x.until ? "⏸️" : x.v === "ok" ? "✅" : x.v === "blocked" ? "⏸️" : "⚠️";
+        const what = x.until ? `واقف شوية لحد ما المتجر يسمح (حوالي ${ago(2 * D.at - x.until)})`
+          : x.v === "ok" ? `${fmt(x.n)} منتج في آخر لفة` : x.v === "blocked" ? "واقف شوية بطلب من المتجر" : "فيه مشكلة في آخر لفة، بيحاول تاني";
+        return `<div class="st"><span>${icon} <bdi>${esc(LABEL[s] || s)}</bdi></span><span class="sub">من ${ago(x.at)}</span>
+          <span class="w">${what}${x.ok && x.v !== "ok" ? ` · آخر مرة اشتغل تمام من ${ago(x.ok)}` : ""}</span></div>`;
+      }).join("") + `</div>`;
+  }
   $("#market").innerHTML = html || `<p class="empty">لسه مفيش بيانات سوق كفاية.</p>`;
 }
 
 // ---- wiring
 document.addEventListener("click", e => {
+  const star = e.target.closest(".star");
+  if (star) { e.stopPropagation(); toggleFav(star.dataset.fav); return; }
   const watch = e.target.closest(".watch");
   if (watch) { e.stopPropagation(); watchModel(watch.dataset.m); return; }
   const share = e.target.closest(".share");
@@ -542,7 +598,12 @@ document.addEventListener("click", e => {
   const catBtn = e.target.closest(".cats button");
   if (catBtn) { searchCat = +catBtn.dataset.c; showHits(searchSeq); return; }
   const chip = e.target.closest(".chips button");
-  if (chip) { brand = chip.dataset.b === brand ? "" : chip.dataset.b;
+  if (chip && chip.dataset.b === "⭐") {
+    onlyFavs = !onlyFavs; brand = "";
+    document.querySelectorAll(".chips button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.b === "⭐" && onlyFavs)));
+    renderList(); return;
+  }
+  if (chip) { onlyFavs = false; brand = chip.dataset.b === brand ? "" : chip.dataset.b;
     document.querySelectorAll(".chips button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.b === brand))); renderList(); }
   const tab = e.target.closest("nav button");
   if (tab) {
@@ -566,7 +627,7 @@ fetch("data.json", {cache: "no-cache"}).then(r => r.json()).then(d => {
   $("#stamp").textContent = `${fmt(d.models.length)} موبايل في ${Object.keys(LABEL).length} متجر · اتحدّث من ${ago < 60 ? ago + " دقيقة" : Math.round(ago / 60) + " ساعة"}`;
   const counts = {};
   d.models.forEach(m => { if (m.b) counts[m.b] = (counts[m.b] || 0) + 1; });
-  $("#brands").innerHTML = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 9)
+  $("#brands").innerHTML = `<button data-b="⭐" aria-pressed="false">⭐ المحفوظة</button>` + Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 9)
     .map(([b]) => `<button data-b="${esc(b)}" aria-pressed="false">${esc(b)}</button>`).join("");
   $("#bank").innerHTML += BANKS.map(b => `<option>${esc(b)}</option>`).join("");
   $("#bank2").innerHTML += BANKS.map(b => `<option>${esc(b)}</option>`).join("");
