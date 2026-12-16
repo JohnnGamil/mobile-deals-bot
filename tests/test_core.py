@@ -1741,6 +1741,18 @@ def test_handoff_rechecks_a_run_that_just_started():
         handoff._gh, handoff.RECHECK_S = old
 
 
+def test_model_key_store_spellings():
+    from pricebot.verify import model_key as k
+    assert k("Samsung", "Samsung Galaxy A084G, 4GB RAM ,64GB Storage") == k("Samsung", "Samsung Galaxy A08 4/64 GB") == "samsung|a08|64"
+    assert k("Oppo", "OPPO  4G A6X، 4 جيجابايت رام، 64 جيجابايت روم") == k("Oppo", "Oppo A6X 4/64GB") == "oppo|a6x|64"
+    assert k("Oppo", "اوبو رينو 5G 15F - رامات 12 جيجا - 256 جيجا بايت") == k("Oppo", "Oppo Reno 15F 5G 12/256") == "oppo|reno15f5g|256"
+    assert k("Realme", "موبايل C100 4G من ريلمي 256 جيجابايت، رام 8 جيجابايت") == "realme|c100|256"
+    assert k("Infinx", "Infinx Smart 20 Dual SIM Mobile 64GB") == "infinix|smart20|64"
+    assert k("Samsung", "Samsung Galaxy S25 FE 5G 256 GB") == "samsung|s25fe|256"          # 256 here is the storage
+    assert k("Google", "EZVIZ كاميرا CB1 اللاسلكية الداخلية") is None                         # a camera, not a phone
+    assert k("Infinix", "Infinix NOTE Edge 8/256 GB") is None                                 # no "Edge 8": 8 is the RAM
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

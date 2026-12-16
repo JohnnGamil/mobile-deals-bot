@@ -16,7 +16,9 @@ _ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
 
 _SERIES = re.compile(
     r"\b(redmi note|note|smart|hot|spark|camon|pop|zero|nord|reno|find x|magic|nova|edge|pixel|redmi|poco|play|"
-    r"narzo|mate|pura|fold|flip|honor|oppo|vivo|realme|tecno)\s*(\d{1,3}[a-z]?)\b")
+    r"narzo|mate|pura|fold|flip|honor|oppo|vivo|realme|tecno)\s*"
+    # the number is the model's, not "OPPO 4G", "ريلمي 256 جيجا" or "Edge 8/256" (RAM/storage)
+    r"(\d{1,3}(?!g\b)[a-z]?)\b(?!\s*(?:gb|جيجا|[/+]\s*\d))")
 _IPHONE = re.compile(r"(?:iphone|ايفون|آيفون)\s*(\d{1,2})\s*(pro max|pro|plus|air|mini|e)?")
 _MODEL = re.compile(r"\b([a-z]{1,2}\d{1,3}[a-z]{0,2})\b")
 _NOT_MODEL = re.compile(r"^(\d|[45]g$|gb$|mah$|hz$|ip\d|usb|nfc|lte|sim|esim)")
@@ -48,11 +50,17 @@ def _ascii_names(t: str) -> str:
     return re.sub(r"(\d)\s*سي(?![\u0600-\u06ff])", r"\1c", t)     # "ريدمي 15 سي" = Redmi 15C
 
 
+_NOT_A_PHONE = re.compile(r"\b(ezviz|imou|tp-link|tapo)\b|كاميرا (?:مراقبة|المراقبة|.{0,20}اللاسلكية)", re.I)
+_BRAND_SPELLING = {"infinx": "infinix", "infinx mobile": "infinix", "redmi": "xiaomi", "poco": "xiaomi"}
+
+
 def model_key(brand: str | None, title: str) -> str | None:
     """'Samsung جالاكسي A37 ... 256 جيجابايت' -> 'samsung|a37|256', 'S26 FE' -> 's26fe'."""
-    if not brand:
+    if not brand or _NOT_A_PHONE.search(title):
         return None
+    brand = _BRAND_SPELLING.get(brand.lower().strip(), brand)
     t = _ascii_names(title.lower().translate(_ARABIC_DIGITS).replace("ى", "ي"))
+    t = re.sub(r"\b([a-z]+)\s+([45]g)\s+(\d{1,3}[a-z]?)\b(?!\s*(?:gb|g\b|tb|جيجا|تيرا|[/+]))", r"\1 \3 \2", t)   # "رينو 5G 15F" (2B) = Reno 15F 5G
     model, end = None, 0
     m = _IPHONE.search(t)
     if m:
@@ -68,6 +76,9 @@ def model_key(brand: str | None, title: str) -> str | None:
                 break
     if model is None:
         return None
+    glued = re.fullmatch(r"([a-z]{1,2}\d{2})([45])g", model)    # "A084G" = A08 4G, "A155G" = A15 5G
+    if glued:
+        model = glued.group(1)
     if brand.lower() == "xiaomi" and model.startswith("note"):
         model = "redmi" + model          # "شاومي نوت 17" (Raya) is the Redmi Note 17 every other store lists
     if end:
