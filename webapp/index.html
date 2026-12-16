@@ -791,10 +791,16 @@ $("#monthly").addEventListener("input", renderFits);
 $("#bank").addEventListener("change", () => { $("#bank2").value = $("#bank").value; renderFits(); renderList(); });
 $("#bank2").addEventListener("change", () => { localStorage.bank = $("#bank").value = $("#bank2").value; renderList(); });
 
-fetch("data.json", {cache: "no-cache"}).then(r => r.json()).then(d => {
+// no network (or a weak one): show the last prices this phone loaded, and say how old they are
+fetch("data.json", {cache: "no-cache"}).then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
+  .then(t => { try { localStorage.lastData = t; } catch (e) {} return [JSON.parse(t), false]; })
+  .catch(e => { if (!localStorage.lastData) throw e; return [JSON.parse(localStorage.lastData), true]; })
+  .then(([d, offline]) => {
   D = d; LABEL = d.labels; BANKS = d.banks;
   const ago = Math.max(1, Math.round((Date.now() / 1000 - d.at) / 60));
-  $("#stamp").textContent = `${fmt(d.models.length)} موبايل في ${Object.keys(LABEL).length} متجر · اتحدّث من ${ago < 60 ? ago + " دقيقة" : Math.round(ago / 60) + " ساعة"}`;
+  const agoText = ago < 60 ? ago + " دقيقة" : ago < 1440 ? Math.round(ago / 60) + " ساعة" : Math.round(ago / 1440) + " يوم";
+  $("#stamp").textContent = offline ? `📵 مفيش نت دلوقتي: دي آخر أسعار اتحملت عندك (من ${agoText})`
+    : `${fmt(d.models.length)} موبايل في ${Object.keys(LABEL).length} متجر · اتحدّث من ${agoText}`;
   const counts = {};
   d.models.forEach(m => { if (m.b) counts[m.b] = (counts[m.b] || 0) + 1; });
   $("#brands").innerHTML = `<button data-b="⭐" aria-pressed="false">⭐ المحفوظة</button>` + Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 9)
