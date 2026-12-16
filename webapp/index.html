@@ -77,6 +77,19 @@
   .open { border: 0; background: var(--ink); color: #fff; border-radius: 10px;
           padding: 7px 12px; font-size: 13px; cursor: pointer; }
   .spark { width: 100%; height: 54px; margin-top: 8px; }
+  .inst { grid-column: 1 / -1; margin-top: 4px; }
+  .inst summary { cursor: pointer; color: var(--real); font-weight: 600; font-size: 13px; list-style: none; }
+  .inst summary::-webkit-details-marker { display: none; }
+  .inst summary::after { content: " ▾"; color: var(--hint); }
+  .inst[open] summary::after { content: " ▴"; }
+  .plans { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 13px; }
+  .plans td { padding: 5px 4px; border-top: 1px solid var(--line); }
+  .plans .n { font-family: var(--num); direction: ltr; text-align: left; white-space: nowrap; }
+  .plans tr.mine td { background: color-mix(in srgb, var(--real) 12%, transparent); font-weight: 600; }
+  .plans tr.off td { color: var(--hint); }
+  .note { font-size: 11.5px; color: var(--hint); margin-top: 4px; }
+  .mycard { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; color: var(--hint); }
+  .mycard select { flex: 1; padding: 6px 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); }
   .acts { display: flex; gap: 8px; margin-top: 12px; }
   .acts button { flex: 1; border: 1px solid var(--line); background: transparent; border-radius: 10px;
                  padding: 9px 6px; font-size: 13.5px; cursor: pointer; }
@@ -129,6 +142,7 @@
   <div class="search">
     <input id="q" type="search" placeholder="ابحث عن موبايل أو أي منتج: S26، ثلاجة، لابتوب…" autocomplete="off">
     <div class="chips" id="brands"></div>
+    <label class="mycard">💳 بنك كارتك <select id="bank2"><option value="">أي بنك أو شركة</option></select></label>
   </div>
   <main id="list"></main>
   <main id="more"></main>
@@ -223,17 +237,38 @@ function spark(h) {
     <path d="${d}" fill="none" stroke="${trend}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
     <div class="sub">أقل سعر كل يوم في آخر ${h.length} يوم: من ${fmt(ys[0])} لـ ${fmt(ys.at(-1))}</div>`;
 }
+// every bank or company the store lists with its longest 0% plan, yours first
+function planTable(plan, price, bank) {
+  let rows = plan.per.length ? plan.per.slice() : plan.name.split("، ").map(n => [n, plan.months]);
+  rows.sort((a, b) => (b[0] === bank) - (a[0] === bank) || b[1] - a[1]);
+  const mineListed = !bank || rows.some(r => r[0] === bank);
+  return `<table class="plans">${rows.map(([n, mo]) =>
+      `<tr class="${n === bank ? "mine" : ""}"><td>${n === bank ? "✓ " : ""}${esc(n)}</td><td>${monthsWord(mo)}</td>
+       <td><b class="n">${fmt(price / mo)}</b> في الشهر</td></tr>`).join("")}
+    ${mineListed ? "" : `<tr class="off"><td colspan="3">✗ ${esc(bank)} مش من اللي عليهم العرض ده هنا</td></tr>`}</table>
+    <div class="note">ده اللي المتجر كاتبه على صفحته بدون فوايد ولا مصاريف${plan.opts.length > 1 ? ` (المدد المتاحة: ${plan.opts.join("، ")} شهر)` : ""}. اتأكد في صفحة الدفع قبل ما تشتري.</div>`;
+}
+// who gives this plan: your bank when it's on the list, else the company (فرصة، فاليو...) with the longest one
+function planWho(plan, bank) {
+  const rows = plan.per.length ? plan.per : plan.name.split("، ").map(n => [n, plan.months]);
+  const mine = bank && rows.find(r => r[0] === bank);
+  if (mine) return {months: mine[1], who: `بكارتك ${bank}`};
+  const open = rows.filter(r => !bank || !BANKS.includes(r[0])).sort((a, b) => b[1] - a[1]);
+  if (!open.length) return null;
+  return {months: open[0][1], who: open.length === 1 || !bank ? `مع ${open[0][0]}` : `مع ${open[0][0]} وغيرها`};
+}
 function offerRow(o, bank) {
   const plan = decode(o.i), m = cardMonths(plan, bank);
   const meta = [];
   if (o.f && o.w) meta.push(`<span class="flag-fake">🎭 خصم ${Math.round((o.w - o.p) / o.w * 100)}% وهمي</span>`);
   else if (o.w) meta.push(`<s>${fmt(o.w)}</s>`);
-  if (m) meta.push(`<span class="flag-inst">💳 ${monthsWord(m)} × ${fmt(o.p / m)} بدون فوايد</span>`);
   if (o.x) meta.push("مش مدفوع الضريبة");
   if (o.s !== "noon" && /pricena\.com/.test(o.u)) meta.push("السعر من Pricena (أمازون واقف عن البوت شوية)");
   return `<div class="offer"><span class="store">${esc(LABEL[o.s] || o.s)}</span>
     <span class="p">${fmt(o.p)}</span>
-    <button class="open" data-u="${esc(o.u)}">افتح</button>${meta.length ? `<span class="meta">${meta.join(" · ")}</span>` : ""}</div>`;
+    <button class="open" data-u="${esc(o.u)}">افتح</button>${meta.length ? `<span class="meta">${meta.join(" · ")}</span>` : ""}
+    ${plan ? (w => `<details class="inst"><summary>💳 ${w ? `${monthsWord(w.months)} × ${fmt(o.p / w.months)} بدون فوايد ${esc(w.who)}`
+      : `بدون فوايد بكروت تانية، مش ${esc(bank)}`} · مين كمان؟</summary>${planTable(plan, o.p, bank)}</details>`)(planWho(plan, bank)) : ""}</div>`;
 }
 function renderList() {
   const q = $("#q").value, bank = localStorage.bank || "";
@@ -244,7 +279,7 @@ function renderList() {
     const best = m.o[0], plan = m.o.map(o => cardMonths(decode(o.i), bank)).reduce((a, b) => Math.max(a, b), 0);
     return `<article class="card model" data-i="${D.models.indexOf(m)}" tabindex="0">
       <div class="top"><h3>${esc(m.t)}</h3><span class="price">${fmt(best.p)} <small>ج.م</small></span></div>
-      <div class="sub">${m.o.length > 1 ? `في ${m.o.length} متاجر · أغلاهم بـ ${fmt(m.o.at(-1).p)}` : "في متجر واحد"}${plan ? ` · 💳 لحد ${monthsWord(plan)} بدون فوايد` : ""}</div>
+      <div class="sub">${m.o.length > 1 ? `في ${m.o.length} متاجر · أغلاهم بـ ${fmt(m.o.at(-1).p)}` : "في متجر واحد"}${plan ? ` · 💳 ${bank ? `بكارت ${esc(bank)} ` : ""}لحد ${monthsWord(plan)} بدون فوايد` : (bank && m.o.some(o => o.i) ? ` · 💳 مفيش تقسيط بدون فوايد بكارت ${esc(bank)}` : "")}</div>
       ${m.o.length > 1 ? ladder(m.o) : ""}<div class="more"></div></article>`;
   }).join("") : `<p class="empty">مفيش موبايل بالاسم ده في آخر يومين. جرّب اسم أقصر، زي A57 أو S26.</p>`;
 }
@@ -423,7 +458,7 @@ document.addEventListener("click", e => {
   const open = e.target.closest(".open");
   if (open) { e.stopPropagation(); openLink(open.dataset.u); return; }
   const card = e.target.closest(".model");
-  if (card) expand(card);
+  if (card && !e.target.closest(".more")) expand(card);
   const catBtn = e.target.closest(".cats button");
   if (catBtn) { searchCat = +catBtn.dataset.c; showHits(searchSeq); return; }
   const chip = e.target.closest(".chips button");
@@ -441,7 +476,8 @@ document.addEventListener("click", e => {
 document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.classList.contains("model")) expand(e.target); });
 $("#q").addEventListener("input", renderList);
 $("#monthly").addEventListener("input", renderFits);
-$("#bank").addEventListener("change", renderFits);
+$("#bank").addEventListener("change", () => { $("#bank2").value = $("#bank").value; renderFits(); renderList(); });
+$("#bank2").addEventListener("change", () => { localStorage.bank = $("#bank").value = $("#bank2").value; renderList(); });
 
 fetch("data.json", {cache: "no-cache"}).then(r => r.json()).then(d => {
   D = d; LABEL = d.labels; BANKS = d.banks;
@@ -452,7 +488,8 @@ fetch("data.json", {cache: "no-cache"}).then(r => r.json()).then(d => {
   $("#brands").innerHTML = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 9)
     .map(([b]) => `<button data-b="${esc(b)}" aria-pressed="false">${esc(b)}</button>`).join("");
   $("#bank").innerHTML += BANKS.map(b => `<option>${esc(b)}</option>`).join("");
-  $("#bank").value = localStorage.bank || "";
+  $("#bank2").innerHTML += BANKS.map(b => `<option>${esc(b)}</option>`).join("");
+  $("#bank").value = $("#bank2").value = localStorage.bank || "";
   const start = new URLSearchParams(location.search).get("q") || (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || "";
   if (start) $("#q").value = start;
   renderList();
