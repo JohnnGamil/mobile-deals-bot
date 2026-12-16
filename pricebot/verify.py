@@ -63,6 +63,7 @@ def _ascii_names(t: str) -> str:
         t = re.sub(rf"(?<![\u0600-\u06ff]){a}(?![\u0600-\u06ff])", f" {b} ", t)
     t = _AR_LETTER.sub(lambda m: " " + _AR_LETTERS[m.group(1)], t)
     t = re.sub(r"galaxy\s*([a-z]\d)", r"galaxy \1", t)          # "جالكسيA27"
+    t = re.sub(r"(\d)\s*اف(?![\u0600-\u06ff])", r"\1f", t)          # "رينو 15 اف" = Reno 15F
     return re.sub(r"(\d)\s*سي(?![\u0600-\u06ff])", r"\1c", t)     # "ريدمي 15 سي" = Redmi 15C
 
 
@@ -79,6 +80,10 @@ def model_key(brand: str | None, title: str) -> str | None:
         low = _ascii_names(" ".join(title.lower().split()[:5]))
         brand = next((b for w, b in _BRAND_IN_TITLE
                       if re.search(rf"(?<![a-zل])(?<!for ){w}(?![a-z])", low)), None)
+        if not brand:                                  # a series only one brand makes: "موبايل سمارت 20"
+            full = _ascii_names(title.lower().translate(_ARABIC_DIGITS))
+            series = re.search(r"\b(smart|hot|spark|camon|pova|reno)\s*\d", full)
+            brand = {"smart": "infinix", "hot": "infinix", "reno": "oppo"}.get(series.group(1), "tecno") if series else None
         if not brand:
             return None
     brand = _BRAND_SPELLING.get(brand.lower().strip(), brand)

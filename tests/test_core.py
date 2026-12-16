@@ -1860,6 +1860,9 @@ def test_model_key_brand_number_phones():
     assert k("infinix", "Infinix إنفينيكس جي تي 30 برو، سعة تخزين 512 جيجابايت") == k("infinix", "Infinix GT 30 Pro 5G 12/512")
     assert k(None, "انفنيكس نوت ايدج بشريحتين اتصال، 256 جيجابايت") == k("infinix", "Infinix NOTE Edge 5G 8/256 GB")
     # a gift named after the model code is not the phone: "بوكو X8 برو (هدية ساعة شاومي 5)"
+    assert k(None, "موبايل سمارت 20 تيتانيوم، رام 4GB وتخزين 64GB") == "infinix|smart20|64"     # Smart = Infinix
+    assert k(None, "موبايل رينو 15 اف شبكة الجيل الخامس 5G بسعة 12 جيجابايت + 256 جيجابايت") == "oppo|reno15f5g|256"
+    assert k("samsung", "سامسونج جوال جالكسي اس 25 اف اي 256 جيجا") == "samsung|s25fe|256"
     assert k("xiaomi", "بوكو X8 برو 5G (مع هديه مجانيه ساعه شاومي 5 اكتف) - 12 جيجا بايت / 512 جيجا بايت") == "xiaomi|x8pro5g|512"
 
 
