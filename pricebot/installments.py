@@ -27,8 +27,9 @@ def arabic_name(name: str) -> str:
 
 
 def adds_up(monthly: float, months: int, price: float) -> bool:
-    """monthly x months is the price, give or take the rounding of the monthly amount."""
-    return months > 0 and abs(monthly * months - price) <= max(months * 1.0, price * 0.003)
+    """monthly x months is the price, give or take the rounding of the monthly amount (under 1 EGP a month):
+    no percentage slack, so even a small hidden fee shows."""
+    return months > 0 and abs(monthly * months - price) < months * 1.0
 
 
 def _pct_is_zero(v) -> bool:

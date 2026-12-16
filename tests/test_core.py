@@ -987,7 +987,8 @@ def test_a_paused_store_stays_paused_after_a_restart():
 def test_interest_free_installments():
     from pricebot import installments as I
     from pricebot.messages import price_text
-    assert I.months_for(14933, 179199) == 12 and I.months_for(15500, 179199) is None   # 15,500 x 12 has interest
+    assert I.months_for(14933, 179199) == 12 and I.months_for(15500, 179199) is None
+    assert I.months_for(4249, 50999) == 12 and I.months_for(4260, 50999) is None    # +0.25% is not 0%   # 15,500 x 12 has interest
     page = """<script type="application/json" data-bnpl-data>{"fintech":[{"name":"Forsa","plans":[
       {"months":12,"deposit":null,"fees":"0%","interest":"0%","monthly":"4417"},
       {"months":24,"deposit":"0%","fees":"0%","interest":null,"monthly":"2900"}]},
@@ -1007,6 +1008,19 @@ def test_interest_free_installments():
     assert plans == {"jumia": None, "twob": ("فرصة", 6), "mobilaty": ("بنك مصر", 12)}
     text = price_text("A57", rows, {}, {}, plan_of=db.installment)
     assert "2,500 ج.م</b> × 12 شهر (بنك مصر)" in text           # the lowest monthly payment comes first
+
+
+def test_vodafone_phones_first():
+    from pricebot.stores.vodafone import Vodafone, is_phone_page
+    assert is_phone_page("/ar/prod/samsung-galaxy-s26-fe-5g-512gb")
+    assert not is_phone_page("/ar/prod/samsung-galaxy-watch-8") and not is_phone_page("/ar/prod/bosch-dishwasher")
+    v = Vodafone(None, "x")
+    v._pages = sorted([f"/ar/prod/samsung-galaxy-a{i}" for i in range(50)] + ["/ar/prod/bosch-dishwasher"])
+    assert len(v.priority()) == 50                 # first run: every phone
+    seen = []
+    for _ in range(2):
+        seen += [p for p, _ in v.priority()]
+    assert len(seen) == 50 + 20 and set(seen) == {p for p in v._pages if "galaxy" in p}   # all phones within 2 runs
 
 
 if __name__ == "__main__":

@@ -20,9 +20,19 @@ _LD = re.compile(r'<script[^>]*application/ld\+json[^>]*>(.*?)</script>', re.S)
 _META = re.compile(r'<meta[^>]+property="product:(price|sale_price):amount"[^>]+content="([\d.]+)"')
 
 
+_PHONE_PAGE = re.compile(r"/ar/prod/(?:samsung-galaxy|apple-iphone|iphone|xiaomi|redmi|poco|honor|oppo|realme|"
+                         r"infinix|vivo|nokia|tecno|motorola|huawei|oneplus|google-pixel)")
+_NOT_PHONE = re.compile(r"case|cover|watch|buds|tab|charger|band|screen|glass|folio|tv|monitor|speaker|cable")
+
+
+def is_phone_page(path: str) -> bool:
+    return bool(_PHONE_PAGE.search(path)) and not _NOT_PHONE.search(path.rsplit("/", 1)[-1])
+
+
 class Vodafone(Store):
     name = "vodafone"
     label = "Vodafone"
+    PHONES_PER_RUN = 35
     min_delay = 3.0
     max_delay = 6.0
 
@@ -30,6 +40,7 @@ class Vodafone(Store):
         super().__init__(client)
         self.user_agent = f"PriceBotEG/1.0 (personal price-alert bot; +{contact})"
         self._pages: list[str] | None = None
+        self._phone_cursor = 0
 
     def owns(self, url: str) -> bool:
         return "vodafone.com.eg" in url
@@ -43,7 +54,21 @@ class Vodafone(Store):
             xml = await self._get(SITEMAP)
             urls = re.findall(r"<loc>(https://eshop\.vodafone\.com\.eg/ar/prod/[^<?]+)</loc>", xml)
             self._pages = sorted(set(u.replace(BASE, "") for u in urls))
-        return [(p, 1) for p in self._pages]
+        return [(p, 1) for p in self._pages if not is_phone_page(p)]
+
+    def priority(self) -> list[tuple[str, int]]:
+        """Phones come first: a share of the phone pages every run, so all of them are read about every 3 runs
+        (in the long rotation of 700 pages a phone could wait hours)."""
+        phones = [p for p in self._pages or [] if is_phone_page(p)]
+        if not phones:
+            return []
+        if self._phone_cursor == 0 and not getattr(self, "_read_all", False):
+            self._read_all = True              # the first run after a start reads every phone once
+            return [(p, 1) for p in phones]
+        start = self._phone_cursor % len(phones)
+        share = phones[start:start + self.PHONES_PER_RUN] + phones[:max(0, start + self.PHONES_PER_RUN - len(phones))]
+        self._phone_cursor = start + len(share)
+        return [(p, 1) for p in share]
 
     async def crawl(self, target: str, pages: int) -> list[Product]:
         url = BASE + target.split("|")[0]
