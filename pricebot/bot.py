@@ -138,6 +138,31 @@ class PriceBot:
         if p is None:
             await wait.edit_text("مش لاقي سعر للمنتج ده (ممكن يكون خلصان من المخزن).")
             return
+        if not p.in_stock:
+            self.db.add_watch(chat, p.key, target)
+            self.db.meta_set(f"oos:{p.key}", "1")
+            msg = [f"😕 <b>{html.escape(p.title[:150])}</b>",
+                   f"خلصان دلوقتي على {store.label} (سعره هناك {egp(p.price)})",
+                   "🔔 هتابعهولك وأول ما يرجع متاح هبعتلك على طول."]
+            row = self.db.product(p.key)
+            others = []
+            for k in (self.db.model_keys(row) if row is not None else []):
+                o = self.db.product(k)
+                if o is not None and o["key"] != p.key and o["last_seen"] >= time.time() - 2 * 86400:
+                    others.append(o)
+            if others:
+                msg.append("\n🛒 <b>نفس الموديل متاح دلوقتي في:</b>")
+                seen = set()
+                for o in sorted(others, key=lambda o: o["last_price"]):
+                    if o["store"] in seen:
+                        continue
+                    seen.add(o["store"])
+                    msg.append(f'  • <a href="{html.escape(o["url"])}">{STORE_LABELS.get(o["store"], o["store"])}</a>: '
+                               f'<b>{egp(o["last_price"])}</b>')
+                    if len(seen) >= 4:
+                        break
+            await wait.edit_text("\n".join(msg), parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+            return
         self.db.add_watch(chat, p.key, target)
         rows = self.db.history(p.key, 0)
         msg = [f"✅ بتابع: <b>{html.escape(p.title[:150])}</b>",

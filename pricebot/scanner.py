@@ -179,6 +179,17 @@ class Scanner:
                 self.db.meta_set("crawled:couponsites", time.time())
             except Exception as e:
                 log.warning("coupon sites failed: %s", e)
+        dream = self.stores.get("dream2000")
+        last = float(self.db.meta_get("crawled:dreampromo", "0") or 0)
+        if dream is not None and not dream.blocked and time.time() - last > 6 * 3600:
+            pages = [r["url"] for r in self.db.con.execute(
+                "SELECT url FROM products WHERE store='dream2000' AND category='mobiles' AND last_seen>=? "
+                "ORDER BY last_seen DESC LIMIT 3", (int(time.time()) - 3 * 86400,))]
+            try:
+                found += await dream.promo_codes(pages)       # 3 product pages, every 6 hours
+                self.db.meta_set("crawled:dreampromo", time.time())
+            except Exception as e:
+                log.warning("dream promo failed: %s", e)
         if not found:
             return []
         had_codes = bool(self.db.codes(max_age=10**9))
@@ -283,6 +294,9 @@ class Scanner:
         p = await store.fetch(url)
         if p is None:
             return None, None
+        if not p.in_stock:
+            self.db.record_sold_out(p)
+            return p, None
         self.db.record(p)
         return p, analyze(self.db, p)
 
@@ -299,7 +313,18 @@ class Scanner:
             except Exception as e:
                 log.warning("watch %s failed: %s", key, e)
                 continue
-            if p is None or d is None:
+            if p is None:
+                continue
+            if not p.in_stock:
+                self.db.meta_set(f"oos:{key}", "1")
+                continue
+            if self.db.meta_get(f"oos:{key}", "0") == "1" and d is not None and not self.quiet:
+                self.db.meta_set(f"oos:{key}", "0")
+                for w in ws:                      # it was sold out when they asked: tell them it's back
+                    if w["chat_id"] in users:
+                        await self._alert(w["chat_id"], p, d, "🔔 رجع متاح! المنتج اللي كان خلصان رجع تاني")
+                continue
+            if d is None:
                 continue
             for w in ws:
                 u = users.get(w["chat_id"])

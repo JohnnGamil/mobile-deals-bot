@@ -681,6 +681,47 @@ def test_samsung_a26_5g_is_the_a26():
     assert k("samsung", "Samsung Galaxy A16 4G 128GB", "mobiles") == "samsung|a16|128"
 
 
+def test_back_in_stock_alert_once():
+    import asyncio
+    from pricebot.stores.base import Product
+    db = DB(":memory:")
+    db.ensure_user(1)
+    state = {"in_stock": False}
+
+    class Fake:
+        name, label, blocked = "dream2000", "Dream 2000", False
+        def owns(self, url): return "dream" in url
+        async def fetch(self, url):
+            return Product(store="dream2000", sku="9", title="Samsung Galaxy A26 5G 128GB", price=15990,
+                           url=url, category="mobiles", in_stock=state["in_stock"])
+
+    sent = []
+    async def notify(chat, p, d, reason): sent.append((chat, reason))
+    sc = Scanner(Config(), db, {"dream2000": Fake()}, notify)
+    p, d = asyncio.run(sc.check_product("https://dream/a26"))
+    assert p is not None and d is None and not p.in_stock
+    assert db.history(p.key, 0) == [] and db.search("A26") == []     # no price, not a current offer
+    db.add_watch(1, p.key, None)
+    db.meta_set(f"oos:{p.key}", "1")
+    asyncio.run(sc.scan_watches())
+    assert sent == []                                                  # still sold out
+    state["in_stock"] = True
+    asyncio.run(sc.scan_watches())
+    assert len(sent) == 1 and "رجع متاح" in sent[0][1]
+    asyncio.run(sc.scan_watches())
+    assert len(sent) == 1                                              # once
+
+
+def test_dream_promo_code_from_product_page():
+    from pricebot.stores.dream2000 import parse_promo
+    page = ('<div class="dm-promo-main"><span>5%</span> OFF</div><div>Get 5% off when you use discount code</div>'
+            '<small>Discount valid for cash, Visa, Master Card and valU only</small>'
+            '<div class="dm-promo-code">SAVE5</div><button>Copy</button>')
+    codes = parse_promo(page, "dream2000")
+    assert [c["code"] for c in codes] == ["SAVE5"] and "5%" in codes[0]["details"] and "فاليو" in codes[0]["details"]
+    assert parse_promo("<p>no promo here</p>", "dream2000") == []
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

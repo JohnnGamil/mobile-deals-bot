@@ -449,6 +449,17 @@ class DB:
         self.con.commit()
         return cur.rowcount > 0
 
+    def record_sold_out(self, p: Product) -> None:
+        """A product you can't buy now: keep its name and link (for a watch) but add no price,
+        so it never shows as a current offer."""
+        if self.product(p.key) is not None:
+            return
+        now = int(time.time())
+        self.record(p, now)
+        self.con.execute("DELETE FROM prices WHERE key=? AND ts=?", (p.key, now))
+        self.con.execute("UPDATE products SET last_seen=0, first_seen=? WHERE key=?", (now, p.key))
+        self.con.commit()
+
     def watches(self, chat_id: int | None = None) -> list[sqlite3.Row]:
         q = """SELECT w.*, p.title, p.url, p.last_price, p.store FROM watches w
                JOIN products p ON p.key = w.key"""

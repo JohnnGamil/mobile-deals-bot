@@ -14,6 +14,20 @@ BASE = "https://dream2000.com"
 PAGES = 30   # the catalog is over 5,000 products (Dec 2026); pages past the end come back empty
 
 
+def parse_promo(page: str, store: str) -> list[dict]:
+    import html as _html
+    import re
+    text = re.sub(r"\s+", " ", _html.unescape(re.sub(r"<[^>]+>", " ", page)))
+    out = []
+    for m in re.finditer(r"(\d{1,2})\s*% OFF Get \1% off when you use discount code (.{0,120}?)\s([A-Z][A-Z0-9]{3,14}) Copy", text):
+        terms = m.group(2).strip()
+        terms = re.sub(r"Discount valid for (.+?) only", lambda t: "كاش وفيزا وماستركارد وفاليو بس"
+                       if re.search(r"cash", t.group(1), re.I) else t.group(1), terms)
+        out.append({"store": store, "code": m.group(3),
+                    "details": f"خصم {m.group(1)}% على منتجات مختارة (مكتوب في صفحة المنتج) · {terms}".strip(" ·")})
+    return out
+
+
 class Dream2000(Store):
     """Also the base for other Shopify stores: set base_url, pages, and override skip / variant_title."""
     name = "dream2000"
@@ -68,7 +82,7 @@ class Dream2000(Store):
         k = kind.lower()
         return ("mobile" in k or "موبايل" in kind) and "accessor" not in k
 
-    def parse_feed(self, text: str, phone_hint: bool = False) -> list[Product]:
+    def parse_feed(self, text: str, phone_hint: bool = False, sold_out_too: bool = False) -> list[Product]:
         try:
             items = json.loads(text).get("products", [])
         except ValueError:
@@ -85,14 +99,16 @@ class Dream2000(Store):
             phone_tag = phone_hint or any(("mobile" in t or "smartphone" in t) and "accessor" not in t for t in tags)
             img = (it.get("images") or [{}])[0].get("src") if it.get("images") else None
             for v in it.get("variants", []):
-                if not v.get("available", True):
+                if not v.get("available", True) and not sold_out_too:
                     continue
                 try:
                     price = float(v.get("price") or 0)
                     was = float(v.get("compare_at_price") or 0)
                 except ValueError:
                     continue
-                if price <= 0 or price >= 999_999 or not v.get("available", True):   # placeholders, sold out
+                if price <= 0 or price >= 999_999:   # placeholders
+                    continue
+                if not v.get("available", True) and not sold_out_too:   # sold out
                     continue
                 title = it.get("title", "") + self.variant_title(it, v)
                 out.append(Product(
@@ -100,10 +116,21 @@ class Dream2000(Store):
                     list_price=was if was > price else None,
                     url=f"{self.base_url}/products/{it.get('handle')}?variant={v.get('id')}",
                     image=img, brand=guess_brand(title) or (it.get("vendor") or None),
+                    in_stock=v.get("available", True) is not False,
                     category="mobiles" if phone_tag and looks_like_phone(title, price, 1000) or
                              self.is_phone_type(kind) else (self.kind_name(kind).replace("-", " ") or None),
                 ))
         return out
+
+    async def promo_codes(self, urls: list[str]) -> list[dict]:
+        """The "X% OFF ... discount code CODE" block some product pages show (e.g. SAVE5)."""
+        codes: dict[str, dict] = {}
+        for url in urls:
+            try:
+                codes.update({c["code"]: c for c in parse_promo(await self._get(url), self.name)})
+            except Exception:
+                continue
+        return list(codes.values())
 
     async def fetch(self, url: str) -> Product | None:
         """A pasted product link: '/products/<handle>?variant=<id>' (or /en/products/...)."""
@@ -112,8 +139,15 @@ class Dream2000(Store):
         if not m:
             return None
         variant = re.search(r"variant=(\d+)", url)
-        data = json.loads(await self._get(f"{self.base_url}/products/{m.group(1)}.json"))
-        found = self.parse_feed(json.dumps({"products": [data.get("product", {})]}))
+        # products.js says which variants can be bought ("available"); products/<handle>.json does not
+        data = json.loads(await self._get(f"{self.base_url}/products/{m.group(1)}.js"))
+        item = {**data, "title": data.get("title", ""), "handle": data.get("handle", m.group(1)),
+                "product_type": data.get("type", ""), "images": [{"src": i} for i in data.get("images") or []],
+                "variants": [{**v, "price": f"{v.get('price', 0) / 100:.2f}",
+                              "compare_at_price": f"{(v.get('compare_at_price') or 0) / 100:.2f}"}
+                             for v in data.get("variants") or []]}
+        found = self.parse_feed(json.dumps({"products": [item]}), sold_out_too=True)
         if variant:
             found = [p for p in found if p.sku == variant.group(1)] or found
-        return min(found, key=lambda p: p.price) if found else None
+        buyable = [p for p in found if p.in_stock]
+        return min(buyable or found, key=lambda p: p.price) if found else None
