@@ -1,6 +1,7 @@
 """Installments with no interest and no fees ("تقسيط بدون فوايد"): you pay exactly the price, split by month.
 
 Where it comes from:
+  Orange     each product in the shop's catalog list has monthly x months: it counts when that is the price
   Mobilaty   each product in the listing names its payment plans ("تقسيط بنك مصر (0% رسوم شراء، 0% فوائد) — 12 شهر")
   Vodafone   each version on a product page has its monthly amount: monthly x months = price means 0%
   2B         product pages carry every provider's plans (months, fees, interest, monthly): read from a few

@@ -1023,6 +1023,40 @@ def test_vodafone_phones_first():
     assert len(seen) == 50 + 20 and set(seen) == {p for p in v._pages if "galaxy" in p}   # all phones within 2 runs
 
 
+def test_model_search_is_exact():
+    db = DB(":memory:")
+    for sku, title, price in [("1", "Samsung Galaxy S26 256GB", 52000), ("2", "Samsung Galaxy S26 FE 256GB", 39000),
+                              ("3", "Samsung Galaxy S26 Ultra 512GB", 80000), ("4", "Samsung Galaxy S26+ 256GB", 60000),
+                              ("5", "Xiaomi Redmi Note 17 Pro 5G 256GB", 20000), ("6", "Xiaomi Redmi Note 17 Pro Max 5G 256GB", 25000)]:
+        db.record(_prod("noon", sku, title, price, category="mobiles"))
+    assert [r["sku"] for r in db.search("s26")] == ["1"]                     # not the FE, Plus or Ultra
+    assert [r["sku"] for r in db.search("S26 FE")] == ["2"]
+    assert [r["sku"] for r in db.search("s26 ultra")] == ["3"]
+    assert [r["sku"] for r in db.search("نوت 17 برو")] == ["5"]              # "Redmi ... 5G" still counts
+
+
+def test_orange_store():
+    from pricebot.stores.orange import Orange
+    o = Orange(None, "x")
+    listing = [{"Id": 1, "Name": "Samsung Galaxy S26 FE", "SEName": "samsung-galaxy-s26-fe", "IsAvailableForAddToCart": True,
+                "CashPrice": {"Price": {"Amount": 38999.0}, "OldPrice": {"Amount": 45950.0}},
+                "InstallmentPrice": {"Price": 3250, "Month": 12}, "Breadcrumb": [{"SeName": "smart-phones"}]},
+               {"Id": 2, "Name": "Anker Cable", "SEName": "anker-cable", "CashPrice": {"Price": {"Amount": 249.0}},
+                "InstallmentPrice": {"Price": 30, "Month": 12}, "Breadcrumb": [{"SeName": "accessories"}]}]
+    a, b = o.parse_listing(listing)
+    assert a.category == "mobiles" and a.list_price == 45950 and a.installment == "أورنج|12"
+    assert b.installment is None                                          # 30 x 12 = 360, not 249: it has interest
+    detail = {"Id": 1, "Name": "Samsung Galaxy S26 FE", "SeName": "samsung-galaxy-s26-fe",
+              "Attributes": [{"Name": "Storage", "Values": [{"Id": 10, "Name": "8/256 GB"}, {"Id": 11, "Name": "8/512 GB"}]},
+                             {"Name": "Colors", "Values": [{"Id": 20, "Name": "Black"}, {"Id": 21, "Name": "Blue"}]}],
+              "Combinations": [
+                  {"AttributeValues": [{"AttributeValueId": 10}, {"AttributeValueId": 20}], "Price": {"Amount": 38999.0}, "IsAvailable": False},
+                  {"AttributeValues": [{"AttributeValueId": 10}, {"AttributeValueId": 21}], "Price": {"Amount": 38999.0}, "IsAvailable": True},
+                  {"AttributeValues": [{"AttributeValueId": 11}, {"AttributeValueId": 20}], "Price": {"Amount": 50999.0}, "IsAvailable": True}]}
+    found = {p.title: (p.price, p.in_stock) for p in o.parse_details(detail, ("أورنج", 12))}
+    assert found == {"Samsung Galaxy S26 FE 8/256 GB": (38999, True), "Samsung Galaxy S26 FE 8/512 GB": (50999, True)}
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

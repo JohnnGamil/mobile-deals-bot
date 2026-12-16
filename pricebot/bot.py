@@ -27,7 +27,7 @@ from .messages import (HELP, TAX_LABELS, codes_text, coupon_digest_text, deal_te
                        keyword_alert_text, price_text, budget_text)
 from .scanner import Scanner
 from .stores.couponsites import CouponSites
-from .stores import STORE_LABELS, Amazon, BTech, Dream2000, Vodafone, AlSheikh, Mobilaty, TwoB, Jumia, Noon, Phones7, Product, StoreBlocked, StoreUnavailable
+from .stores import STORE_LABELS, Amazon, BTech, Dream2000, Vodafone, AlSheikh, Mobilaty, TwoB, Orange, Jumia, Noon, Phones7, Product, StoreBlocked, StoreUnavailable
 
 log = logging.getLogger(__name__)
 URL_RE = re.compile(r"https?://\S+")
@@ -49,6 +49,7 @@ class PriceBot:
             "vodafone": Vodafone(self.http, cfg.bot_contact),
             "alsheikh": AlSheikh(self.http, cfg.bot_contact),
             "mobilaty": Mobilaty(self.http, cfg.bot_contact),
+            "orange": Orange(self.http, cfg.bot_contact),
             "twob": TwoB(self.http, cfg.bot_contact),
             "couponsites": CouponSites(self.http, cfg.bot_contact),
         }
@@ -826,7 +827,7 @@ class PriceBot:
             if not with_plan:
                 await u.message.reply_text(
                     f"💳 لقيت \"{html.escape(query)}\" بس مفيش عرض تقسيط بدون فوايد عليه دلوقتي في المتاجر اللي بنتابعها.\n"
-                    "التقسيط بدون فوايد بنعرفه من موبايلاتي وفودافون و2B ودريم 2000.", parse_mode=ParseMode.HTML)
+                    "التقسيط بدون فوايد بنعرفه من أورنج وفودافون وموبايلاتي و2B ودريم 2000.", parse_mode=ParseMode.HTML)
                 return
             rows = with_plan
         if not rows and budget.any:

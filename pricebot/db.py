@@ -9,7 +9,7 @@ import time
 
 from .stores import Product
 
-ALL_STORES = "amazon,jumia,noon,btech,dream2000,vodafone,alsheikh,mobilaty,twob"
+ALL_STORES = "amazon,jumia,noon,btech,dream2000,vodafone,alsheikh,mobilaty,twob,orange"
 KEYS_VERSION = "14"
 KEEP_DAYS = 120    # price history kept
 GONE_DAYS = 21     # a non-phone product not seen this long is gone from the store (full rotation takes ~3 days)   # bump when brand / section / model-key rules change: stored products get recomputed
@@ -58,6 +58,36 @@ HISTORY_HEARTBEAT = 6 * 3600          # phones
 HISTORY_HEARTBEAT_OTHER = 24 * 3600   # everything else: keeps the shared database small
 
 
+_NET = re.compile(r"(?:5g|4g)$")
+
+
+def _model_part(key: str | None) -> str | None:
+    parts = (key or "").split("|")
+    return _NET.sub("", parts[1]) if len(parts) > 1 and parts[1] else None
+
+
+def same_model_only(rows, query: str):
+    """"S26" means the S26: not the S26 FE, S26+ or S26 Ultra, whose titles also hold "S26".
+    A row is dropped when its model is the asked model plus more (fe, plus, ultra, pro, max, e...);
+    "Note 17 Pro" still finds "Redmi Note 17 Pro 5G". Rows without a known model, and other brands, stay."""
+    from .verify import model_key
+    asked: dict[str, str | None] = {}
+    out = []
+    for r in rows:
+        brand = (r["model_key"] or "").split("|")[0] if r["model_key"] else None
+        mine = _model_part(r["model_key"])
+        if not brand or not mine or r["category"] != "mobiles":
+            out.append(r)
+            continue
+        if brand not in asked:
+            w = _model_part(model_key(brand, query))
+            asked[brand] = w if w and re.search(r"[a-z]", w) and re.search(r"\d", w) else None
+        want = asked[brand]
+        if not want or mine == want or (mine.endswith(want) and not want[0].isdigit()):
+            out.append(r)
+    return out
+
+
 class DB:
     def __init__(self, path: str):
         self.con = sqlite3.connect(path, check_same_thread=False)
@@ -88,7 +118,8 @@ class DB:
         # stores added later are switched on for everyone who had the original three
         self.con.execute("UPDATE users SET stores=? WHERE stores IN ('amazon,jumia,noon', "
                          "'amazon,jumia,noon,btech,dream2000', 'amazon,jumia,noon,btech,dream2000,vodafone', "
-                         "'amazon,jumia,noon,btech,dream2000,vodafone,alsheikh', 'amazon,jumia,noon,btech,dream2000,vodafone,alsheikh,mobilaty')", (ALL_STORES,))
+                         "'amazon,jumia,noon,btech,dream2000,vodafone,alsheikh', 'amazon,jumia,noon,btech,dream2000,vodafone,alsheikh,mobilaty', "
+                         "'amazon,jumia,noon,btech,dream2000,vodafone,alsheikh,mobilaty,twob')", (ALL_STORES,))
         if self.meta_get("keys_version") != KEYS_VERSION:
             self._rekey()
             self.meta_set("keys_version", KEYS_VERSION)
@@ -203,7 +234,7 @@ class DB:
         rows = self.con.execute(
             f"SELECT * FROM products WHERE last_seen>=? AND ({likes})",
             [int(time.time()) - max_age, *[f"%{a}%" for a in anchor]]).fetchall()
-        out = [r for r in rows if matches(r["title"], terms)]
+        out = same_model_only([r for r in rows if matches(r["title"], terms)], query)
         # unless parts are what was asked for, a fridge shelf is not "the cheapest fridge"
         if not is_part(query):
             whole = [r for r in out if not is_part(r["title"])]
@@ -243,6 +274,8 @@ class DB:
             sql += f" AND store IN ({','.join('?' for _ in stores)})"
             args += stores
         rows = [r for r in self.con.execute(sql, args) if not terms or matches(r["title"], terms)]
+        if terms:
+            rows = same_model_only(rows, rest_text)
         wanted = self._brand_in(rest_text)
         if wanted:          # "سامسونج": a Tecno in "Galaxy Black" or an Adidas "Galaxy" shoe is not Samsung
             from .catalog import normalize_brand
