@@ -878,6 +878,23 @@ def test_mobilaty_listing_and_product_page():
     assert p.price == 63300 and p.list_price == 76000 and p.in_stock and p.category == "mobiles"
 
 
+def test_each_store_is_saved_as_soon_as_it_finishes():
+    class Fast(Store):
+        name, label = "btech", "B.TECH"
+
+        async def crawl(self, target, pages):
+            return [_prod("btech", "a", "Samsung Galaxy A16 128GB", 7000, category="mobiles"),
+                    _prod("btech", "a", "Samsung Galaxy A16 128GB", 7000, category="mobiles")]
+
+    db = DB(":memory:")
+    sc = Scanner.__new__(Scanner)
+    sc.db, sc.store_runs, sc.stores = db, {}, {}
+    sc.code_info = lambda store, text: (None, None)
+    seen = set()
+    kept = asyncio.run(sc._crawl_and_save(Fast(None), [("/x/", 1)], [], 0, seen))
+    assert len(kept) == 1 and db.con.execute("SELECT COUNT(*) FROM products").fetchone()[0] == 1
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

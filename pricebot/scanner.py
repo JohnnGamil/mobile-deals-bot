@@ -120,6 +120,29 @@ class Scanner:
         return sent
 
     # ---------- crawling ----------
+    async def _crawl_and_save(self, store: Store, always, rotation, budget, seen: set[str]) -> list[Product]:
+        """Crawl one store and save what it found right away: a crawl cut short (restart, laptop off) keeps the
+        stores that finished, and the rotation cursor never runs ahead of what was saved."""
+        kept = []
+        for p in await self._crawl_store(store, always, rotation, budget):
+            if p.key in seen:
+                continue
+            seen.add(p.key)
+            self._apply_code(p)
+            self.db.record(p)
+            kept.append(p)
+        return kept
+
+    def _apply_code(self, p: Product) -> None:
+        if p.coupon and "الكود" not in p.coupon:
+            code, cap = self.code_info(p.store, p.coupon)
+            if code:
+                limit = f" (أقصى توفير {cap:,.0f} ج.م)" if cap else ""
+                p.coupon = f"{p.coupon}{limit} — الكود: {code}"
+                pct = re.search(r"(\d+)\s*%", p.coupon)
+                if cap and pct:   # real saving = percent of price, but never above the cap
+                    p.coupon_price = round(p.price - min(p.price * int(pct.group(1)) / 100, cap), 2)
+
     async def _crawl_store(self, store: Store, targets: list[tuple[str, int]],
                            rotation: list[tuple[str, int]] | None = None, budget: float = 0) -> list[Product]:
         """The store's fixed targets, then its rotation from the saved cursor until the time budget is used."""
@@ -239,6 +262,7 @@ class Scanner:
         self.store_runs = {}
         self.new_codes = await self.refresh_codes()
         jobs = []
+        seen: set[str] = set()
         for name, store in self.stores.items():
             plan = self.cfg.plan.get(name)
             if plan is None:
@@ -258,29 +282,16 @@ class Scanner:
             always = list(plan.get("always", []))
             if not store.blocked and hasattr(store, "priority"):
                 always += store.priority()            # e.g. Dream 2000's phones, before the long rotation
-            jobs.append(self._crawl_store(store, always, rotation, budget))
-        results = await asyncio.gather(*jobs)
-        users = self.db.users()
+            jobs.append(self._crawl_and_save(store, always, rotation, budget, seen))
         # the very first crawl only builds history: no "new item" alerts from an empty database
         warm = self.db.stats()["points"] > 0
-        seen: set[str] = set()
+        results = await asyncio.gather(*jobs)
+        users = self.db.users()
         phones: list[tuple[Product, DealInfo]] = []
         counts = {"products": 0, "mobiles": 0, "alerts": 0}
         for products in results:
             for p in products:
-                if p.key in seen:
-                    continue
-                seen.add(p.key)
                 counts["products"] += 1
-                if p.coupon and "الكود" not in p.coupon:
-                    code, cap = self.code_info(p.store, p.coupon)
-                    if code:
-                        limit = f" (أقصى توفير {cap:,.0f} ج.م)" if cap else ""
-                        p.coupon = f"{p.coupon}{limit} — الكود: {code}"
-                        pct = re.search(r"(\d+)\s*%", p.coupon)
-                        if cap and pct:   # real saving = percent of price, but never above the cap
-                            p.coupon_price = round(p.price - min(p.price * int(pct.group(1)) / 100, cap), 2)
-                self.db.record(p)
                 phones.append((p, analyze(self.db, p)))
         counts["mobiles"] = sum(1 for p, _ in phones if p.category == "mobiles")
         fav = self.cfg.favorite_brands
