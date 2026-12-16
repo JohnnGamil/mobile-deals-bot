@@ -230,6 +230,7 @@ function offerRow(o, bank) {
   else if (o.w) meta.push(`<s>${fmt(o.w)}</s>`);
   if (m) meta.push(`<span class="flag-inst">💳 ${monthsWord(m)} × ${fmt(o.p / m)} بدون فوايد</span>`);
   if (o.x) meta.push("مش مدفوع الضريبة");
+  if (o.s !== "noon" && /pricena\.com/.test(o.u)) meta.push("السعر من Pricena (أمازون واقف عن البوت شوية)");
   return `<div class="offer"><span class="store">${esc(LABEL[o.s] || o.s)}</span>
     <span class="p">${fmt(o.p)}</span>
     <button class="open" data-u="${esc(o.u)}">افتح</button>${meta.length ? `<span class="meta">${meta.join(" · ")}</span>` : ""}</div>`;

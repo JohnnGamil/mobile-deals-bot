@@ -133,7 +133,10 @@ class Scanner:
         """Crawl one store and save what it found right away: a crawl cut short (restart, laptop off) keeps the
         stores that finished, and the rotation cursor never runs ahead of what was saved."""
         kept = []
-        for p in await self._crawl_store(store, always, rotation, budget):
+        found = await self._crawl_store(store, always, rotation, budget)
+        if store.name == "noon":
+            found += self.amazon_from_pricena(found)
+        for p in found:
             if p.key in seen:
                 continue
             seen.add(p.key)
@@ -141,6 +144,32 @@ class Scanner:
             self.db.record(p)
             kept.append(p)
         return kept
+
+    PRICENA_AMAZON = ("amazon eg", "amazon", "amazon.eg")
+
+    def amazon_from_pricena(self, products: list[Product]) -> list[Product]:
+        """While Amazon refuses us, its prices as Pricena lists them (a public comparison site we already read),
+        linked to the Pricena page. Amazon itself is not asked anything."""
+        amazon = self.stores.get("amazon")
+        if amazon is None or not getattr(amazon, "blocked", False):
+            return []
+        out = []
+        for p in products:
+            price = next((pr for name, pr in (p.peers or []) if name.strip().lower() in self.PRICENA_AMAZON), None)
+            if price:
+                out.append(Product(store="amazon", sku=f"pz-{p.sku}", title=p.title, price=price, url=p.url,
+                                   image=p.image, brand=p.brand, category=p.category))
+        if out:
+            log.info("Amazon.eg is paused: %d of its prices from Pricena", len(out))
+        return out
+
+    def retire_pricena_amazon(self) -> None:
+        """Amazon answers again: its own pages win, the Pricena copies stop counting as current offers."""
+        cur = self.db.con.execute("UPDATE products SET last_seen = MIN(last_seen, ?) WHERE key LIKE 'amazon:pz-%' "
+                                  "AND last_seen > ?", (int(time.time()) - 3 * 86400, int(time.time()) - 3 * 86400))
+        self.db.con.commit()
+        if cur.rowcount:
+            log.info("Amazon.eg answers again: %d Pricena copies retired", cur.rowcount)
 
     def _apply_code(self, p: Product) -> None:
         if p.coupon and "الكود" not in p.coupon:
@@ -364,6 +393,9 @@ class Scanner:
         for name, store in self.stores.items():
             if store.blocked_until > time.time():
                 self.db.meta_set(f"blocked:{name}", store.blocked_until)
+        amazon_run = self.store_runs.get("amazon")
+        if amazon_run is not None and amazon_run.verdict == "ok":
+            self.retire_pricena_amazon()
         folder = getattr(self.cfg, "webapp_dir", "")
         try:                                      # the Mini App's data: prices only, no users
             if folder:

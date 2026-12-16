@@ -56,6 +56,13 @@ def asin_from_url(url: str) -> str | None:
 class Amazon(Store):
     name = "amazon"
     label = "Amazon.eg"
+    # Amazon shows its robot check to a home connection that asks too often (it did at ~210 pages an hour).
+    # So: one pass an hour, a quarter-minute between pages, about 20 pages a pass. When it still refuses, the
+    # pause doubles (base.Store) and Amazon's prices come from Pricena meanwhile (scanner.amazon_from_pricena).
+    min_interval = 55 * 60
+    min_delay = 10.0
+    max_delay = 20.0
+    budget_factor = 0.75
 
     def __init__(self, client, affiliate_tag: str | None = None):
         super().__init__(client)

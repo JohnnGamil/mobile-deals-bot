@@ -1454,6 +1454,43 @@ def test_block_pause_saved_and_grows():
     asyncio.run(run())
 
 
+def test_amazon_prices_from_pricena_while_paused():
+    class Paused:
+        blocked = True
+        blocked_until = time.time() + 3600
+    db = DB(":memory:")
+    sc = Scanner(Config(), db, {"amazon": Paused()}, None)
+    noon = _prod("noon", "n1", "Samsung Galaxy A17 128GB", 12999, category="mobiles")
+    noon.url = "https://eg.pricena.com/en/product/samsung-galaxy-a17"
+    noon.peers = [("Amazon EG", 12499), ("Egypt Laptop", 13500)]
+    other = _prod("noon", "n2", "Redmi 15C", 6999, category="mobiles")
+    got = sc.amazon_from_pricena([noon, other])
+    assert [(p.key, p.price, p.url) for p in got] == [("amazon:pz-n1", 12499, noon.url)]
+    db.record(got[0])
+    Paused.blocked = False
+    assert sc.amazon_from_pricena([noon]) == []                      # Amazon answers: nothing from Pricena
+    sc.retire_pricena_amazon()
+    assert db.con.execute("SELECT last_seen FROM products WHERE key='amazon:pz-n1'").fetchone()[0] < time.time() - 2 * 86400
+
+
+def test_retry_after_respected():
+    import httpx
+    from pricebot.stores.base import Store, StoreBlocked
+
+    class S(Store):
+        name, label, block_cooldown, min_delay, max_delay = "x", "X", 3600, 0, 0
+
+    async def run():
+        st = S(httpx.AsyncClient(transport=httpx.MockTransport(
+            lambda req: httpx.Response(429, headers={"Retry-After": "36000"}))))
+        try:
+            await st._get("https://x.test/")
+        except StoreBlocked:
+            pass
+        assert st.blocked_until > time.time() + 35000                 # 10 h asked, not our 1 h
+    asyncio.run(run())
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

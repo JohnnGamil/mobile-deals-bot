@@ -128,6 +128,9 @@ class Store:
                 raise StoreBlocked(self.label)
             self.block_streak += 1
             pause = self.block_cooldown * 2 ** min(self.block_streak - 1, 3)
+            wait = r.headers.get("Retry-After", "")
+            if wait.isdigit():                 # the store said how long: never come back sooner
+                pause = max(pause, min(int(wait), 7 * 86400))
             self.blocked_until = time.time() + pause
             log.warning("%s is blocking us (HTTP %s, %d in a row): pausing it for %d min",
                         self.label, r.status_code, self.block_streak, pause // 60)
