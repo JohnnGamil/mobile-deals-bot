@@ -1285,6 +1285,21 @@ def test_fake_discount_in_results():
     assert text.count("🎭") == 1 and "<s>40,000" in text
 
 
+def test_store_ranking():
+    from pricebot import market
+    from pricebot.messages import ranking_text
+    db = DB(":memory:")
+    for i in range(12):
+        db.record(_prod("jumia", f"j{i}", f"Samsung Galaxy A{10 + i} 128GB", 10000, category="mobiles"))
+        db.record(_prod("twob", f"t{i}", f"Samsung Galaxy A{10 + i} 128GB", 11000 if i < 9 else 10000, category="mobiles"))
+    rank = market.store_ranking(db)
+    assert rank["models"] == 12
+    stores = {s: (w, t, n) for s, w, t, n, _ in rank["stores"]}
+    assert stores["jumia"] == (9, 3, 12) and stores["twob"] == (0, 3, 12)
+    assert rank["stores"][0][0] == "jumia"
+    assert "🥇 <b>Jumia</b>: الأرخص في 100%" in ranking_text(rank, [("twob", 3, 5)])
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

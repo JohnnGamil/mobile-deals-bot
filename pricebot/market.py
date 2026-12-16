@@ -199,3 +199,36 @@ def fake_by_store(db, min_claim: float = 20, now: int | None = None) -> list[tup
             checked.setdefault(r["store"], set()).add(r["model_key"])
     out = [(s, len(fake_keys.get(s, ())), len(v)) for s, v in checked.items() if len(v) >= 5]
     return sorted(out, key=lambda x: -x[1] / x[2])
+
+
+def store_ranking(db, max_age: int = 12 * 3600, now: int | None = None) -> dict:
+    """Which store is cheapest for the phones several stores sell (same model and storage, tax-paid).
+    -> {'models': n compared, 'stores': [(store, wins, ties, carried, avg % above the cheapest)]}"""
+    import re
+    now = now or int(time.time())
+    best: dict[str, dict[str, float]] = {}
+    for r in db.con.execute("SELECT store, model_key, last_price, tax FROM products WHERE category='mobiles' "
+                            "AND last_seen>=? AND model_key IS NOT NULL", (now - max_age,)):
+        if re.search(r"\|0(\||$)", r["model_key"]) or (r["tax"] or "") == "unpaid":
+            continue
+        cur = best.setdefault(r["model_key"], {})
+        cur[r["store"]] = min(cur.get(r["store"], float("inf")), r["last_price"])
+    stats: dict[str, list] = {}
+    models = 0
+    for mk, prices in best.items():
+        if len(prices) < 2:
+            continue
+        low = min(prices.values())
+        if max(prices.values()) > low * 1.8:
+            continue                              # that gap means two different phones under one key
+        models += 1
+        winners = [s for s, p in prices.items() if p <= low * 1.001]
+        for s, p in prices.items():
+            st = stats.setdefault(s, [0, 0, 0, 0.0])
+            st[2] += 1
+            st[3] += (p / low - 1) * 100
+            if s in winners:
+                st[0 if len(winners) == 1 else 1] += 1
+    rows = [(s, w, t, n, gap / n) for s, (w, t, n, gap) in stats.items() if n >= 10]
+    rows.sort(key=lambda x: ((x[1] + x[2]) / x[3], -x[4]), reverse=True)
+    return {"models": models, "stores": rows}

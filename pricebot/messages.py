@@ -329,6 +329,26 @@ def installment_digest_text(longer, tiers, bank: str | None = None) -> str | Non
     return "\n".join(lines)
 
 
+def ranking_text(rank: dict, fakes: list[tuple] | None = None) -> str:
+    """/rank: which store is cheapest most often for the phones several stores sell."""
+    if not rank["stores"]:
+        return "لسه مفيش موبايلات كفاية في أكتر من متجر عشان أرتب المتاجر."
+    fake = {s: (f, n) for s, f, n in fakes or []}
+    medals = ["🥇", "🥈", "🥉"]
+    lines = ["🏪 <b>أرخص متجر موبايلات دلوقتي</b>",
+             f"قارنت {rank['models']:,} موبايل بيتباع في أكتر من متجر (نفس الموديل والمساحة، مدفوع الضريبة):", ""]
+    for n, (store, wins, ties, carried, gap) in enumerate(rank["stores"]):
+        share = (wins + ties) / carried * 100
+        mark = medals[n] if n < 3 else f"{n + 1}."
+        line = (f"{mark} <b>{STORE_LABELS.get(store, store)}</b>: الأرخص في {share:.0f}% من موبايلاته "
+                f"({wins + ties} من {carried})، وفي المتوسط أغلى من أرخص سعر بـ {gap:.1f}%")
+        if store in fake and fake[store][1]:
+            line += f" · 🎭 {fake[store][0] / fake[store][1] * 100:.0f}% من خصوماته الكبيرة وهمية"
+        lines.append(line)
+    lines += ["", "💡 ده متوسط: لموبايل معين اكتب اسمه وأنا أقولك أرخص متجر ليه بالظبط."]
+    return "\n".join(lines)
+
+
 def fake_text(fakes: list[dict], by_store: list[tuple], limit: int = 8) -> str:
     """/fake: big store discounts that other stores beat for the very same phone."""
     if not fakes:
@@ -464,6 +484,7 @@ HELP = """أهلاً بيك في بوت العروض 🛒
 🗺️ /taqseet ← خريطة التقسيط: أقوى موبايل تقسطه بدون فوايد بكل مبلغ في الشهر
 📊 /index ← مؤشر أسعار الموبايلات: السوق بيغلى ولا بيرخص، وحسب كل ماركة، وأكتر حاجات نزلت وغليت
 🎭 /fake ← خصومات وهمية: متجر كاتب خصم كبير ونفس الموبايل أرخص في متجر تاني، ونسبتها في كل متجر
+🏪 /rank ← مين أرخص متجر موبايلات: كل متجر أرخص في كام % من موبايلاته
 🔍 في أي شات اكتب <code>@MobileDealsEG_bot A26</code> وابعت السعر لصاحبك
 🔔 ابعت لينك منتج خلصان وهقولك أول ما يرجع
 🎟️ /coupons ← أكواد الخصم الشغالة (مترتبة من الأكبر)
