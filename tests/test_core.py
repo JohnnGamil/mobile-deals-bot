@@ -1779,6 +1779,25 @@ def test_todays_drops_for_the_digest():
     assert drops_digest_text([]) is None
 
 
+def test_search_folder_swap_survives_a_locked_folder():
+    import tempfile
+    from pricebot import webexport
+    with tempfile.TemporaryDirectory() as d:
+        final, tmp = os.path.join(d, "s"), os.path.join(d, "s.tmp")
+        os.makedirs(os.path.join(final, "c")); open(os.path.join(final, "c", "0.json"), "w").write("old")
+        os.makedirs(os.path.join(tmp, "c")); open(os.path.join(tmp, "c", "0.json"), "w").write("new")
+        real = os.replace
+        def locked(a, b):
+            if a == final: raise PermissionError(5, "Access is denied")
+            return real(a, b)
+        os.replace = locked
+        try:
+            webexport._swap_dir(tmp, final, tries=2, wait=0)
+        finally:
+            os.replace = real
+        assert open(os.path.join(final, "c", "0.json")).read() == "new" and not os.path.exists(tmp)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

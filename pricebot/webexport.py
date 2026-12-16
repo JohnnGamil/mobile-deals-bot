@@ -200,14 +200,33 @@ def write_search(db, folder: str) -> dict:
     for key, shard in index.items():
         with open(os.path.join(tmp, "i", f"{key}.json"), "w", encoding="utf-8") as f:
             json.dump(shard, f, ensure_ascii=False, separators=(",", ":"))
-    final = os.path.join(folder, "s")
-    old = final + ".old"
-    shutil.rmtree(old, ignore_errors=True)
-    if os.path.exists(final):
-        os.replace(final, old)
-    os.replace(tmp, final)
-    shutil.rmtree(old, ignore_errors=True)
+    _swap_dir(tmp, os.path.join(folder, "s"))
     return meta
+
+
+def _swap_dir(tmp: str, final: str, tries: int = 5, wait: float = 3.0) -> None:
+    """Put the new folder in place of the old one. On Windows a rename fails while anything has a file open inside
+    (the hourly publish copying it, the antivirus): try a few times, then copy over the old one instead."""
+    import shutil
+    import time
+    old = final + ".old"
+    for _ in range(tries):
+        shutil.rmtree(old, ignore_errors=True)
+        try:
+            if os.path.exists(final):
+                os.replace(final, old)
+            try:
+                os.replace(tmp, final)
+            except OSError:
+                if not os.path.exists(final) and os.path.exists(old):
+                    os.replace(old, final)          # put the old one back: never leave no folder at all
+                raise
+            shutil.rmtree(old, ignore_errors=True)
+            return
+        except PermissionError:
+            time.sleep(wait)
+    shutil.copytree(tmp, final, dirs_exist_ok=True)   # same file names: every file the new data.json needs is there
+    shutil.rmtree(tmp, ignore_errors=True)
 
 
 def todays_drops(models: list[dict]) -> list[dict]:
