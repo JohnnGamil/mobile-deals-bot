@@ -262,6 +262,35 @@ class DB:
         median = cache[base]
         return bool(median) and r["last_price"] < median * 0.5
 
+    def model_keys(self, row) -> list[str]:
+        """Every listing of the same model (any store) when its model is known, else just this one."""
+        mk = row["model_key"]
+        if not mk or "|0" in mk:
+            return [row["key"]]
+        return [r[0] for r in self.con.execute("SELECT key FROM products WHERE model_key=?", (mk,))] or [row["key"]]
+
+    def price_verdict(self, keys: list[str], price: float, days: int = 60, min_days: int = 5) -> str | None:
+        """Is this a good price, compared with the cheapest price on each of the last `days` days?
+        None until there are `min_days` days of history (never a verdict from a few hours of data)."""
+        if not keys:
+            return None
+        q = ",".join("?" for _ in keys)
+        daily = [p for (_, p) in self.con.execute(
+            f"SELECT ts/86400 AS d, MIN(price) FROM prices WHERE key IN ({q}) AND ts>=? GROUP BY d",
+            [*keys, int(time.time()) - days * 86400])]
+        if len(daily) < min_days:
+            return None
+        low, high = min(daily), max(daily)
+        n = len(daily)
+        cheaper_days = sum(1 for p in daily if p < price - 0.5)
+        if price <= low * 1.005:
+            return f"🟢 ده أقل سعر في آخر {n} يوم"
+        if high > low * 1.03 and cheaper_days / n <= 0.25:
+            return f"🟢 سعر كويس: أرخص من معظم آخر {n} يوم (أقل سعر كان {low:,.0f})"
+        if high > low * 1.03 and cheaper_days / n >= 0.75:
+            return f"🔴 أغلى من المعتاد: في آخر {n} يوم كان بيوصل لـ {low:,.0f}، لو مش مستعجل استنى"
+        return f"🟡 سعر عادي: في آخر {n} يوم كان بين {low:,.0f} و {high:,.0f}"
+
     def price_stats(self, keys: list[str], since: int) -> dict:
         """Average and lowest price over a period for a set of products."""
         if not keys:

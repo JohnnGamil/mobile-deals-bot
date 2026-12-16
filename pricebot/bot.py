@@ -64,7 +64,9 @@ class PriceBot:
         ])
 
     async def send_deal(self, chat_id, p: Product, d: DealInfo, reason: str = "") -> None:
-        text = deal_text(p, d, reason)
+        row = self.db.con.execute("SELECT key, model_key FROM products WHERE key=?", (p.key,)).fetchone()
+        verdict = self.db.price_verdict(self.db.model_keys(row), p.price) if row else None
+        text = deal_text(p, d, reason, verdict)
         kb = self.deal_keyboard(p)
         if p.image and len(text) <= 1000:
             try:
@@ -175,6 +177,42 @@ class PriceBot:
             BotCommand("pause", "وقف التنبيهات"),
             BotCommand("resume", "شغّل التنبيهات"),
         ])
+
+    # ---------- price history ----------
+    async def send_history(self, chat: int, key: str) -> None:
+        """A chart of the same model on every store (one line each), with the numbers in the caption."""
+        from .chart import price_chart
+        prod = self.db.product(key)
+        rows = self.db.history(key, 0)
+        title = prod["title"] if prod else key
+        text = history_text(title, rows)
+        series: dict[str, list[tuple[int, float]]] = {}
+        if prod is not None:
+            cheapest: dict[str, tuple[float, str]] = {}       # per store, its cheapest listing of this model
+            for k in self.db.model_keys(prod):
+                other = self.db.product(k)
+                if other is not None and (other["store"] not in cheapest or other["last_price"] < cheapest[other["store"]][0]):
+                    cheapest[other["store"]] = (other["last_price"], k)
+            for store, (_, k) in cheapest.items():
+                pts = [(r["ts"], r["price"]) for r in self.db.history(k, 0)]
+                if pts:
+                    series[STORE_LABELS.get(store, store)] = pts
+            verdict = self.db.price_verdict(self.db.model_keys(prod), prod["last_price"])
+            if verdict:
+                text += "\n\n" + verdict
+            if len(series) > 1:
+                now = " · ".join(f"{s} {pts[-1][1]:,.0f}" for s, pts in sorted(series.items(), key=lambda kv: kv[1][-1][1]))
+                text += f"\n🏪 نفس الموديل دلوقتي: {html.escape(now)}"
+        png = await asyncio.to_thread(price_chart, series) if series else None
+        if png:   # the picture replaces the little text sparkline
+            text = "\n".join(line for line in text.splitlines() if not line.startswith("<code>"))
+        if png and len(text) <= 1000:
+            try:
+                await self.app.bot.send_photo(chat, png, caption=text, parse_mode=ParseMode.HTML)
+                return
+            except Exception as e:
+                log.info("chart photo failed, sending text: %s", e)
+        await self.app.bot.send_message(chat, text, parse_mode=ParseMode.HTML)
 
     # ---------- owner ----------
     async def tell_owner(self, messages: list[str]) -> None:
@@ -468,7 +506,8 @@ class PriceBot:
         self.db.meta_set(f"q:{qid}", query)   # the button may be pressed after a restart
         kb = Kb([[Btn("🔔 تابعلي البحث ده", callback_data=f"kw:{qid}")],
                  [Btn(f"🛒 أرخص واحد ({STORE_LABELS.get(rows[0]['store'], rows[0]['store'])})", url=rows[0]["url"])]])
-        await u.message.reply_text(price_text(query, rows, stats, stats30), parse_mode=ParseMode.HTML,
+        verdict = self.db.price_verdict(self.db.model_keys(rows[0]), rows[0]["last_price"])
+        await u.message.reply_text(price_text(query, rows, stats, stats30, verdict=verdict), parse_mode=ParseMode.HTML,
                                    reply_markup=kb, disable_web_page_preview=True)
 
     async def cmd_price(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
@@ -529,11 +568,8 @@ class PriceBot:
             self.db.add_watch(chat, arg, None)
             await q.answer("✅ هبعتلك لما سعره ينزل")
         elif action == "hist":
-            prod = self.db.product(arg)
-            rows = self.db.history(arg, 0)
             await q.answer()
-            await c.bot.send_message(chat, history_text(prod["title"] if prod else arg, rows),
-                                     parse_mode=ParseMode.HTML)
+            await self.send_history(chat, arg)
         elif action == "rmw":
             self.db.remove_watch(chat, arg)
             await q.answer("اتشال ✅")

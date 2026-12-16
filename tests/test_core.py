@@ -587,6 +587,30 @@ def test_store_health_messages_once_and_on_recovery():
     assert StoreRun().verdict == "idle"                                     # skipped this run: no verdict
 
 
+def test_price_verdict_needs_days_and_reads_them_right():
+    db = DB(":memory:")
+    now = int(time.time())
+    def day(n, price):
+        db.con.execute("INSERT INTO prices(key, price, ts) VALUES('k', ?, ?)", (price, now - n * 86400))
+    for n in range(3):
+        day(n, 1000)
+    assert db.price_verdict(["k"], 900) is None                      # 3 days: too little to judge
+    for n, p in enumerate([1000, 1100, 1200, 1150, 1100, 1050, 1000, 1200, 1250, 1300], 3):
+        day(n, p)
+    assert db.price_verdict(["k"], 950).startswith("🟢 ده أقل سعر")
+    assert db.price_verdict(["k"], 1000).startswith("🟢")
+    assert db.price_verdict(["k"], 1290).startswith("🔴")
+    assert db.price_verdict(["k"], 1120).startswith("🟡")
+
+
+def test_price_chart_is_a_png():
+    from pricebot.chart import price_chart
+    now = int(time.time())
+    png = price_chart({"Jumia": [(now - 86400, 45000), (now - 3600, 40444)], "B.TECH": [(now - 7200, 39490)]}, now)
+    assert png and png[:8] == b"\x89PNG\r\n\x1a\n"
+    assert price_chart({"Jumia": [(now, 1000)]}, now) is None          # one point: nothing to draw
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

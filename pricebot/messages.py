@@ -53,12 +53,14 @@ def compare_lines(p: Product, d: DealInfo) -> list[str]:
     return out
 
 
-def deal_text(p: Product, d: DealInfo, reason: str = "") -> str:
+def deal_text(p: Product, d: DealInfo, reason: str = "", verdict: str | None = None) -> str:
     title = html.escape(p.title[:180])
     lines = [f'{d.fire} <a href="{html.escape(p.url)}"><b>{title}</b></a>', ""]
     if reason:
         lines += [reason, ""]
     lines.append(f"💰 السعر دلوقتي: <b>{egp(p.price)}</b>")
+    if verdict:
+        lines.append(verdict)
     if d.avg30:
         lines.append(f"📊 متوسط آخر 30 يوم: {egp(d.avg30)}"
                      + (f"  (أقل بـ <b>{d.drop_vs_avg:.0f}%</b>)" if d.drop_vs_avg >= 1 else ""))
@@ -171,7 +173,7 @@ def _median(values: list[float]) -> float:
     return v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2
 
 
-def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8) -> str:
+def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8, verdict: str | None = None) -> str:
     """Answer to "how much is X": cheapest now, average, lowest ever, per store, the cheapest offers."""
     prices = [r["last_price"] for r in rows]
     stores = {}
@@ -182,6 +184,8 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8) -> 
     lines.append(f'💰 أرخص سعر دلوقتي: <b>{egp(best["last_price"])}</b> في {STORE_LABELS.get(best["store"], best["store"])}'
                  + (" (🧾❌ مش مدفوع الضريبة)" if best["tax"] == "unpaid" else ""))
     lines.append(f'    <a href="{html.escape(best["url"])}">{html.escape(best["title"][:80])}</a>')
+    if verdict:
+        lines.append(f"    {verdict}")
     if len(prices) > 1:
         lines.append(f"📊 متوسط السعر دلوقتي: <b>{egp(sum(prices) / len(prices))}</b> "
                      f"(نص المنتجات أرخص من {egp(_median(prices))})")

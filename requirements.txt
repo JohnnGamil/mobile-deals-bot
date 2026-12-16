@@ -4,3 +4,4 @@ beautifulsoup4
 lxml
 tzdata
 cryptography
+matplotlib>=3.9
