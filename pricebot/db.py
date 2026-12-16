@@ -9,7 +9,7 @@ import time
 
 from .stores import Product
 
-ALL_STORES = "amazon,jumia,noon,btech,dream2000,vodafone,alsheikh,mobilaty"
+ALL_STORES = "amazon,jumia,noon,btech,dream2000,vodafone,alsheikh,mobilaty,twob"
 KEYS_VERSION = "14"
 KEEP_DAYS = 120    # price history kept
 GONE_DAYS = 21     # a non-phone product not seen this long is gone from the store (full rotation takes ~3 days)   # bump when brand / section / model-key rules change: stored products get recomputed
@@ -85,7 +85,7 @@ class DB:
         # stores added later are switched on for everyone who had the original three
         self.con.execute("UPDATE users SET stores=? WHERE stores IN ('amazon,jumia,noon', "
                          "'amazon,jumia,noon,btech,dream2000', 'amazon,jumia,noon,btech,dream2000,vodafone', "
-                         "'amazon,jumia,noon,btech,dream2000,vodafone,alsheikh')", (ALL_STORES,))
+                         "'amazon,jumia,noon,btech,dream2000,vodafone,alsheikh', 'amazon,jumia,noon,btech,dream2000,vodafone,alsheikh,mobilaty')", (ALL_STORES,))
         if self.meta_get("keys_version") != KEYS_VERSION:
             self._rekey()
             self.meta_set("keys_version", KEYS_VERSION)

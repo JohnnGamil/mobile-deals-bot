@@ -8,10 +8,11 @@ from .dream2000 import Dream2000
 from .vodafone import Vodafone
 from .alsheikh import AlSheikh
 from .mobilaty import Mobilaty
+from .twob import TwoB
 
 STORE_LABELS = {"amazon": "Amazon.eg", "jumia": "Jumia", "noon": "Noon", "btech": "B.TECH",
                 "dream2000": "Dream 2000", "vodafone": "Vodafone", "alsheikh": "Alsheikh",
-                "mobilaty": "Mobilaty"}
+                "mobilaty": "Mobilaty", "twob": "2B"}
 
-__all__ = ["AlSheikh", "Mobilaty", "Vodafone", "BTech", "Dream2000", "Phones7", "Amazon", "Jumia", "Noon", "Product", "Store", "StoreBlocked", "StoreUnavailable",
+__all__ = ["AlSheikh", "Mobilaty", "TwoB", "Vodafone", "BTech", "Dream2000", "Phones7", "Amazon", "Jumia", "Noon", "Product", "Store", "StoreBlocked", "StoreUnavailable",
            "STORE_LABELS", "looks_like_phone"]

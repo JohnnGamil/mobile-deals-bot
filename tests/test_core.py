@@ -895,6 +895,29 @@ def test_each_store_is_saved_as_soon_as_it_finishes():
     assert len(kept) == 1 and db.con.execute("SELECT COUNT(*) FROM products").fetchone()[0] == 1
 
 
+def test_twob_listing_learns_more_pages():
+    from pricebot.stores.twob import TwoB, SECTIONS
+    item = """<li class="product-item"><a class="product-item-link" href="https://2b.com.eg/ar/a37.html">
+      حجز مسبق سامسونج جلاكسى A37 5G - رامات 12 جيجا - 256 جيجا بايت</a>
+      <span data-product-id="49"></span><span data-price-type="finalPrice" data-price-amount="31999"></span>
+      <span data-price-type="oldPrice" data-price-amount="45199"></span></li>"""
+    t = TwoB(None, "x")
+    got = t.parse_listing(item, phones=True)
+    assert len(got) == 1 and got[0].price == 31999 and got[0].list_price == 45199 and got[0].sku == "49"
+    assert got[0].title.startswith("سامسونج") and got[0].category == "mobiles"
+    db = DB(":memory:")
+    db.record(got[0])
+    assert db.con.execute("SELECT model_key FROM products").fetchone()[0] == "samsung|a37|256"
+
+    async def fake_get(url):
+        return item + ('<li class="item pages-item-next"></li>' if "p=3" in url else "")
+    t._get = fake_get
+    asyncio.run(t.crawl(SECTIONS[0] + "?p=3", 1))
+    assert t._last[SECTIONS[0]] == 8
+    asyncio.run(t.crawl(SECTIONS[0] + "?p=8", 1))
+    assert t._last[SECTIONS[0]] == 8 and len(asyncio.run(t.plan())) >= 8
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
