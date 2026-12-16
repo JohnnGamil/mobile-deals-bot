@@ -813,6 +813,14 @@ def test_gone_pages_are_skipped_for_a_while():
     assert sc.store_runs["jumia"].failed == 0
 
 
+def test_short_title_drops_filler():
+    from pricebot.catalog import short_title
+    assert short_title("Apple iPhone 17 256GB 5G (Nano SIM + eSIM) With FaceTime Sage") == "Apple iPhone 17 256GB 5G Sage"
+    assert short_title("ايفون 18 برو - يدعم فيس تايم - بضمان محلي Apple - غير مدفوع الضريبة") == "ايفون 18 برو - غير مدفوع الضريبة"
+    long = short_title("Samsung Galaxy S26 Ultra 512GB Titanium Black with a very long description here", 40)
+    assert long.endswith("…") and len(long) <= 41 and not long[:-1].endswith(" ")
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

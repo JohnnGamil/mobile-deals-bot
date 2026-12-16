@@ -351,3 +351,24 @@ def looks_like_brand_phone(brand: str | None, title: str, price: float) -> bool:
     """A phone a store didn't label: a phone maker's name, a storage size, and none of the other things they make."""
     return ((brand or "") in PHONE_BRANDS and price >= 1500 and bool(_STORAGE.search(title))
             and not _NOT_PHONE.search(title))
+
+
+# words stores pad titles with that say nothing about which product it is
+_TITLE_NOISE = re.compile(
+    r"\(?\s*(?:nano\s*sim\s*\+\s*esim|dual\s*sim|single\s*sim|مع\s+esim|\+?\s*esim|ثنائي[ةه]?\s+الشريحة|"
+    r"شريحتين|يدعم\s+فيس\s*تايم|with\s+facetime|بضمان\s+محلي(?:\s+apple)?|ضمان\s+محلي|ضمان\s+الوكيل|"
+    r"international\s+version|النسخة\s+الدولية|هاتف\s+ذكي|smartphone)\s*\)?", re.I)
+
+
+def short_title(title: str, limit: int = 80) -> str:
+    """The title without filler ("Dual SIM", "يدعم فيس تايم", "ضمان محلي"...), cut at a word, with … if cut."""
+    t = _TITLE_NOISE.sub(" ", title or "")
+    t = re.sub(r"\(\s*[,،\-/]*\s*\)", " ", t)                       # brackets left empty
+    t = re.sub(r"\s*([-–|/،,])(?:\s*[-–|/،,])+\s*", r" \1 ", t)    # "- -" left behind
+    t = re.sub(r"\s+", " ", t).strip(" -–|/،,")
+    if not t:
+        t = (title or "").strip()
+    if len(t) <= limit:
+        return t
+    cut = t[:limit].rsplit(" ", 1)[0].rstrip(" -–|/،,")
+    return (cut if len(cut) >= limit * 0.6 else t[:limit]) + "…"

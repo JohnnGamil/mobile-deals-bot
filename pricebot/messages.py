@@ -5,6 +5,7 @@ import html
 import re
 import time
 
+from .catalog import short_title
 from .deals import DAY, DealInfo
 from .stores import STORE_LABELS, Product
 
@@ -54,7 +55,7 @@ def compare_lines(p: Product, d: DealInfo) -> list[str]:
 
 
 def deal_text(p: Product, d: DealInfo, reason: str = "", verdict: str | None = None) -> str:
-    title = html.escape(p.title[:180])
+    title = html.escape(short_title(p.title, 180))
     lines = [f'{d.fire} <a href="{html.escape(p.url)}"><b>{title}</b></a>', ""]
     if reason:
         lines += [reason, ""]
@@ -161,7 +162,7 @@ def coupon_digest_text(store_label: str, coupon: str, phones, favorites=()) -> s
              f"شغال على {len(phones)} منتج" + (f"، منهم {len(fav)} سامسونج ⭐" if fav else ""), ""]
     for n, p in enumerate(phones[:10], 1):
         after = f" ← <b>{egp(p.coupon_price)}</b> بعد الكوبون" if p.coupon_price else ""
-        lines.append(f'{n}. <a href="{html.escape(p.url)}">{html.escape(p.title[:60])}</a>\n    {egp(p.price)}{after}')
+        lines.append(f'{n}. <a href="{html.escape(p.url)}">{html.escape(short_title(p.title, 60))}</a>\n    {egp(p.price)}{after}')
     if len(phones) > 10:
         lines.append(f"\n... و{len(phones) - 10} منتج كمان")
     return "\n".join(lines)
@@ -183,7 +184,7 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8, ver
     best = rows[0]
     lines.append(f'💰 أرخص سعر دلوقتي: <b>{egp(best["last_price"])}</b> في {STORE_LABELS.get(best["store"], best["store"])}'
                  + (" (🧾❌ مش مدفوع الضريبة)" if best["tax"] == "unpaid" else ""))
-    lines.append(f'    <a href="{html.escape(best["url"])}">{html.escape(best["title"][:80])}</a>')
+    lines.append(f'    <a href="{html.escape(best["url"])}">{html.escape(short_title(best["title"], 80))}</a>')
     if verdict:
         lines.append(f"    {verdict}")
     if len(prices) > 1:
@@ -210,7 +211,7 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8, ver
     for n, r in enumerate(shown, 1):
         was = f" <s>{egp(r['last_list_price'])}</s>" if r["last_list_price"] and r["last_list_price"] > r["last_price"] else ""
         tax = {"unpaid": " · 🧾❌ مش مدفوع الضريبة", "paid": " · 🧾✅ مدفوع الضريبة"}.get(r["tax"] or "", "")
-        lines.append(f'{n}. <a href="{html.escape(r["url"])}">{html.escape(r["title"][:70])}</a>\n'
+        lines.append(f'{n}. <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 70))}</a>\n'
                      f'    <b>{egp(r["last_price"])}</b>{was} · {STORE_LABELS.get(r["store"], r["store"])}{tax}')
     if len(rows) > 60:
         lines.append("\n💡 النتايج كتير: زوّد كلمة عشان تضيّق البحث (الماركة، الموديل، السعة، المقاس).")
@@ -230,14 +231,14 @@ def weekly_text(ch: dict, phones_only: bool = False) -> str | None:
     if drops:
         lines.append("📉 <b>أكبر تخفيضات حقيقية</b> (أقل سعر في 30 يوم):")
         for n, (pct, r, high) in enumerate(drops[:8], 1):
-            lines.append(f'{n}. <a href="{html.escape(r["url"])}">{html.escape(r["title"][:60])}</a>\n'
+            lines.append(f'{n}. <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 60))}</a>\n'
                          f"    <b>{egp(r['last_price'])}</b> · {STORE_LABELS.get(r['store'], r['store'])}"
                          f" · كان {egp(high)} (−{pct:.0f}%)")
         lines.append("")
     if rises:
         lines.append("📈 <b>غليت الأسبوع ده:</b>")
         for pct, r, before in rises[:4]:
-            lines.append(f"• {html.escape(r['title'][:50])}: {egp(before)} ← <b>{egp(r['last_price'])}</b> (+{pct:.0f}%)")
+            lines.append(f"• {html.escape(short_title(r['title'], 50))}: {egp(before)} ← <b>{egp(r['last_price'])}</b> (+{pct:.0f}%)")
         lines.append("")
     models = ch["models_phones"] if phones_only else ch["models"]
     if wins:
@@ -269,12 +270,12 @@ def budget_text(budget, section: str | None, models: list[dict], limit: int = 10
         tax = " · 🧾❌ مش مدفوع الضريبة" if r["tax"] == "unpaid" else ""
         was = f" <s>{egp(r['last_list_price'])}</s>" if r["last_list_price"] and r["last_list_price"] > r["last_price"] else ""
         more = f" (وفي {others} {'متجر' if others == 1 else 'متاجر'} تاني)" if others else ""
-        lines.append(f'{n}. <a href="{html.escape(r["url"])}">{html.escape(r["title"][:70])}</a>\n'
+        lines.append(f'{n}. <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 70))}</a>\n'
                      f'    <b>{egp(r["last_price"])}</b>{was} · {STORE_LABELS.get(r["store"], r["store"])}{more}{tax}')
     if len(models) > limit:
         cheapest = min(models, key=lambda m: m["row"]["last_price"])["row"]
         lines.append(f'\n💰 أرخص حاجة في النطاق: <b>{egp(cheapest["last_price"])}</b> · '
-                     f'{html.escape(cheapest["title"][:50])}')
+                     f'{html.escape(short_title(cheapest["title"], 50))}')
         lines.append("💡 ضيّق البحث بماركة أو مواصفة، زي: <code>سامسونج 256 تحت 20 الف</code>")
     return "\n".join(lines)
 
@@ -286,11 +287,11 @@ def keyword_alert_text(keyword: str, rows, previous: float | None, target: float
     lines = [head, "",
              f'💰 <b>{egp(best["last_price"])}</b> في {STORE_LABELS.get(best["store"], best["store"])}'
              + (f" (كان أرخص حاجة بـ {egp(previous)})" if previous else ""),
-             f'<a href="{html.escape(best["url"])}">{html.escape(best["title"][:90])}</a>']
+             f'<a href="{html.escape(best["url"])}">{html.escape(short_title(best["title"], 90))}</a>']
     if len(rows) > 1:
         lines.append("\nوبعده:")
         for r in rows[1:4]:
-            lines.append(f'• <a href="{html.escape(r["url"])}">{html.escape(r["title"][:60])}</a> — '
+            lines.append(f'• <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 60))}</a> — '
                          f'{egp(r["last_price"])} · {STORE_LABELS.get(r["store"], r["store"])}')
     return "\n".join(lines)
 
