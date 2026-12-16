@@ -502,6 +502,10 @@ class PriceBot:
         else:
             cheap = "🅰️" if a < b else "🅱️"
             lines.append(f"💸 {cheap} أرخص بـ <b>{egp(abs(a - b))}</b> ({abs(a - b) / max(a, b) * 100:.0f}%)")
+        taxes = [s["row"]["tax"] == "unpaid" for s in sides]
+        if taxes[0] != taxes[1]:
+            lines.append(f"⚠️ خلي بالك: {'🅰️' if taxes[0] else '🅱️'} مش مدفوع الضريبة، فسعره مش قصاد سعر الـ "
+                         f"{'🅱️' if taxes[0] else '🅰️'} بالظبط (ممكن تحتاج تدفع ضريبته عشان يشتغل على الشبكة)")
         kb = Kb([[Btn("📈 تاريخ 🅰️", callback_data=f"hist:{sides[0]['row']['key']}"),
                   Btn("📈 تاريخ 🅱️", callback_data=f"hist:{sides[1]['row']['key']}")]])
         await u.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=kb,
