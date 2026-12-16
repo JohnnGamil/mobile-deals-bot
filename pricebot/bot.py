@@ -262,7 +262,9 @@ class PriceBot:
         url = self.cfg.webapp_url
         try:
             if url.startswith("https://"):
-                await bot.set_chat_menu_button(menu_button=MenuButtonWebApp("📱 الأسعار", WebAppInfo(url=url)))
+                from . import webpublish
+                await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(
+                    "📱 الأسعار", WebAppInfo(url=webpublish.link(url, src=self.cfg.webapp_dir))))
             else:
                 await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
         except Exception as e:
@@ -438,6 +440,10 @@ class PriceBot:
             if await asyncio.to_thread(webpublish.publish, self.cfg.webapp_dir):
                 webpublish.mark(self.db)
                 log.info("webapp published")
+                v = webpublish.version(self.cfg.webapp_dir)
+                if self.db.meta_get("webapp_version") != v:      # a new page: the menu button points at it
+                    await self.set_app_button(self.app.bot)
+                    self.db.meta_set("webapp_version", v)
         except Exception:
             log.exception("webapp publish failed")
 
@@ -677,7 +683,8 @@ class PriceBot:
         url = self.cfg.webapp_url
         if not url.startswith("https://") or chat_type != "private":
             return None
-        return Btn("📱 قارن كل المتاجر في التطبيق", web_app=WebAppInfo(url=f"{url}?q={quote(query[:60])}"))
+        from . import webpublish
+        return Btn("📱 قارن كل المتاجر في التطبيق", web_app=WebAppInfo(url=webpublish.link(url, query, self.cfg.webapp_dir)))
 
     async def cmd_app(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         url = self.cfg.webapp_url
@@ -686,7 +693,8 @@ class PriceBot:
                                        "/taqseet و/index و/rank هنا.")
             return
         q = " ".join(c.args or [])
-        link = url + (("?q=" + quote(q)) if q else "")
+        from . import webpublish
+        link = webpublish.link(url, q, self.cfg.webapp_dir)
         await u.message.reply_text(
             "📱 <b>تطبيق الأسعار</b>\nكل موبايل بأسعاره في كل المتاجر على سطر واحد، وخريطة التقسيط بدون فوايد "
             "على كارتك، ومؤشر السوق.", parse_mode=ParseMode.HTML,

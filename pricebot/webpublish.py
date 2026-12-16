@@ -18,6 +18,20 @@ PUBLISH_EVERY = 3600
 FILES = ("index.html", "data.json")
 
 
+def version(src: str = "webapp") -> str:
+    """A short fingerprint of the page: put in the app's link, so Telegram loads a new page instead of its cache."""
+    import hashlib
+    try:
+        return hashlib.sha1((Path(src) / "index.html").read_bytes()).hexdigest()[:8]
+    except OSError:
+        return "0"
+
+
+def link(base: str, query: str = "", src: str = "webapp") -> str:
+    from urllib.parse import quote
+    return f"{base}?v={version(src)}" + (f"&q={quote(query[:60])}" if query else "")
+
+
 def enabled() -> bool:
     return os.getenv("WEBAPP_PUBLISH", "") == "1" and sync._remote() is not None
 

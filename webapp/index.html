@@ -2,6 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Cache-Control" content="no-cache">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>أسعار الموبايلات</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -335,9 +336,44 @@ function words(text) {
     .map(w => (w.length >= 5 && w.startsWith("ال")) ? w.slice(2) : w).filter(w => w.length >= 2 && !STOP.has(w));
 }
 const keyOf = w => [...w.slice(0, 2)].map(c => c.codePointAt(0).toString(16)).join("");
+// the same thing in Arabic and English (names are written both ways in the stores), already normalised
+const SYN = [["laptop", "لابتوب", "notebook"], ["lenovo", "لينوفو"], ["hp", "اتش"], ["dell", "ديل"], ["asus", "اسوس", "ازوس"],
+  ["acer", "ايسر", "اسير"], ["msi", "ام"], ["apple", "ابل"], ["macbook", "ماك", "ماكبوك"], ["samsung", "سامسونج", "سامسونغ"],
+  ["iphone", "ايفون"], ["xiaomi", "شاومي"], ["redmi", "ريدمي"], ["oppo", "اوبو"], ["honor", "هونر", "اونر"], ["vivo", "فيفو"],
+  ["realme", "ريلمي"], ["infinix", "انفينكس", "انفنكس", "انفينيكس"], ["tecno", "تكنو"], ["galaxy", "جالاكسي", "جالكسي", "جلاكسي"],
+  ["huawei", "هواوي"], ["nokia", "نوكيا"], ["toshiba", "توشيبا"], ["sharp", "شارب"], ["beko", "بيكو"], ["fresh", "فريش"],
+  ["tornado", "تورنيدو"], ["zanussi", "زانوسي"], ["ariston", "اريستون"], ["braun", "براون"], ["philips", "فيليبس"],
+  ["sony", "سوني"], ["anker", "انكر"], ["fridge", "refrigerator", "ثلاجه"], ["washing", "washer", "غساله"],
+  ["tv", "television", "تلفزيون", "تليفزيون", "شاشه"], ["headphones", "earbuds", "سماعه", "سماعات"], ["watch", "ساعه"],
+  ["tablet", "تابلت"], ["ipad", "ايباد"], ["playstation", "بلايستيشن", "بلاي"], ["charger", "شاحن"], ["case", "cover", "جراب"],
+  ["mouse", "ماوس"], ["keyboard", "كيبورد"], ["phone", "موبايل", "هاتف", "تليفون"], ["printer", "طابعه"], ["camera", "كاميرا"]];
+// a word that names a whole section: every product of that section counts as a match
+const SECTION_WORDS = {"لابتوب وكمبيوتر": ["laptop", "لابتوب", "notebook"], "ثلاجات وديب فريزر": ["ثلاجه", "fridge", "refrigerator"],
+  "غسالات": ["غساله", "washing", "washer"], "تلفزيونات": ["تلفزيون", "تليفزيون", "شاشه", "tv", "television"],
+  "تكييفات ومراوح": ["تكييف", "مروحه"], "mobiles": ["موبايل", "هاتف", "phone", "تليفون"], "تابلت": ["تابلت", "tablet", "ايباد", "ipad"],
+  "ساعات ذكية": ["ساعه", "watch"], "سماعات وصوتيات": ["سماعه", "سماعات", "headphones", "earbuds"]};
+// accessories: after the thing itself, unless you asked for one
+const ACCESSORY = ["keyboard", "كيبورد", "sticker", "استيكر", "ستيكر", "skin", "سكين", "charger", "شاحن", "adapter", "adaptor", "محول",
+  "case", "cover", "جراب", "bag", "شنطه", "حقيبه", "battery", "بطاريه", "protector", "حمايه", "stand", "حامل", "mouse", "ماوس",
+  "cable", "كابل", "وصله", "replacement", "بديل", "hinge", "cooling", "تبريد", "sleeve", "جلده", "لزقه", "اسكرينه", "سكرينه", "استاند",
+  "backpack", "combo", "كومبو", "مفاتيح", "لوحه", "pad", "ماوس", "parts", "قطعه", "spare", "remote", "ريموت", "wall", "حائط", "bracket"];
+const isAcc = w => ACCESSORY.some(a => a.length >= 5 ? w.startsWith(a) : w === a);
+const likeWord = (word, w) => w === word || (word.length >= 3 && w.startsWith(word));
+function variants(word) {
+  const out = new Set([word, ...words(ALIAS[word] || "")]);
+  for (const g of SYN) if (g.some(w => likeWord(word, w))) g.forEach(w => out.add(w));
+  return out;
+}
 async function idsFor(word) {
-  const out = new Set();
-  for (const w of new Set([word, ...words(ALIAS[word] || "")])) {
+  const out = new Set(), S = D.search;
+  for (const [sec, ws] of Object.entries(SECTION_WORDS)) {
+    const c = S.cats.indexOf(sec);
+    if (c >= 0 && ws.some(w => likeWord(word, w))) {
+      const end = c + 1 < S.starts.length ? S.starts[c + 1] : S.n;
+      for (let id = S.starts[c]; id < end; id++) out.add(id);
+    }
+  }
+  for (const w of variants(word)) {
     const shard = await getJSON(`s/i/${keyOf(w)}.json`);
     for (const [tok, deltas] of Object.entries(shard)) {
       if (!tok.startsWith(w)) continue;
@@ -384,9 +420,18 @@ async function showHits(seq) {
   const rec = {};
   chunkIds.forEach((n, i) => (chunks[i] || []).forEach((r, j) => rec[n * S.chunk + j] = r));
   // what you searched for first: names that start with your words, then the cheapest
-  const qw = words($("#q").value);
-  const where = t => { const tw = words(t); const i = tw.findIndex(w => qw.some(q => w.startsWith(q))); return i < 0 ? 99 : i; };
-  const score = id => Math.min(where(rec[id][0]), 3);
+  const qw = words($("#q").value), qv = qw.map(variants);
+  const wantAcc = qw.some(q => ACCESSORY.some(a => likeWord(q, a)));
+  const named = inCat.filter(id => rec[id] && !words(rec[id][0]).some(isAcc)).map(id => rec[id][1]).sort((a, b) => a - b);
+  const median = named.length >= 8 ? named[named.length >> 1] : 0;      // much cheaper than the rest: a part
+  const score = id => {
+    const tw = words(rec[id][0]);
+    const hit = qv.map(vs => tw.findIndex(w => [...vs].some(v => w.startsWith(v))));
+    const missing = hit.filter(i => i < 0).length;                  // matched by section only, not by name
+    const first = Math.min(...hit.filter(i => i >= 0), 3);
+    const acc = !wantAcc && (tw.some(isAcc) || rec[id][1] < median * 0.25) ? 10 : 0;
+    return acc + missing * 4 + first;
+  };
   const shown = inCat.filter(id => rec[id]).sort((a, b) => score(a) - score(b) || rec[a][1] - rec[b][1]).slice(0, 40);
   $("#more").innerHTML = `<div class="group-title">🛍️ ${fmt(found.length)} منتج في المتاجر</div>
     <div class="cats">${order.slice(0, 12).map(c => `<button data-c="${c}" aria-pressed="${c === cat}">${esc(catName(c))} ${perCat[c]}</button>`).join("")}</div>` +
