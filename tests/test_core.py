@@ -1750,7 +1750,7 @@ def test_model_key_store_spellings():
     assert k("Infinx", "Infinx Smart 20 Dual SIM Mobile 64GB") == "infinix|smart20|64"
     assert k("Samsung", "Samsung Galaxy S25 FE 5G 256 GB") == "samsung|s25fe|256"          # 256 here is the storage
     assert k("Google", "EZVIZ كاميرا CB1 اللاسلكية الداخلية") is None                         # a camera, not a phone
-    assert k("Infinix", "Infinix NOTE Edge 8/256 GB") is None                                 # no "Edge 8": 8 is the RAM
+    assert k("Infinix", "Infinix NOTE Edge 8/256 GB") == "infinix|noteedge5g|256"            # not "Edge 8": 8 is the RAM
 
 
 def test_model_key_arabic_titles_without_brand():
@@ -1846,6 +1846,21 @@ def test_ram_sizes_under_one_key():
         rams = {o["s"]: o.get("r") for o in m["o"]}
         assert rams == {"jumia": 4, "twob": 6, "raya": None} and "4/128" not in m["t"] and "6/128" not in m["t"]
         db.con.close()
+
+
+def test_model_key_brand_number_phones():
+    from pricebot.verify import model_key as k
+    assert k("honor", "\u200f\u2066هونر\u2069 \u2066600\u2069 \u20665G\u2069 بشرحتين - 12 جيجابايت / 256 جيجابايت") == "honor|honor6005g|256"
+    assert k("honor", "Honor هاتف  600 5G ثنائي الشريحة، سعة تخزين 256 جيجابايت") == k("honor", "Honor 600 12/256") == "honor|honor6005g|256"
+    assert k("xiaomi", "شاومى 17T - رامات 12 جيجا - 256 جيجا بايت") == k("xiaomi", "Xiaomi 17T 5G 12/256") == "xiaomi|xiaomi17t5g|256"
+    assert k("realme", "ريلمي هاتف ذكي 16 5G ثنائي شرائح الاتصال 256GB") == "realme|realme165g|256"
+    assert k("honor", "اونر 400 لايت 8GB RAM، تخزين 256GB 5G") == "honor|honor400lite5g|256"
+    assert k("apple", "Apple آي فون 17 برو ماكس، 256 جيجابايت") == "apple|iphone17promax|256"
+    assert k("samsung", "موبايل سامسونج جالكسي زد فولد 8 وذاكرة 256 جيجا") == k("samsung", "Samsung Galaxy Z Fold8 256GB")
+    assert k("infinix", "Infinix إنفينيكس جي تي 30 برو، سعة تخزين 512 جيجابايت") == k("infinix", "Infinix GT 30 Pro 5G 12/512")
+    assert k(None, "انفنيكس نوت ايدج بشريحتين اتصال، 256 جيجابايت") == k("infinix", "Infinix NOTE Edge 5G 8/256 GB")
+    # a gift named after the model code is not the phone: "بوكو X8 برو (هدية ساعة شاومي 5)"
+    assert k("xiaomi", "بوكو X8 برو 5G (مع هديه مجانيه ساعه شاومي 5 اكتف) - 12 جيجا بايت / 512 جيجا بايت") == "xiaomi|x8pro5g|512"
 
 
 if __name__ == "__main__":
