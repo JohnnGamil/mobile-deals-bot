@@ -955,6 +955,35 @@ def test_night_alerts_wait_for_the_morning():
     assert b.db.con.execute("SELECT COUNT(*) FROM held").fetchone()[0] == 0
 
 
+def test_a_paused_store_stays_paused_after_a_restart():
+    from pricebot.config import Config
+
+    class Shy(Store):
+        name, label = "dream2000", "Dream 2000"
+        calls = 0
+
+        async def crawl(self, target, pages):
+            Shy.calls += 1
+            self.blocked_until = time.time() + 3600
+            from pricebot.stores import StoreBlocked
+            raise StoreBlocked("Dream 2000")
+
+    db = DB(":memory:")
+    cfg = Config.__new__(Config)
+    cfg.plan = {"dream2000": {"always": [("/a/", 1)], "rotate": []}}
+    cfg.store_budget, cfg.favorite_brands = 10, set()
+    sc = Scanner(cfg, db, {"dream2000": Shy(None)}, None)
+    sc.refresh_codes = lambda: asyncio.sleep(0, result=[])
+    sc.scan_keywords = lambda sent_to=None: asyncio.sleep(0, result=0)
+    asyncio.run(sc.crawl_all())
+    assert float(db.meta_get("blocked:dream2000")) > time.time()
+    sc2 = Scanner(cfg, db, {"dream2000": Shy(None)}, None)     # "restart": a fresh store object
+    sc2.refresh_codes = sc.refresh_codes
+    sc2.scan_keywords = sc.scan_keywords
+    asyncio.run(sc2.crawl_all())
+    assert Shy.calls == 1
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

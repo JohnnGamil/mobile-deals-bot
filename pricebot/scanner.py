@@ -260,6 +260,8 @@ class Scanner:
     async def crawl_all(self) -> dict:
         started = time.time()
         self.store_runs = {}
+        for name, store in self.stores.items():    # a store that told us to stop stays paused across restarts
+            store.blocked_until = max(store.blocked_until, float(self.db.meta_get(f"blocked:{name}", "0") or 0))
         self.new_codes = await self.refresh_codes()
         jobs = []
         seen: set[str] = set()
@@ -311,6 +313,9 @@ class Scanner:
         self.health_messages = health.update(self.db, self.store_runs,
                                              {n: s.label for n, s in self.stores.items()},
                                              os.getenv("RUNNER", "laptop"))
+        for name, store in self.stores.items():
+            if store.blocked_until > time.time():
+                self.db.meta_set(f"blocked:{name}", store.blocked_until)
         counts["seconds"] = round(time.time() - started)
         counts["blocked"] = [s.label for s in self.stores.values() if s.blocked]
         self.last_run = {**counts, "at": int(time.time())}
