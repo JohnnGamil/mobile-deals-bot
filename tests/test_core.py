@@ -212,13 +212,17 @@ def test_top_and_coupon_groups():
     cfg = Config()
     sc = Scanner(cfg, db, {}, None)
     a = P(10000, sku="A"); a.category, a.brand, a.title = "mobiles", "oppo", "Oppo A5"
-    b = P(9000, sku="B"); b.category, b.brand, b.title = "mobiles", "samsung", "Galaxy A16"
+    b = P(9000, sku="B"); b.category, b.brand, b.title = "mobiles", "samsung", "Galaxy A16 128GB"
     b.coupon, b.coupon_price = "كوبون من نون: خصم 10%", 8100
-    c = P(5000, lp=6000, sku="C"); c.category, c.brand, c.title = "mobiles", "xiaomi", "Redmi 15"
+    c = P(5000, lp=6000, sku="C"); c.category, c.brand, c.title = "mobiles", "xiaomi", "Redmi 15 256GB"
     for p in (a, b, c):
         db.record(p)
     top = sc.top_deals()
     assert [p.sku for p, _ in top] == ["B", "C"]   # 10% coupon beats an unverified 16.7% store claim
+    e = P(5000, lp=9000, sku="E"); e.category, e.brand, e.title = "mobiles", "infinix", "Infinix Hot 70"
+    db.record(e)
+    assert "E" not in [p.sku for p, _ in sc.top_deals()]      # storage not written: not a "top deal"
+    db.con.execute("DELETE FROM products WHERE key LIKE '%:E'"); db.con.commit()
     groups = sc.coupon_groups()
     assert list(groups) == [("amazon", "كوبون من نون: خصم 10%")]
     db.ensure_user(1)
@@ -655,6 +659,26 @@ def test_galaxy_alone_does_not_make_samsung():
     assert normalize_brand("", "Samsung Galaxy A57 5G") == "samsung"
     assert normalize_brand("", "جالاكسي A57 256 جيجا") == "samsung"
     assert normalize_brand("Samsung", "Galaxy Buds 3 Pro") == "samsung"
+
+
+def test_sections_go_by_the_first_word_of_the_title():
+    from pricebot.catalog import section_for as s
+    assert s("Beko فرن غاز مع شواية مدمجة، 2 مروحة، مقاس 90 سم", "") == "بوتاجازات وأفران"
+    assert s("Fabyo جاكيت شتوي للبنات - وردي", "") == "ملابس وأحذية"            # "للبنات" is not coffee
+    assert s("شاشة ديل P Series ، مقاس 23.8 بوصة", "") == "لابتوب وكمبيوتر"
+    assert s("مروحة ستاند ATA مقاس 18 بوصة", "") == "تكييفات ومراوح"
+    assert s("MSI Cyborg 15 Gaming Laptop", "") == "لابتوب وكمبيوتر"
+    assert s("لعبة Ghost of Yotei PS5 - بلاي ستيشن 5", "") == "ألعاب وبلايستيشن"
+    assert s("سيارة سباق ريموت كنترول للأطفال لعبة", "") == "رياضة وألعاب أطفال"
+    assert s("Beko ماكينة تحضير قهوة إسبريسو", "") == "أجهزة مطبخ صغيرة"
+    assert s("Illy قهوة اسبريسو مطحونة", "") == "سوبرماركت ومنظفات"
+
+
+def test_samsung_a26_5g_is_the_a26():
+    from pricebot.verify import product_key as k
+    assert k("samsung", "Samsung جالكسي A26 5G 128 جيجابايت", "mobiles") == "samsung|a26|128"
+    assert k("samsung", "Samsung Galaxy A16 5G 128GB", "mobiles") == "samsung|a165g|128"   # A16 has a 4G too
+    assert k("samsung", "Samsung Galaxy A16 4G 128GB", "mobiles") == "samsung|a16|128"
 
 
 if __name__ == "__main__":

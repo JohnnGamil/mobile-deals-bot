@@ -17,7 +17,8 @@ class AlSheikh(Dream2000):
     name = "alsheikh"
     label = "Alsheikh"
     base_url = "https://alsheikhstores.com"
-    pages = 4               # about 400 products today; pages past the end come back empty
+    pages = 4
+    priority_collections: list[str] = []               # about 400 products today; pages past the end come back empty
     min_interval = 2 * 3600
 
     def skip(self, item: dict) -> bool:

@@ -225,7 +225,10 @@ class Scanner:
                 except Exception as e:
                     log.warning("plan %s failed: %s", name, e)
             budget = self.cfg.store_budget * getattr(store, "budget_factor", 1)
-            jobs.append(self._crawl_store(store, list(plan.get("always", [])), rotation, budget))
+            always = list(plan.get("always", []))
+            if not store.blocked and hasattr(store, "priority"):
+                always += store.priority()            # e.g. Dream 2000's phones, before the long rotation
+            jobs.append(self._crawl_store(store, always, rotation, budget))
         results = await asyncio.gather(*jobs)
         users = self.db.users()
         # the very first crawl only builds history: no "new item" alerts from an empty database
@@ -345,14 +348,27 @@ class Scanner:
             d = analyze(self.db, p)
             score = self.saving_pct(p, d)
             if score > 0:
+                proven = (d.has_history and d.best_drop > 0) or d.vs_others is not None or d.claim_verified
+                if p.category == "mobiles" and not (d.has_history and d.best_drop > 0):
+                    mk = product_key(p.brand, p.title, p.category)
+                    if mk and mk.endswith("|0"):
+                        continue          # storage not written: a comparison could be with a bigger version
+                if section is None and not proven:
+                    score *= 0.5          # only the store's word for it: behind the deals we could check
                 out.append((score, p, d))
         out.sort(key=lambda x: -x[0])
-        result, titles = [], set()
+        result, titles, per_section = [], set(), {}
         for _, p, d in out:   # the same phone in several colours shows up once
             t = (p.store, product_key(p.brand, p.title, p.category) or p.title.rsplit("-", 1)[0].strip())
-            if t not in titles:
-                titles.add(t)
-                result.append((p, d))
+            if t in titles:
+                continue
+            if section is None:           # everything: a mix, not ten jackets
+                sec = p.category or "أخرى"
+                if per_section.get(sec, 0) >= 2:
+                    continue
+                per_section[sec] = per_section.get(sec, 0) + 1
+            titles.add(t)
+            result.append((p, d))
             if len(result) >= limit:
                 break
         return result

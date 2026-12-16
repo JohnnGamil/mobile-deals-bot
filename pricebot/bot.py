@@ -19,6 +19,7 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, Con
                           MessageHandler, filters)
 
 from .config import Config
+from .verify import product_key
 from .db import ALL_STORES, DB
 from .deals import DAY, DealInfo
 from .catalog import SECTION_NAMES, find_section, normalize_brand
@@ -182,39 +183,58 @@ class PriceBot:
 
     # ---------- price history ----------
     async def send_history(self, chat: int, key: str) -> None:
-        """A chart of the same model on every store (one line each), with the numbers in the caption."""
+        """The same model on every store: a chart once there is real history, and the numbers in words."""
+        from datetime import datetime
         from .chart import price_chart
         prod = self.db.product(key)
-        rows = self.db.history(key, 0)
-        title = prod["title"] if prod else key
-        text = history_text(title, rows)
+        if prod is None:
+            await self.app.bot.send_message(chat, "المنتج ده مش موجود عندي دلوقتي 🤔")
+            return
+        cheapest: dict[str, tuple[float, str]] = {}      # per store, its cheapest listing of this model
+        for k in self.db.model_keys(prod):
+            other = self.db.product(k)
+            if other is not None and (other["store"] not in cheapest or other["last_price"] < cheapest[other["store"]][0]):
+                cheapest[other["store"]] = (other["last_price"], k)
+        if not cheapest:
+            cheapest[prod["store"]] = (prod["last_price"], key)
         series: dict[str, list[tuple[int, float]]] = {}
-        if prod is not None:
-            cheapest: dict[str, tuple[float, str]] = {}       # per store, its cheapest listing of this model
-            for k in self.db.model_keys(prod):
-                other = self.db.product(k)
-                if other is not None and (other["store"] not in cheapest or other["last_price"] < cheapest[other["store"]][0]):
-                    cheapest[other["store"]] = (other["last_price"], k)
-            for store, (_, k) in cheapest.items():
-                pts = [(r["ts"], r["price"]) for r in self.db.history(k, 0)]
-                if pts:
-                    series[STORE_LABELS.get(store, store)] = pts
-            verdict = self.db.price_verdict(self.db.model_keys(prod), prod["last_price"])
-            if verdict:
-                text += "\n\n" + verdict
-            if len(series) > 1:
-                now = " · ".join(f"{s} {pts[-1][1]:,.0f}" for s, pts in sorted(series.items(), key=lambda kv: kv[1][-1][1]))
-                text += f"\n🏪 نفس الموديل دلوقتي: {html.escape(now)}"
-        png = await asyncio.to_thread(price_chart, series) if series else None
-        if png:   # the picture replaces the little text sparkline
-            text = "\n".join(line for line in text.splitlines() if not line.startswith("<code>"))
+        for store, (_, k) in cheapest.items():
+            pts = [(r["ts"], r["price"]) for r in self.db.history(k, 0)]
+            if pts:
+                series[STORE_LABELS.get(store, store)] = pts
+        allpts = [(t, p, s) for s, pts in series.items() for t, p in pts]
+        lines = [f"📈 <b>تاريخ السعر</b> — {html.escape(prod['title'][:110])}", ""]
+        now_rows = sorted(cheapest.items(), key=lambda kv: kv[1][0])
+        lines.append("🏪 <b>الأسعار دلوقتي:</b>")
+        for n, (store, (price, _)) in enumerate(now_rows):
+            mark = "👈 الأرخص" if n == 0 and len(now_rows) > 1 else ""
+            lines.append(f"  • {STORE_LABELS.get(store, store)}: <b>{egp(price)}</b> {mark}".rstrip())
+        if allpts:
+            low = min(allpts, key=lambda x: x[1])
+            high = max(allpts, key=lambda x: x[1])
+            day = lambda t: datetime.fromtimestamp(t, ZoneInfo("Africa/Cairo")).strftime("%d/%m")
+            span = (max(t for t, _, _ in allpts) - min(t for t, _, _ in allpts)) / 86400
+            lines += ["", f"📉 أقل سعر اتسجل: <b>{egp(low[1])}</b> في {low[2]} ({day(low[0])})",
+                      f"📈 أعلى سعر اتسجل: {egp(high[1])} في {high[2]} ({day(high[0])})",
+                      f"🕒 بنتابعه من {round(span)} يوم" if span >= 1 else f"🕒 بنتابعه من {max(1, round(span * 24))} ساعة"]
+            lines[-1] += f" ({len(allpts)} قراءة)"
+        verdict = self.db.price_verdict(self.db.model_keys(prod), prod["last_price"])
+        if verdict:
+            lines += ["", verdict]
+        # a chart only when there is something to see: a day of readings with at least one price change
+        span_s = (max(t for t, _, _ in allpts) - min(t for t, _, _ in allpts)) if allpts else 0
+        moved = any(len({p for _, p in pts}) > 1 for pts in series.values())
+        png = await asyncio.to_thread(price_chart, series) if span_s >= 86400 and (moved or len(series) > 1) and len(allpts) >= 3 else None
+        if png is None:
+            lines += ["", "ℹ️ لسه بنجمع تاريخ للموديل ده، الرسم البياني هيظهر لما يبقى فيه يوم كامل من الأسعار."]
+        text = "\n".join(lines)
         if png and len(text) <= 1000:
             try:
                 await self.app.bot.send_photo(chat, png, caption=text, parse_mode=ParseMode.HTML)
                 return
             except Exception as e:
                 log.info("chart photo failed, sending text: %s", e)
-        await self.app.bot.send_message(chat, text, parse_mode=ParseMode.HTML)
+        await self.app.bot.send_message(chat, text, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
     # ---------- owner ----------
     async def tell_owner(self, messages: list[str]) -> None:
@@ -323,7 +343,7 @@ class PriceBot:
 
     def top_message(self, brand: str | None, section: str | None = "mobiles") -> tuple[str, Kb | None]:
         deals = self.scanner.top_deals(brand, limit=10, section=section)
-        what = "الموبايلات" if section == "mobiles" else ("كل المنتجات" if section is None else section)
+        what = "الموبايلات" if section == "mobiles" else ("كل الأقسام" if section is None else section)
         if not deals:
             if not self.scanner.last_run and not self.db.stats()["points"]:
                 return "⏳ البوت بيعمل أول لفة على المتاجر دلوقتي. جرب /top كمان شوية.", None
@@ -346,15 +366,23 @@ class PriceBot:
             other = d.cheapest_other
             cmp_txt = f"\n    🔎 {STORE_LABELS.get(other[0], other[0])}: {egp(other[1])}" if other else ""
             tax = {"paid": " · 🧾✅ مدفوع الضريبة", "unpaid": " · 🧾❌ مش مدفوع"}.get(d.tax or "", " · 🧾❓ الضريبة مش مكتوبة")
+            if p.category != "mobiles" and not d.tax:
+                tax = ""                                   # tax status matters for phones
+            mk = product_key(p.brand, p.title, p.category) if p.category == "mobiles" else None
+            if mk and mk.endswith("|0"):
+                tax += "\n    💾❓ المساحة مش مكتوبة في الإعلان، اتأكد منها قبل ما تشتري"
             lines.append(f'{n}. {star}<a href="{html.escape(p.url)}">{html.escape(p.title[:65])}</a>\n'
                          f"    💰 <b>{egp(p.price)}</b> · {STORE_LABELS.get(p.store, p.store)}\n    {why}{tax}{cmp_txt}")
             rows.append([Btn(f"{n}. 🛒 {p.title[:28]}", url=self.stores[p.store].affiliate_url(p))])
+        rows.append([Btn(label, callback_data=f"tp:{key}") for label, key in
+                     (("🔀 كله", "all"), ("📱 موبايلات", "mobiles"), ("💻 لابتوب", "لابتوب"), ("📺 شاشات", "تلفزيونات"))
+                     if key != (section or "all") and find_section(key if key != "mobiles" else "موبايل") != section])
         return "\n".join(lines), Kb(rows)
 
     async def cmd_top(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         self.db.ensure_user(u.effective_chat.id)
         words = " ".join(c.args).strip()
-        section, brand = "mobiles", None
+        section, brand = None, None           # no words: the best of everything
         if words in ("كله", "الكل", "all", "كل"):
             section = None
         elif words:
@@ -641,6 +669,12 @@ class PriceBot:
             self.db.set_user(chat, stores=",".join(s for s in ALL_STORES.split(",") if s in on))
             await q.answer()
             await q.edit_message_reply_markup(self.stores_kb(chat))
+        elif action == "tp":
+            await q.answer()
+            section = None if arg == "all" else ("mobiles" if arg == "mobiles" else find_section(arg))
+            text, kb = self.top_message(None, section)
+            await c.bot.send_message(chat, text, parse_mode=ParseMode.HTML, reply_markup=kb,
+                                     disable_web_page_preview=True)
         elif action == "kb":
             query = self._queries.get(arg) or self.db.meta_get(f"q:{arg}") or None
             if not query:

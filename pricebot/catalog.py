@@ -100,7 +100,7 @@ def normalize_brand(brand: str | None, title: str = "") -> str | None:
 
 # section label -> words (title or store category). Order matters: first match wins.
 SECTIONS: list[tuple[str, list[str]]] = [
-    ("إكسسوارات موبايل", ["جراب", "كفر", "اسكرينة", "اسكرين", "حماية شاشة", "screen protector", "case cover",
+    ("إكسسوارات موبايل", ["جراب", "سكرين", "كفر", "اسكرينة", "اسكرين", "حماية شاشة", "screen protector", "case cover",
                           "شاحن", "charger", "كابل", "cable", "باور بانك", "power bank", "حامل موبايل", "شواحن",
                           "إكسسوارات موبايل", "اكسسوارات موبايل", "الشواحن", "battery pack", "smarttag", "سمارت تاج",
                           "airtag", "اير تاج", "باقة الحماية"]),
@@ -116,13 +116,17 @@ SECTIONS: list[tuple[str, list[str]]] = [
                "matepad", "ريدمي باد", "redmi pad", "شاومي باد", "xiaomi pad", "هونر باد", "honor pad", "lenovo tab", "لينوفو تاب",
                "تاب "]),
     ("لابتوب وكمبيوتر", ["laptop", "لابتوب", "لاب توب", "notebook", "macbook", "ماك بوك", "ماكبوك", "imac", "آي ماك", "كمبيوتر", "desktop", "all-in-one",
-                          "computing", "computers", "laptops", "شاشة كمبيوتر", "monitor", "طابعة", "printer",
+                          "computing", "computers", "laptops", "كارت شاشة", "كارت شاشه", "شاشة ديل", "شاشة اتش بي", "شاشة لينوفو", "شاشة اسوس", "شاشة ايسر",
+                          "شاشة بينكيو", "شاشة ام اس اي", "شاشة جيجابايت", "شاشة aoc", "شاشة فيوسونيك", "شاشة ألعاب",
+                          "شاشة العاب", "شاشة جيمنج", "شاشة جيمينج", "gaming monitor", "graphics card", "rtx", "gpu",
+                          "شنطة لاب توب", "شنطه لاب توب", "حقيبة لاب توب", "حقيبة ظهر لاب توب", "شنطة ظهر للاب توب",
+                          "حافظة لاب توب", "laptop bag", "laptop backpack", "gaming laptop", "لاب توب جيمنج", "شاشة كمبيوتر", "monitor", "طابعة", "printer",
                           "كيبورد", "keyboard", "ماوس", "mouse", "هارد", "ssd", "فلاشة", "راوتر", "router",
                           "واي فاي", "wifi", "wi-fi", "اكسس بوينت", "access point", "mesh", "سويتش شبكة",
                           "كارت شبكة", "ups", "محول usb", "hdmi", "usb-c", "محطة ارساء", "docking", "hub",
                           "باركود", "routers", "networking", "computer accessories"]),
-    ("ألعاب وبلايستيشن", ["playstation", "بلايستيشن", "بلاي ستيشن", "ps5", "ps4", "xbox", "nintendo", "gaming",
-                          "جيمينج", "دراع", "ذراع تحكم", "dualsense", "controller", "video games", "consoles"]),
+    ("ألعاب وبلايستيشن", ["playstation", "بلايستيشن", "بلاي ستيشن", "ps5", "ps4", "xbox", "nintendo",
+                          "دراع", "العاب فيديو", "ألعاب فيديو", "video game", "ذراع تحكم", "dualsense", "controller", "video games", "consoles"]),
     ("تلفزيونات", ["تلفزيون", "تليفزيون", "شاشة سمارت", "شاشه سمارت", "smart tv", " tv ", "television", "tv-video",
                    "tvs", "led tv", "qled", "oled", "بوصة", "بوصه", "شاشة ال اي دي", "projector", "بروجكتور"]),
     ("تكييفات ومراوح", ["تكييف", "مكيف", "air conditioner", "split ac", "climate", "air-conditioners",
@@ -133,7 +137,7 @@ SECTIONS: list[tuple[str, list[str]]] = [
     ("بوتاجازات وأفران", ["بوتاجاز", "بوتجاز", "cooker", "فرن", "oven", "ميكروويف", "microwave", "سخان",
                           "heater", "شفاط", "hood", "مسطح", "hob"]),
     ("أجهزة مطبخ صغيرة", ["قلاية", "air fryer", "خلاط", "blender", "كبة", "chopper", "محضرة", "food processor",
-                          "كاتل", "غلاية", "kettle", "ماكينة قهوة", "coffee maker", "coffee machine", "عجان", "mixer", "توستر", "toaster",
+                          "كاتل", "غلاية", "kettle", "ماكينة قهوة", "مكبس قهوة", "ماكينة تحضير قهوة", "مطحنة قهوة", "ماكينة اسبريسو", "ماكينة إسبريسو", "coffee maker", "coffee machine", "عجان", "mixer", "توستر", "toaster",
                           "مكواة", "iron", "kitchen appliances", "اير فراير", "ايرفراير", "مقلاة هوائية",
                           "هاند بلندر", "مفرمة", "مضرب", "محضر طعام", "معالج طعام", "عصارة", "juicer",
                           "حلة ضغط", "حله ضغط", "pressure cooker", "صانعة قهوة", "اسبريسو", "إسبريسو", "آلة صنع القهوة", "آلة القهوة", "espresso", "ساندوتش",
@@ -145,7 +149,7 @@ SECTIONS: list[tuple[str, list[str]]] = [
                  "microphone"]),
     ("رياضة وألعاب أطفال", ["لعبة", "العاب اطفال", "toys", "مكعبات", "دراجة", "عجلة", "تمارين", "fitness",
                             "sports", "dumbbell", "دمبل", "سكوتر", "اسكوتر", "مشاية كهربائية", "treadmill", "scooter", "السكوترات", "sports equipment", "toys games", "strollers gear", "nursery"]),
-    ("عربيات وموتوسيكلات", ["سيارة", "سياره", "عربية", "automobile", "car ", "motorcycle", "موتوسيكل", "اطار",
+    ("عربيات وموتوسيكلات", ["سيارة", "سياره", "عربية", "automobile", "car ", "motorcycle", "موتوسيكل", "اطار", "إطار", "منفاخ",
                             "كاوتش", "زيت موتور", "زيت محرك", "20w-50", "10w-40", "5w-30", "حصائر أرضية", "engine oil", "motor oil", "car electronics accessories"]),
     ("تجميل وعناية", ["شامبو", "بلسم", "جل استحمام", "شاور جل", "شاور جيل", "جيل استحمام", "مسكرة", "ماسكرا",
                       "كونتور", "لون شعر", "صبغة شعر", "مزيل العرق", "معجون الاسنان", "معجون الأسنان", "أظافر",
@@ -180,6 +184,8 @@ def _section_pattern(words: list[str]) -> re.Pattern:
             parts.append(r"(?<![a-z0-9])" + re.escape(w) + r"(?![a-z0-9])")
         elif " " in w or len(w) > 5:
             parts.append(re.escape(w))   # phrases and long words are specific enough as they are
+        elif len(w) <= 2:   # "بن": only the word itself ("للبنات" is not coffee)
+            parts.append(r"(?<![\u0621-\u064a])(?:ال)?" + re.escape(w) + r"(?![\u0621-\u064a])")
         else:
             # short Arabic words: a whole word, with ال / و / ب / ل in front and plural or feminine endings,
             # so "أرز" isn't "أرزوم", "زيت" isn't "زيتوني" and "فول" isn't "فولت"
@@ -196,13 +202,37 @@ PARTS_SECTION = "قطع غيار وحوامل"
 
 
 def section_for(title: str, store_category: str | None = None) -> str | None:
-    text = f" {(title or '').lower()} | {(store_category or '').lower().replace('-', ' ')} "
-    for label, rx in _SECTION_RES:
+    """The section whose word comes first in the title ("فرن غاز ... 2 مروحة" is an oven, not a fan);
+    the store's own category only when the title names none."""
+    label = _first_section(f" {(title or '').lower()} ")
+    if label is None and store_category:
+        label = _first_section(f" {store_category.lower().replace('-', ' ')} ")
+    if label is None:
+        return PARTS_SECTION if is_part(title) else None
+    if label != "إكسسوارات موبايل" and is_part(title):
+        return PARTS_SECTION
+    return label
+
+
+# words that decide the section wherever they are: "لعبة ... - بلاي ستيشن 5" is a game, not a toy,
+# "شنطة ظهر للاب توب" and "Gaming Laptop" belong with laptops
+_STRONG = [
+    ("ألعاب وبلايستيشن", re.compile(r"(?<![a-z0-9])(ps[345]|playstation|xbox|nintendo)(?![a-z0-9])|بلاي ?ستيشن|نينتندو")),
+    ("رياضة وألعاب أطفال", re.compile(r"لعب[ةه] (?:سيار|عربي)|سيار[ةه] لعب[ةه]|(?:لعب[ةه]|سيار[ةه]|عربي[ةه]).{0,40}للأطفال|toy car")),
+]
+
+
+def _first_section(text: str) -> str | None:
+    for label, rx in _STRONG:
         if rx.search(text):
-            if label != "إكسسوارات موبايل" and is_part(title):
-                return PARTS_SECTION
             return label
-    return PARTS_SECTION if is_part(title) else None
+    best = None
+    for order, (label, rx) in enumerate(_SECTION_RES):
+        m = rx.search(text)
+        # first in the title wins; at the same place the longer phrase ("ماكينة تحضير قهوة" over "قهوة")
+        if m and (best is None or (m.start(), -len(m.group(0)), order) < best[:3]):
+            best = (m.start(), -len(m.group(0)), order, label)
+    return best[3] if best else None
 
 
 SECTION_NAMES = ["موبايلات"] + [s for s, _ in SECTIONS] + ["قطع غيار وحوامل"]

@@ -11,7 +11,7 @@ from .amazon import guess_brand
 from .base import looks_like_phone, Product, Store
 
 BASE = "https://dream2000.com"
-PAGES = 20   # the catalog is a few thousand products; pages past the end come back empty
+PAGES = 30   # the catalog is over 5,000 products (Dec 2026); pages past the end come back empty
 
 
 class Dream2000(Store):
@@ -20,6 +20,8 @@ class Dream2000(Store):
     label = "Dream 2000"
     base_url = BASE
     pages = PAGES
+    # read on every crawl before the rotation, so phones never wait behind 5,000 other products
+    priority_collections = ["mobiles"]
     min_delay = 8.0
     max_delay = 12.0
     min_interval = 3 * 3600   # one full pass every 3 hours is plenty for this catalog
@@ -34,7 +36,22 @@ class Dream2000(Store):
     async def plan(self) -> list[tuple[str, int]]:
         return [(str(n), 1) for n in range(1, self.pages + 1)]
 
+    def priority(self) -> list[tuple[str, int]]:
+        return [(f"c:{h}", 8) for h in self.priority_collections]
+
     async def crawl(self, target: str, pages: int) -> list[Product]:
+        if target.startswith("c:"):                  # a whole collection: /collections/<handle>/products.json
+            out: list[Product] = []
+            for n in range(1, pages + 1):
+                text = await self._get(f"{self.base_url}/collections/{target[2:]}/products.json?limit=250&page={n}")
+                got = self.parse_feed(text, phone_hint=target[2:] in ("mobiles", "smartphones"))
+                out += got
+                try:
+                    if len(json.loads(text).get("products", [])) < 250:
+                        break
+                except ValueError:
+                    break
+            return out
         return self.parse_feed(await self._get(f"{self.base_url}/products.json?limit=250&page={target}"))
 
     def skip(self, item: dict) -> bool:
@@ -51,7 +68,7 @@ class Dream2000(Store):
         k = kind.lower()
         return ("mobile" in k or "موبايل" in kind) and "accessor" not in k
 
-    def parse_feed(self, text: str) -> list[Product]:
+    def parse_feed(self, text: str, phone_hint: bool = False) -> list[Product]:
         try:
             items = json.loads(text).get("products", [])
         except ValueError:
@@ -65,7 +82,7 @@ class Dream2000(Store):
             generic = {"appliances", "large-home-appliances", "small-home-appliances", "new-arrivals", "offers",
                        "best-sellers", "all", "sale"}
             kind = kind or next((t for t in tags if t not in generic), "") or (tags[0] if tags else "")
-            phone_tag = any(("mobile" in t or "smartphone" in t) and "accessor" not in t for t in tags)
+            phone_tag = phone_hint or any(("mobile" in t or "smartphone" in t) and "accessor" not in t for t in tags)
             img = (it.get("images") or [{}])[0].get("src") if it.get("images") else None
             for v in it.get("variants", []):
                 if not v.get("available", True):

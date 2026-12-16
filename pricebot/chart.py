@@ -52,7 +52,8 @@ def price_chart(series: dict[str, list[tuple[int, float]]], now: int | None = No
         for side in ("top", "right"):
             ax.spines[side].set_visible(False)
         ax.set_ylabel("EGP")
-        ax.legend(loc="best", fontsize=9, frameon=False)
+        ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.13), ncol=min(len(series), 4),
+                  fontsize=9, frameon=False)   # under the chart: never on top of a line
         ymin = min(p for v in series.values() for _, p in v)
         ymax = max(p for v in series.values() for _, p in v)
         pad = max((ymax - ymin) * 0.15, ymax * 0.02)
