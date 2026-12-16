@@ -24,7 +24,7 @@ from . import installments
 from .db import ALL_STORES, DB
 from .deals import DAY, DealInfo
 from .catalog import short_title, SECTION_NAMES, find_section, normalize_brand
-from .messages import (market_text, monthly_text, installment_map_text, HELP, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text,
+from .messages import (installment_digest_text, market_text, monthly_text, installment_map_text, HELP, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text,
                        keyword_alert_text, price_text, budget_text)
 from .scanner import Scanner
 from .stores.couponsites import CouponSites
@@ -656,6 +656,14 @@ class PriceBot:
                         await self.app.bot.send_message(u["chat_id"], ("🌙 ملخص النهارده\n\n" if n == 0 else "") + text,
                                                         parse_mode=ParseMode.HTML, reply_markup=kb,
                                                         disable_web_page_preview=True)
+                longer = self.db.longer_installments(int(time.time()) - 86400)
+                bank = u["bank"] if "bank" in u.keys() else None
+                tiers = self.db.installment_map(bank, u["stores"].split(","), per_tier=1,
+                                                tiers=(1000, 2000, 3000, 5000))
+                text = installment_digest_text(longer, tiers, bank)
+                if text:
+                    await self.app.bot.send_message(u["chat_id"], text, parse_mode=ParseMode.HTML,
+                                                    disable_web_page_preview=True)
             except Exception:
                 log.exception("daily digest failed for %s", u["chat_id"])
 

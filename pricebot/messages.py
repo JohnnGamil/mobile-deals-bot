@@ -298,6 +298,29 @@ def budget_text(budget, section: str | None, models: list[dict], limit: int = 10
     return "\n".join(lines)
 
 
+def installment_digest_text(longer, tiers, bank: str | None = None) -> str | None:
+    """The daily digest's installment part: plans that got longer today, and the strongest phone per payment."""
+    if not longer and not tiers:
+        return None
+    lines = ["💳 <b>التقسيط بدون فوايد النهارده</b>" + (f" (بكارتك {html.escape(bank)})" if bank else "")]
+    if longer:
+        lines += ["", "📈 <b>تقسيط اتمد</b>:"]
+        for r, before, after in longer:
+            was = f"كان {before}" if before else "جديد"
+            lines.append(f'   • <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 50))}</a>: '
+                         f'لحد <b>{installments._months_word(after)}</b> ({was}) = '
+                         f'{r["last_price"] / after:,.0f}/شهر · {STORE_LABELS.get(r["store"], r["store"])}')
+    if tiers:
+        lines += ["", "🗺️ <b>أقوى موبايل بكل قسط</b>:"]
+        for tier, models in tiers:
+            m = models[0]
+            r = m["row"]
+            lines.append(f'   • لحد {egp(tier)}: <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 40))}</a>'
+                         f' ({m["monthly"]:,.0f} × {m["months"]})')
+        lines.append("\nالتفاصيل: /taqseet")
+    return "\n".join(lines)
+
+
 def market_text(idx: dict, limit: int = 4) -> str:
     """/index: did phone prices go up or down, by brand, and the biggest movers."""
     if not idx["windows"]:

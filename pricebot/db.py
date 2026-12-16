@@ -112,6 +112,7 @@ class DB:
             self.con.execute("ALTER TABLE users ADD COLUMN scope TEXT DEFAULT 'all'")   # 'all' or 'mobiles'
         if "night" not in ucols:      # 1: alerts between midnight and 8 AM wait for the morning
             self.con.execute("ALTER TABLE users ADD COLUMN night INTEGER DEFAULT 1")
+        self.con.execute("CREATE TABLE IF NOT EXISTS inst_events (key TEXT, before INTEGER, after INTEGER, ts INTEGER)")
         self.con.execute("CREATE TABLE IF NOT EXISTS held (chat_id INTEGER, key TEXT, price REAL, reason TEXT, ts INTEGER)")
         if "bank" not in ucols:       # the user's bank card, for installment lengths
             self.con.execute("ALTER TABLE users ADD COLUMN bank TEXT")
@@ -165,6 +166,15 @@ class DB:
             p.category = section_for(p.title, p.category) or "أخرى"
         mkey = product_key(p.brand, p.title, p.category)
         tax = tax_status(f"{p.title} {p.seller or ''}")
+        new_inst = getattr(p, "installment", None)
+        if new_inst:                         # the 0% plan got longer: remembered for the daily digest
+            from .installments import decode
+            old = self.con.execute("SELECT inst FROM products WHERE key=?", (p.key,)).fetchone()
+            before = (decode(old[0]) or (None, 0))[1] if old and old[0] else 0
+            after = (decode(new_inst) or (None, 0))[1]
+            if old is not None and after > before:
+                self.con.execute("INSERT INTO inst_events(key, before, after, ts) VALUES(?,?,?,?)",
+                                 (p.key, before, after, now))
         self.con.execute(
             """INSERT INTO products(key, store, sku, title, url, image, last_price, last_list_price,
                                    first_seen, last_seen, brand, category, coupon, coupon_price, model_key, tax, peers,
@@ -347,10 +357,30 @@ class DB:
         models.sort(key=lambda m: -m["row"]["last_price"])
         return words, models
 
+    def longer_installments(self, since: int, limit: int = 6) -> list[tuple]:
+        """(product row, months before, months now) for phones whose 0% plan got longer since then, one per model,
+        the longest jump first; only ones still on sale with that plan."""
+        out, seen = [], set()
+        for key, before, after in self.con.execute(
+                "SELECT key, MIN(before), MAX(after) FROM inst_events WHERE ts>=? GROUP BY key "
+                "ORDER BY MAX(after) - MIN(before) DESC", (since,)):
+            r = self.product(key)
+            if r is None or r["category"] != "mobiles" or r["last_seen"] < since:
+                continue
+            plan = self.installment(r)
+            mk = r["model_key"] or key
+            if not plan or plan[1] < after or mk in seen:
+                continue
+            seen.add(mk)
+            out.append((r, before, after))
+            if len(out) == limit:
+                break
+        return out
+
     TIERS = (1000, 1500, 2000, 2500, 3000, 4000, 5000, 7000)
 
-    def installment_map(self, bank: str | None = None, stores: list[str] | None = None, per_tier: int = 2
-                        ) -> list[tuple[int, list[dict]]]:
+    def installment_map(self, bank: str | None = None, stores: list[str] | None = None, per_tier: int = 2,
+                        tiers: tuple = ()) -> list[tuple[int, list[dict]]]:
         """/taqseet: for each monthly amount, the strongest phones (dearest) whose 0% payment is above the tier
         below and within this one. One entry per model, its lowest monthly offer."""
         def score(r):
@@ -361,7 +391,7 @@ class DB:
             m["months"] = self.card_months(m["row"], bank)
             m["monthly"] = m["row"]["last_price"] / m["months"]
         out, low = [], 0
-        for tier in self.TIERS:
+        for tier in tiers or self.TIERS:
             inside = [m for m in models if low < m["monthly"] <= tier]
             inside.sort(key=lambda m: -m["row"]["last_price"])
             if inside:

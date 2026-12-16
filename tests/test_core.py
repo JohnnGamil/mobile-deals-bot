@@ -1235,6 +1235,26 @@ def test_longer_installment_alert():
     assert sc._longer_installment(p.key, before) is None            # told once
 
 
+def test_installment_digest():
+    from pricebot.messages import installment_digest_text
+    db = DB(":memory:")
+    now = int(time.time())
+    p = _prod("vodafone", "1", "Samsung Galaxy S26 256GB", 51999, category="mobiles")
+    p.installment = "فودافون|12"
+    db.record(p, now - 2 * DAY)
+    q = _prod("orange", "2", "Samsung Galaxy A57 256GB", 36000, category="mobiles")
+    q.installment = "تقسيط أورنج|24"
+    db.record(q, now - 2 * DAY)
+    p.installment = "الإمارات دبي الوطني|24|6,12,18,24|الإمارات دبي الوطني:24;CIB:18"
+    db.record(p)
+    db.record(q)                                          # same plan: not an event
+    longer = db.longer_installments(now - DAY)
+    assert [(r["key"], b, a) for r, b, a in longer] == [("vodafone:1", 12, 24)]
+    text = installment_digest_text(longer, db.installment_map(tiers=(1000, 2000, 3000)))
+    assert "تقسيط اتمد" in text and "لحد <b>24 شهر</b> (كان 12)" in text and "لحد 2,000" in text
+    assert installment_digest_text([], []) is None
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
