@@ -1,6 +1,7 @@
 """Telegram side: commands, buttons and sending alerts."""
 from __future__ import annotations
 
+import asyncio
 import html
 import logging
 import re
@@ -519,6 +520,7 @@ class PriceBot:
             await app.post_init(app)
         await app.start()                   # job queue + update dispatcher
         offset, next_check, waiting_logged, failures, outage = None, 0.0, False, 0, False
+        answering = False
         try:
             await app.bot.delete_webhook()
             await handoff.heartbeat()       # from now on, new cloud runs stay quiet
@@ -527,6 +529,7 @@ class PriceBot:
                     if outage:              # back after a long outage: claim the bot before polling
                         await handoff.heartbeat()
                     if await handoff.cloud_is_answering():
+                        answering = False
                         if not waiting_logged:
                             log.info("handoff: a cloud run is answering Telegram, waiting for it to finish")
                             waiting_logged = True
@@ -538,8 +541,12 @@ class PriceBot:
                     next_check = time.time() + 60
                 try:
                     updates = await app.bot.get_updates(offset=offset, timeout=25, allowed_updates=Update.ALL_TYPES)
+                    if not answering:
+                        log.info("handoff: the laptop is answering Telegram")
+                        answering = True
                     failures = 0
                 except Conflict:
+                    answering = False
                     log.warning("handoff: Telegram says another copy is polling; stepping back")
                     next_check = 0
                     await asyncio.sleep(30)
