@@ -254,10 +254,24 @@ function norm(s) {
 }
 const ALIAS = {"سامسونج": "samsung", "ايفون": "iphone", "شاومي": "xiaomi", "ريدمي": "redmi", "اوبو": "oppo",
   "هونر": "honor", "فيفو": "vivo", "ريلمي": "realme", "انفينكس": "infinix", "تكنو": "tecno", "جالكسي": "galaxy"};
+// the words people type for model names, in Arabic ("جالاكسي اس 26 الترا", "ريدمي نوت 17 برو")
+const MODEL_WORDS = {"برو": "pro", "ماكس": "max", "الترا": "ultra", "التره": "ultra", "نوت": "note", "بلس": "plus",
+  "لايت": "lite", "اس": "s", "اي": "a", "ايه": "a", "ام": "m", "زد": "z", "فولد": "fold", "فليب": "flip", "سبارك": "spark",
+  "هوت": "hot", "سمارت": "smart", "نوفا": "nova", "رينو": "reno", "بوكو": "poco", "بيكسل": "pixel", "جالاكسي": "galaxy",
+  "جلاكسي": "galaxy", "سامسونغ": "samsung", "اونر": "honor", "انفنكس": "infinix", "انفينيكس": "infinix", "هواوي": "huawei",
+  "ابل": "apple", "موتورولا": "motorola", "نوكيا": "nokia", "بلاي": "play", "ميني": "mini", "اير": "air", "ايدج": "edge"};
+function queryWords(q) {
+  const ws = norm(q).replace(/اف ?اي/g, "fe").split(" ").filter(Boolean).map(w => ALIAS[w] || MODEL_WORDS[w] || w);
+  const out = [];
+  for (let i = 0; i < ws.length; i++)       // "s 26" -> "s26", "a 57" -> "a57"
+    if (/^[a-z]$/.test(ws[i]) && /^\d/.test(ws[i + 1] || "")) { out.push(ws[i] + ws[i + 1]); i++; } else out.push(ws[i]);
+  return out;
+}
 function matches(m, q) {
   if (!q) return true;
   const hay = norm(m.t + " " + m.b + " " + m.k.replace(/\|/g, " "));
-  return norm(q).split(" ").every(w => hay.includes(ALIAS[w] || w) || hay.includes(w));
+  const all = hay + " " + hay.replace(/[\s\-]+/g, "");     // "S26 Ultra" also as "s26ultra" (the model key's spelling)
+  return queryWords(q).every(w => all.includes(w));
 }
 function ladder(offers) {
   const lo = offers[0].p, hi = offers[offers.length - 1].p, span = Math.max(hi - lo, lo * 0.02);
