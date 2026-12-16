@@ -30,7 +30,10 @@ jobs:
           age=$(( $(date +%s) - ${LAPTOP_SEEN:-0} ))
           echo "laptop heartbeat ${age}s ago"
           # laptop pings every 5 min; if seen in the last 20 min it does everything itself
-          if [ "$age" -lt 1200 ] && [ "${{ inputs.force }}" != "true" ]; then echo "on=true" >> "$GITHUB_OUTPUT"; else echo "on=false" >> "$GITHUB_OUTPUT"; fi
+          # a forced test run still runs then, but only crawls: one copy only may answer Telegram
+          if [ "$age" -lt 1200 ]; then laptop=true; else laptop=false; fi
+          echo "laptop_on=$laptop" >> "$GITHUB_OUTPUT"
+          if [ "$laptop" = true ] && [ "${{ inputs.force }}" != "true" ]; then echo "on=true" >> "$GITHUB_OUTPUT"; else echo "on=false" >> "$GITHUB_OUTPUT"; fi
 
       - uses: actions/checkout@v4
 
@@ -52,7 +55,7 @@ jobs:
           restore-keys: pricebot-db-
 
       - name: Run the bot once
-        if: steps.laptop.outputs.on != 'true'
+        if: steps.laptop.outputs.on != 'true' && steps.laptop.outputs.laptop_on != 'true'
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           BOT_CONTACT: ${{ vars.BOT_CONTACT }}
@@ -60,6 +63,30 @@ jobs:
           DB_PATH: data/pricebot.db
           POLL_SECONDS: ${{ inputs.force && '20' || '180' }}
           RUNNER: cloud
+          LAPTOP_ON: "false"
+          OWNER_CHAT_ID: ${{ vars.OWNER_CHAT_ID }}
+          PYTHONIOENCODING: utf-8
+          STORE_BUDGET: ${{ inputs.force && '120' || '300' }}   # Jumia gets twice this
+          # one shared database with the laptop, kept on the "data" branch
+          SYNC_REPO: ${{ github.repository }}
+          SYNC_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SYNC_DIR: ${{ runner.temp }}/sync
+        run: |
+          mkdir -p data
+          python -m pricebot.cloud
+
+      # forced test run while the laptop is on: a different step name, so the laptop knows
+      # this run won't touch Telegram and keeps answering (see pricebot/handoff.py)
+      - name: Crawl only (the laptop answers Telegram)
+        if: steps.laptop.outputs.on != 'true' && steps.laptop.outputs.laptop_on == 'true'
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          BOT_CONTACT: ${{ vars.BOT_CONTACT }}
+          AMAZON_TAG: ${{ vars.AMAZON_TAG }}
+          DB_PATH: data/pricebot.db
+          POLL_SECONDS: ${{ inputs.force && '20' || '180' }}
+          RUNNER: cloud
+          LAPTOP_ON: "true"
           OWNER_CHAT_ID: ${{ vars.OWNER_CHAT_ID }}
           PYTHONIOENCODING: utf-8
           STORE_BUDGET: ${{ inputs.force && '120' || '300' }}   # Jumia gets twice this

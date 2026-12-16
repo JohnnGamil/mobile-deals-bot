@@ -53,7 +53,11 @@ async def pump_updates(bot, seconds: float) -> int:
         try:
             updates = await app.bot.get_updates(offset=offset or None, timeout=int(max(0, min(25, left))),
                                                 allowed_updates=["message", "callback_query"])
-        except (TimedOut, Conflict) as e:
+        except Conflict:
+            # someone else (the laptop) is polling: it has the bot, stop asking for this run
+            log.warning("get_updates: another copy is answering Telegram; not polling for the rest of this run")
+            return handled
+        except TimedOut as e:
             log.warning("get_updates: %s", e)
             updates = []
         for u in updates:
@@ -74,6 +78,9 @@ async def main() -> None:
     if not cfg.bot_token:
         sys.exit("BOT_TOKEN is missing")
     poll_seconds = float(os.getenv("POLL_SECONDS", "180"))
+    # a forced test run while the laptop is on: crawl and sync only. The laptop answers Telegram,
+    # sends the alerts and the digest; asking Telegram for messages here would clash with it.
+    quiet = os.getenv("LAPTOP_ON") == "true"
 
     from .bot import PriceBot
     bot = PriceBot(cfg)
@@ -98,24 +105,34 @@ async def main() -> None:
             await bot._set_menu(app)
             meta_set(bot.db, "menu_set", "2")
 
-        n = await pump_updates(bot, 0)
-        log.info("answered %d waiting messages", n)
+        if quiet:
+            log.info("the laptop is on: crawling only, no Telegram polling or messages from this run")
+        else:
+            n = await pump_updates(bot, 0)
+            log.info("answered %d waiting messages", n)
 
-        await bot.crawl_job(None)
+        if quiet:
+            bot.scanner.quiet = True
+            await bot.sync_job()
+            await bot.scanner.crawl_all()
+            await bot.sync_job()
+        else:
+            await bot.crawl_job(None)
         if bot.scanner.last_run:
             meta_set(bot.db, "last_run", json.dumps(bot.scanner.last_run))
 
-        if time.time() - float(meta_get(bot.db, "last_watch", "0") or 0) >= cfg.watch_minutes * 60:
+        if not quiet and time.time() - float(meta_get(bot.db, "last_watch", "0") or 0) >= cfg.watch_minutes * 60:
             await bot.scanner.scan_watches()
             meta_set(bot.db, "last_watch", time.time())
 
         today = datetime.now(CAIRO)
-        if today.hour >= 20 and meta_get(bot.db, "digest_day") != today.strftime("%Y-%m-%d"):
+        if not quiet and today.hour >= 20 and meta_get(bot.db, "digest_day") != today.strftime("%Y-%m-%d"):
             await bot.daily_digest(None)
             meta_set(bot.db, "digest_day", today.strftime("%Y-%m-%d"))
 
-        n = await pump_updates(bot, poll_seconds)
-        log.info("answered %d messages while polling", n)
+        if not quiet:
+            n = await pump_updates(bot, poll_seconds)
+            log.info("answered %d messages while polling", n)
     finally:
         if sync.enabled() and sync.push_due(bot.db):
             try:

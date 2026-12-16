@@ -494,6 +494,28 @@ def test_arabic_section_words_are_whole_words():
         assert section_for(t) == "سوبرماركت ومنظفات", t
 
 
+def test_handoff_knows_when_the_cloud_answers_telegram():
+    from pricebot.handoff import run_is_answering
+    def job(status, check=None, poll=None, quiet=None):
+        steps = []
+        if check: steps.append({"name": "Is the laptop running the bot?", "status": check[0], "conclusion": check[1]})
+        if poll: steps.append({"name": "Run the bot once", "status": poll[0], "conclusion": poll[1]})
+        if quiet: steps.append({"name": "Crawl only (the laptop answers Telegram)", "status": quiet[0], "conclusion": quiet[1]})
+        return [{"status": status, "steps": steps}]
+    done, todo = ("completed", "success"), ("pending", None)
+    assert run_is_answering([])                                                   # run created, no job yet
+    assert run_is_answering(job("queued"))                                        # waiting for a runner
+    assert run_is_answering(job("in_progress", ("in_progress", None), todo))      # deciding
+    assert run_is_answering(job("in_progress", done, ("in_progress", None)))      # answering now
+    assert run_is_answering(job("in_progress", done, todo))                       # about to answer
+    assert run_is_answering(job("in_progress", done))                             # steps not listed yet
+    assert not run_is_answering(job("in_progress", done, ("completed", "skipped"),
+                                    ("completed", "skipped")))                    # laptop on: skipped run
+    assert not run_is_answering(job("in_progress", done, ("completed", "skipped"),
+                                    ("in_progress", None)))                       # forced test: crawl only
+    assert not run_is_answering(job("in_progress", done, done))                   # finished answering, saving
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

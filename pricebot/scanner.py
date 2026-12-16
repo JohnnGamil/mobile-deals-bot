@@ -44,12 +44,13 @@ class Scanner:
         self.last_run: dict = {}
         self.new_codes: list[dict] = []
         self.keyword_notify = None   # set by the bot: (chat_id, keyword_row, matches, previous_best)
+        self.quiet = False           # a cloud test run while the laptop is on: record prices, send nothing
 
     def store_for_url(self, url: str) -> Store | None:
         return next((s for s in self.stores.values() if s.owns(url)), None)
 
     async def _alert(self, chat_id, p: Product, d: DealInfo, reason: str = "") -> bool:
-        if not self.db.should_alert(chat_id, p.key, p.best_price):
+        if self.quiet or not self.db.should_alert(chat_id, p.key, p.best_price):
             return False
         try:
             await self.notify(chat_id, p, d, reason)
@@ -365,7 +366,7 @@ class Scanner:
             if best is None:
                 self.db.set_keyword_best(k["id"], price)
             elif hit_target or dropped:
-                if self.db.should_alert(k["chat_id"], f"kw:{k['id']}:{cheapest['key']}", price):
+                if not self.quiet and self.db.should_alert(k["chat_id"], f"kw:{k['id']}:{cheapest['key']}", price):
                     try:
                         await self.keyword_notify(k["chat_id"], k, rows, best)
                         self.db.mark_alert(k["chat_id"], f"kw:{k['id']}:{cheapest['key']}", price)

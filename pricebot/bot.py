@@ -503,4 +503,59 @@ class PriceBot:
             await q.answer()
 
     def run(self) -> None:
-        self.app.run_polling(allowed_updates=Update.ALL_TYPES)
+        from . import handoff
+        if not handoff.enabled():
+            self.app.run_polling(allowed_updates=Update.ALL_TYPES)
+            return
+        asyncio.run(self._run_with_handoff())
+
+    async def _run_with_handoff(self) -> None:
+        """Like run_polling, but never polls while a cloud run is answering Telegram (see handoff.py)."""
+        from telegram.error import Conflict, NetworkError, TimedOut
+        from . import handoff
+        app = self.app
+        await app.initialize()
+        if app.post_init:
+            await app.post_init(app)
+        await app.start()                   # job queue + update dispatcher
+        offset, next_check, waiting_logged, failures, outage = None, 0.0, False, 0, False
+        try:
+            await app.bot.delete_webhook()
+            await handoff.heartbeat()       # from now on, new cloud runs stay quiet
+            while True:
+                if time.time() >= next_check:
+                    if outage:              # back after a long outage: claim the bot before polling
+                        await handoff.heartbeat()
+                    if await handoff.cloud_is_answering():
+                        if not waiting_logged:
+                            log.info("handoff: a cloud run is answering Telegram, waiting for it to finish")
+                            waiting_logged = True
+                        await asyncio.sleep(20)
+                        continue
+                    if waiting_logged:
+                        log.info("handoff: cloud run finished, the laptop answers Telegram again")
+                        waiting_logged = False
+                    next_check = time.time() + 60
+                try:
+                    updates = await app.bot.get_updates(offset=offset, timeout=25, allowed_updates=Update.ALL_TYPES)
+                    failures = 0
+                except Conflict:
+                    log.warning("handoff: Telegram says another copy is polling; stepping back")
+                    next_check = 0
+                    await asyncio.sleep(30)
+                    continue
+                except (NetworkError, TimedOut) as e:
+                    failures += 1
+                    if failures in (1, 10) or failures % 60 == 0:
+                        log.info("handoff: no connection to Telegram (%s)", e)
+                    await asyncio.sleep(min(30, 2 * failures))
+                    if failures >= 3:       # a real outage: the cloud may have taken over meanwhile
+                        next_check, outage = 0, True
+                    continue
+                outage = False
+                for u in updates:
+                    offset = u.update_id + 1
+                    await app.update_queue.put(u)
+        finally:
+            await app.stop()
+            await app.shutdown()
