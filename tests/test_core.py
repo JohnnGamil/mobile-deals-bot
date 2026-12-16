@@ -562,6 +562,31 @@ def test_macs_and_accessories_are_not_phones():
     assert cats["p"] == "mobiles"                                                    # a phone with a gift
 
 
+def test_store_health_messages_once_and_on_recovery():
+    from pricebot.health import StoreRun, update, report
+    db = DB(":memory:")
+    labels = {"jumia": "Jumia", "amazon": "Amazon.eg"}
+    bad = lambda: StoreRun(tried=10, failed=10, last_error="ValueError: no products block")
+    good = lambda: StoreRun(tried=10, products=400)
+    assert update(db, {"jumia": good()}, labels, "laptop") == []
+    assert update(db, {"jumia": bad()}, labels, "laptop") == []
+    assert update(db, {"jumia": bad()}, labels, "laptop") == []
+    msg = update(db, {"jumia": bad()}, labels, "laptop")
+    assert len(msg) == 1 and "Jumia" in msg[0] and "no products block" in msg[0]
+    assert update(db, {"jumia": bad()}, labels, "laptop") == []            # told once, not every run
+    back = update(db, {"jumia": good()}, labels, "laptop")
+    assert len(back) == 1 and "رجع" in back[0]
+    assert update(db, {"jumia": StoreRun(tried=10, products=0, empty=10)}, labels, "laptop") == []
+    # blocked: expected on GitHub's servers, worth a word after ~3 hours at home
+    for _ in range(10):
+        assert update(db, {"amazon": StoreRun(blocked=True)}, labels, "cloud") == []
+    db2 = DB(":memory:")
+    said = [m for _ in range(7) for m in update(db2, {"amazon": StoreRun(blocked=True)}, labels, "laptop")]
+    assert len(said) == 1 and "Amazon.eg" in said[0]
+    assert "Jumia" in report(db, labels) and "Amazon.eg" in report(db, labels)
+    assert StoreRun().verdict == "idle"                                     # skipped this run: no verdict
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

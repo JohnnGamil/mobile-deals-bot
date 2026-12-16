@@ -45,6 +45,8 @@ class Scanner:
         self.new_codes: list[dict] = []
         self.keyword_notify = None   # set by the bot: (chat_id, keyword_row, matches, previous_best)
         self.quiet = False           # a cloud test run while the laptop is on: record prices, send nothing
+        self.store_runs: dict = {}   # name -> health.StoreRun for the current crawl
+        self.health_messages: list[str] = []
 
     def store_for_url(self, url: str) -> Store | None:
         return next((s for s in self.stores.values() if s.owns(url)), None)
@@ -117,17 +119,28 @@ class Scanner:
     async def _crawl_store(self, store: Store, targets: list[tuple[str, int]],
                            rotation: list[tuple[str, int]] | None = None, budget: float = 0) -> list[Product]:
         """The store's fixed targets, then its rotation from the saved cursor until the time budget is used."""
+        from .health import StoreRun
         found: list[Product] = []
         started = time.time()
+        run = self.store_runs.setdefault(store.name, StoreRun())
 
         async def one(target: str, pages: int) -> bool:
             if store.blocked:
+                run.blocked = True
                 return False
+            run.tried += 1
             try:
-                found.extend(await store.crawl(target, pages))
+                got = await store.crawl(target, pages)
+                found.extend(got)
+                run.products += len(got)
+                run.empty += not got
             except (StoreBlocked, StoreUnavailable):
+                run.tried -= 1
+                run.blocked = True
                 return False
             except Exception as e:
+                run.failed += 1
+                run.last_error = f"{type(e).__name__}: {e}"
                 log.warning("crawl %s %s failed: %s", store.name, target, e)
             return True
 
@@ -192,6 +205,7 @@ class Scanner:
 
     async def crawl_all(self) -> dict:
         started = time.time()
+        self.store_runs = {}
         self.new_codes = await self.refresh_codes()
         jobs = []
         for name, store in self.stores.items():
@@ -246,6 +260,11 @@ class Scanner:
         if time.time() - float(self.db.meta_get("pruned", "0") or 0) > 86400:
             self.db.prune()
             self.db.meta_set("pruned", time.time())
+        from . import health
+        import os
+        self.health_messages = health.update(self.db, self.store_runs,
+                                             {n: s.label for n, s in self.stores.items()},
+                                             os.getenv("RUNNER", "laptop"))
         counts["seconds"] = round(time.time() - started)
         counts["blocked"] = [s.label for s in self.stores.values() if s.blocked]
         self.last_run = {**counts, "at": int(time.time())}

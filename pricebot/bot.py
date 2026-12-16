@@ -92,6 +92,8 @@ class PriceBot:
         a.add_handler(CommandHandler(["price", "search", "s"], self.cmd_price))
         a.add_handler(CommandHandler(["watch", "follow"], self.cmd_watch))
         a.add_handler(CommandHandler("scope", self.cmd_scope))
+        a.add_handler(CommandHandler("health", self.cmd_health))
+        a.add_error_handler(self.on_error)
         a.add_handler(CallbackQueryHandler(self.on_button))
         a.add_handler(MessageHandler(filters.TEXT & filters.Regex(URL_RE) & ~filters.COMMAND, self.on_link))
         a.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self.on_text))
@@ -174,6 +176,37 @@ class PriceBot:
             BotCommand("resume", "شغّل التنبيهات"),
         ])
 
+    # ---------- owner ----------
+    async def tell_owner(self, messages: list[str]) -> None:
+        from .health import owner_chat
+        owner = owner_chat()
+        if not owner or not messages:
+            return
+        for text in messages:
+            try:
+                await self.app.bot.send_message(owner, text, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+            except Exception:
+                log.exception("owner message failed")
+
+    async def cmd_health(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
+        from .health import report
+        from .stores import STORE_LABELS
+        await u.message.reply_text(report(self.db, {n: STORE_LABELS.get(n, s.label) for n, s in self.stores.items()}),
+                                   parse_mode=ParseMode.HTML)
+
+    async def on_error(self, update: object, c: ContextTypes.DEFAULT_TYPE) -> None:
+        """Anything that went wrong while answering someone: log it, and tell the owner (once an hour at most)."""
+        from telegram.error import Conflict, NetworkError, TimedOut
+        err = c.error
+        if isinstance(err, (NetworkError, TimedOut, Conflict)):
+            log.info("telegram: %s", err)
+            return
+        log.error("error while handling an update", exc_info=err)
+        if time.time() - getattr(self, "_owner_error_at", 0) > 3600:
+            self._owner_error_at = time.time()
+            await self.tell_owner([f"🐞 حصل خطأ وأنا برد على رسالة: <code>{html.escape(type(err).__name__)}: "
+                                   f"{html.escape(str(err)[:200])}</code>\nالتفاصيل في bot.log"])
+
     # ---------- jobs ----------
     async def heartbeat(self, c) -> None:
         """Tell the GitHub Actions copy we are on, so it stays quiet (needs GH_TOKEN + GH_REPO)."""
@@ -213,6 +246,7 @@ class PriceBot:
     async def crawl_job(self, c) -> None:
         await self.sync_job()               # pick up what the cloud did while the laptop was off
         await self.scanner.crawl_all()
+        await self.tell_owner(self.scanner.health_messages)
         if self.scanner.new_codes:
             for u in self.db.users():
                 mine = [c for c in self.scanner.new_codes if c["store"] in u["stores"].split(",")]
