@@ -7,13 +7,14 @@ import html
 import logging
 import re
 import time
+from urllib.parse import quote
 from datetime import time as dtime
 from zoneinfo import ZoneInfo
 
 import httpx
 from telegram import InlineKeyboardButton as Btn
 from telegram import InlineKeyboardMarkup as Kb
-from telegram import Update
+from telegram import Update, WebAppInfo
 from telegram.constants import ParseMode
 from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, ContextTypes,
                           MessageHandler, filters)
@@ -111,6 +112,7 @@ class PriceBot:
         a.add_handler(CommandHandler("fake", self.cmd_fake))
         a.add_handler(CommandHandler("rank", self.cmd_rank))
         a.add_handler(CommandHandler("trending", self.cmd_trending))
+        a.add_handler(CommandHandler("app", self.cmd_app))
         a.add_handler(CommandHandler("compare", self.cmd_compare))
         a.add_handler(CommandHandler("coupons", self.cmd_coupons))
         a.add_handler(CommandHandler("status", self.cmd_status))
@@ -229,6 +231,7 @@ class PriceBot:
             BotCommand("week", "ملخص الأسبوع: أكبر تخفيضات حقيقية واللي غلي"),
             BotCommand("new", "موبايلات جديدة نزلت السوق"),
             BotCommand("night", "التنبيهات بالليل: تستنى للصبح ولا فورًا"),
+            BotCommand("app", "افتح تطبيق الأسعار: كل الموبايلات والتقسيط والسوق"),
             BotCommand("trending", "الناس بتدور على إيه الأسبوع ده، وأرخص سعر لكل حاجة"),
             BotCommand("rank", "مين أرخص متجر موبايلات: ترتيب المتاجر"),
             BotCommand("fake", "خصومات وهمية: خصم كبير ونفس الموبايل أرخص في متجر تاني"),
@@ -635,6 +638,19 @@ class PriceBot:
                          + ("النهارده" if days == 0 else f"من {days} يوم"))
         await u.effective_message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML,
                                              disable_web_page_preview=True)
+
+    async def cmd_app(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
+        url = self.cfg.webapp_url
+        if not url.startswith("https://"):
+            await u.message.reply_text("📱 تطبيق الأسعار جاهز بس لسه مش منشور على الإنترنت. لحد ما يتنشر استخدم "
+                                       "/taqseet و/index و/rank هنا.")
+            return
+        q = " ".join(c.args or [])
+        link = url + (("?q=" + quote(q)) if q else "")
+        await u.message.reply_text(
+            "📱 <b>تطبيق الأسعار</b>\nكل موبايل بأسعاره في كل المتاجر على سطر واحد، وخريطة التقسيط بدون فوايد "
+            "على كارتك، ومؤشر السوق.", parse_mode=ParseMode.HTML,
+            reply_markup=Kb([[Btn("📱 افتح التطبيق", web_app=WebAppInfo(url=link))]]))
 
     async def cmd_trending(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         def build():

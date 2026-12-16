@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>أسعار الموبايلات</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Reem+Kufi:wght@500;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: var(--tg-theme-bg-color, #f6f6fa);
+    --card: var(--tg-theme-secondary-bg-color, #ffffff);
+    --text: var(--tg-theme-text-color, #1b1f3b);
+    --hint: var(--tg-theme-hint-color, #7b7f99);
+    --link: var(--tg-theme-link-color, #3b5bdb);
+    --ink: #1b1f3b;
+    --brass: #c8901a;
+    --real: #12a67a;
+    --fake: #d7263d;
+    --line: color-mix(in srgb, var(--hint) 28%, transparent);
+    --display: "Reem Kufi", "IBM Plex Sans Arabic", sans-serif;
+    --body: "IBM Plex Sans Arabic", system-ui, sans-serif;
+    --num: "IBM Plex Mono", ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--body); }
+  body { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+  a { color: var(--link); }
+  button, input, select { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+
+  header { padding: 18px 16px 8px; }
+  header h1 { font: 700 26px/1.1 var(--display); margin: 0; letter-spacing: 0; }
+  header h1 b { color: var(--brass); font-weight: 700; }
+  header p { margin: 4px 0 0; color: var(--hint); font-size: 13px; }
+
+  .search { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 8px 16px 10px; }
+  .search input { width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line);
+                  background: var(--card); font-size: 16px; }
+  .chips { display: flex; gap: 6px; overflow-x: auto; padding: 8px 0 0; scrollbar-width: none; }
+  .chips button { flex: none; border: 1px solid var(--line); background: transparent; border-radius: 999px;
+                  padding: 4px 12px; font-size: 13px; color: var(--hint); cursor: pointer; }
+  .chips button[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+
+  main { padding: 0 16px; }
+  .view[hidden] { display: none; }
+  .card { background: var(--card); border-radius: 14px; padding: 14px; margin: 10px 0; }
+  .model { cursor: pointer; }
+  .model .top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+  .model h3 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.35; }
+  .price { font: 600 19px/1 var(--num); color: var(--brass); white-space: nowrap; direction: ltr; }
+  .price small { font: 500 11px var(--body); color: var(--hint); }
+  .sub { color: var(--hint); font-size: 12.5px; margin-top: 2px; }
+
+  /* the price ladder: every store placed by its price, cheapest at the start (right) */
+  .ladder { position: relative; height: 34px; margin: 12px 4px 2px; }
+  .ladder .track { position: absolute; inset-inline: 0; top: 11px; height: 2px; background: var(--line); border-radius: 2px; }
+  .ladder .dot { position: absolute; top: 5px; width: 14px; height: 14px; margin-inline-start: -7px; border-radius: 50%;
+                 background: var(--card); border: 2.5px solid var(--hint); }
+  .ladder .dot.low { border-color: var(--brass); background: var(--brass); }
+  .ladder .dot.fake { border-color: var(--fake); }
+  .ladder .tag { position: absolute; top: 21px; font-size: 10.5px; color: var(--hint); transform: translateX(50%); white-space: nowrap; }
+  .ladder .tag.low { color: var(--brass); font-weight: 600; }
+
+  .offers { margin-top: 10px; border-top: 1px solid var(--line); }
+  .offer { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 2px 12px; padding: 10px 0;
+           border-bottom: 1px solid var(--line); }
+  .offer:last-child { border-bottom: 0; }
+  .offer .store { font-weight: 600; }
+  .offer .p { font: 600 15px var(--num); direction: ltr; text-align: left; }
+  .offer .meta { grid-column: 1 / -1; font-size: 12.5px; color: var(--hint); }
+  .offer .meta s { font-family: var(--num); }
+  .flag-fake { color: var(--fake); font-weight: 600; }
+  .flag-inst { color: var(--real); font-weight: 600; }
+  .open { border: 0; background: var(--ink); color: #fff; border-radius: 10px;
+          padding: 7px 12px; font-size: 13px; cursor: pointer; }
+  .spark { width: 100%; height: 54px; margin-top: 8px; }
+
+  .slider-card h2, .section-title { font: 700 18px var(--display); margin: 0 0 6px; }
+  .amount { font: 600 34px/1 var(--num); color: var(--brass); direction: ltr; text-align: center; margin: 8px 0; }
+  .amount small { font: 500 13px var(--body); color: var(--hint); }
+  input[type=range] { width: 100%; accent-color: var(--brass); }
+  .row { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+  .row label { color: var(--hint); font-size: 13px; }
+  .row select { flex: 1; padding: 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); }
+  .fit { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+  .fit .m { font: 600 15px var(--num); direction: ltr; white-space: nowrap; }
+
+  .chart { width: 100%; height: 150px; }
+  .bar { display: grid; grid-template-columns: 84px 1fr 44px; gap: 8px; align-items: center; margin: 7px 0; font-size: 13px; }
+  .bar .b { height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; }
+  .bar .b i { display: block; height: 100%; background: var(--brass); border-radius: 5px; }
+  .bar .v { font-family: var(--num); text-align: left; direction: ltr; }
+  .stat { display: flex; gap: 10px; flex-wrap: wrap; }
+  .stat div { flex: 1 1 140px; }
+  .stat b { display: block; font: 600 20px var(--num); direction: ltr; text-align: right; }
+  .up { color: var(--fake); } .down { color: var(--real); }
+
+  nav { position: fixed; inset-inline: 0; bottom: 0; display: flex; background: var(--card);
+        border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); z-index: 10; }
+  nav button { flex: 1; border: 0; background: transparent; padding: 10px 0 12px; font-size: 13px; color: var(--hint); cursor: pointer; }
+  nav button[aria-selected="true"] { color: var(--text); font-weight: 600; box-shadow: inset 0 3px 0 var(--brass); }
+  .empty { text-align: center; color: var(--hint); padding: 30px 10px; }
+  @media (prefers-reduced-motion: no-preference) { .card { transition: transform .12s; } .model:active { transform: scale(.99); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>أرخص <b>موبايل</b> في مصر</h1>
+  <p id="stamp">بيحمّل الأسعار…</p>
+</header>
+
+<section class="view" id="v-prices">
+  <div class="search">
+    <input id="q" type="search" placeholder="اكتب الموبايل: S26 FE، A57، ايفون 17…" autocomplete="off">
+    <div class="chips" id="brands"></div>
+  </div>
+  <main id="list"></main>
+</section>
+
+<section class="view" id="v-inst" hidden>
+  <main>
+    <div class="card slider-card">
+      <h2>تقدر تدفع كام في الشهر؟</h2>
+      <div class="amount" id="amt"></div>
+      <input id="monthly" type="range" min="500" max="8000" step="100" value="2000" aria-label="القسط الشهري">
+      <div class="row">
+        <label for="bank">بنك كارتك</label>
+        <select id="bank"><option value="">أي بنك أو شركة</option></select>
+      </div>
+      <p class="sub">بدون فوايد ولا مصاريف: القسط × الشهور = سعر الكاش بالظبط.</p>
+    </div>
+    <div id="fits"></div>
+  </main>
+</section>
+
+<section class="view" id="v-market" hidden>
+  <main id="market"></main>
+</section>
+
+<nav role="tablist">
+  <button role="tab" data-v="prices" aria-selected="true">الأسعار</button>
+  <button role="tab" data-v="inst" aria-selected="false">التقسيط</button>
+  <button role="tab" data-v="market" aria-selected="false">السوق</button>
+</nav>
+
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+const $ = s => document.querySelector(s);
+const fmt = n => Math.round(n).toLocaleString("en-US");
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const monthsWord = m => (m >= 3 && m <= 10) ? `${m} شهور` : `${m} شهر`;
+let D, LABEL = {}, BANKS = [];
+
+function openLink(u) { if (tg && tg.openLink) tg.openLink(u); else window.open(u, "_blank", "noopener"); }
+
+// ---- installments: same rules as the bot (installments.py / db.card_months)
+function decode(v) {
+  if (!v || !v.includes("|")) return null;
+  const [name, m, opts, per] = v.split("|");
+  const perList = (per || "").split(";").filter(Boolean).map(x => { const i = x.lastIndexOf(":"); return [x.slice(0, i), +x.slice(i + 1)]; });
+  return { name, months: +m, opts: (opts || m).split(",").map(Number), per: perList };
+}
+function cardMonths(plan, bank) {
+  if (!plan) return 0;
+  const per = Object.fromEntries(plan.per);
+  if (bank && plan.per.length) return per[bank] || 0;
+  const names = plan.name.split("، ");
+  if (bank && names.includes(bank)) return plan.months;
+  if (bank && names.every(n => BANKS.includes(n))) return 0;
+  return plan.months;
+}
+
+// ---- prices
+let brand = "";
+function norm(s) {
+  return String(s).toLowerCase().replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه")
+    .replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/\s+/g, " ").trim();
+}
+const ALIAS = {"سامسونج": "samsung", "ايفون": "iphone", "شاومي": "xiaomi", "ريدمي": "redmi", "اوبو": "oppo",
+  "هونر": "honor", "فيفو": "vivo", "ريلمي": "realme", "انفينكس": "infinix", "تكنو": "tecno", "جالكسي": "galaxy"};
+function matches(m, q) {
+  if (!q) return true;
+  const hay = norm(m.t + " " + m.b + " " + m.k.replace(/\|/g, " "));
+  return norm(q).split(" ").every(w => hay.includes(ALIAS[w] || w) || hay.includes(w));
+}
+function ladder(offers) {
+  const lo = offers[0].p, hi = offers[offers.length - 1].p, span = Math.max(hi - lo, lo * 0.02);
+  const dots = offers.map((o, i) => {
+    const pos = ((o.p - lo) / span) * 100;
+    const cls = (i === 0 ? "low" : "") + (o.f ? " fake" : "");
+    return `<span class="dot ${cls}" style="inset-inline-start:${pos}%" title="${esc(LABEL[o.s] || o.s)} ${fmt(o.p)}"></span>`;
+  }).join("");
+  const last = offers.length > 1 ? `<span class="tag" style="inset-inline-start:100%">${esc(LABEL[offers.at(-1).s] || offers.at(-1).s)}</span>` : "";
+  return `<div class="ladder" aria-hidden="true"><span class="track"></span>${dots}
+    <span class="tag low" style="inset-inline-start:0%">${esc(LABEL[offers[0].s] || offers[0].s)}</span>${last}</div>`;
+}
+function spark(h) {
+  if (!h || h.length < 2) return "";
+  const xs = h.map(p => p[0]), ys = h.map(p => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const W = 300, H = 50, px = x => W - ((x - x0) / ((x1 - x0) || 1)) * W, py = y => H - 4 - ((y - y0) / ((y1 - y0) || 1)) * (H - 8);
+  const d = h.map((p, i) => (i ? "L" : "M") + px(p[0]).toFixed(1) + " " + py(p[1]).toFixed(1)).join(" ");
+  const trend = ys.at(-1) < ys[0] ? "var(--real)" : ys.at(-1) > ys[0] ? "var(--fake)" : "var(--hint)";
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="أقل سعر كل يوم">
+    <path d="${d}" fill="none" stroke="${trend}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+    <div class="sub">أقل سعر كل يوم في آخر ${h.length} يوم: من ${fmt(ys[0])} لـ ${fmt(ys.at(-1))}</div>`;
+}
+function offerRow(o, bank) {
+  const plan = decode(o.i), m = cardMonths(plan, bank);
+  const meta = [];
+  if (o.f && o.w) meta.push(`<span class="flag-fake">🎭 خصم ${Math.round((o.w - o.p) / o.w * 100)}% وهمي</span>`);
+  else if (o.w) meta.push(`<s>${fmt(o.w)}</s>`);
+  if (m) meta.push(`<span class="flag-inst">💳 ${monthsWord(m)} × ${fmt(o.p / m)} بدون فوايد</span>`);
+  if (o.x) meta.push("مش مدفوع الضريبة");
+  return `<div class="offer"><span class="store">${esc(LABEL[o.s] || o.s)}</span>
+    <span class="p">${fmt(o.p)}</span>
+    <button class="open" data-u="${esc(o.u)}">افتح</button>${meta.length ? `<span class="meta">${meta.join(" · ")}</span>` : ""}</div>`;
+}
+function renderList() {
+  const q = $("#q").value, bank = localStorage.bank || "";
+  const items = D.models.filter(m => (!brand || m.b === brand) && matches(m, q)).slice(0, 60);
+  $("#list").innerHTML = items.length ? items.map((m, i) => {
+    const best = m.o[0], plan = m.o.map(o => cardMonths(decode(o.i), bank)).reduce((a, b) => Math.max(a, b), 0);
+    return `<article class="card model" data-i="${D.models.indexOf(m)}" tabindex="0">
+      <div class="top"><h3>${esc(m.t)}</h3><span class="price">${fmt(best.p)} <small>ج.م</small></span></div>
+      <div class="sub">${m.o.length > 1 ? `في ${m.o.length} متاجر · أغلاهم بـ ${fmt(m.o.at(-1).p)}` : "في متجر واحد"}${plan ? ` · 💳 لحد ${monthsWord(plan)} بدون فوايد` : ""}</div>
+      ${m.o.length > 1 ? ladder(m.o) : ""}<div class="more"></div></article>`;
+  }).join("") : `<p class="empty">مفيش موبايل بالاسم ده في آخر يومين. جرّب اسم أقصر، زي A57 أو S26.</p>`;
+}
+function expand(card) {
+  const box = card.querySelector(".more");
+  if (box.innerHTML) { box.innerHTML = ""; return; }
+  const m = D.models[+card.dataset.i], bank = localStorage.bank || "";
+  box.innerHTML = `<div class="offers">${m.o.map(o => offerRow(o, bank)).join("")}</div>${spark(m.h)}`;
+}
+
+// ---- installments
+function renderFits() {
+  const amount = +$("#monthly").value, bank = $("#bank").value;
+  localStorage.bank = bank;
+  $("#amt").innerHTML = `${fmt(amount)} <small>ج.م في الشهر</small>`;
+  const fits = [];
+  for (const m of D.models) {
+    let best = null;
+    for (const o of m.o) {
+      const months = cardMonths(decode(o.i), bank);
+      if (months && o.p / months <= amount + 0.5 && (!best || o.p / months < best.p / best.m)) best = {...o, m: months};
+    }
+    if (best) fits.push({model: m, o: best});
+  }
+  fits.sort((a, b) => b.o.p - a.o.p);
+  $("#fits").innerHTML = fits.length ? `<p class="sub">${fits.length} موبايل تقدر تقسطه بالمبلغ ده، الأقوى (الأغلى) الأول:</p>` +
+    fits.slice(0, 30).map(f => `<div class="card fit"><div><b>${esc(f.model.t)}</b>
+      <div class="sub">${esc(LABEL[f.o.s] || f.o.s)} · كاش ${fmt(f.o.p)}</div></div>
+      <div style="text-align:left"><div class="m">${fmt(f.o.p / f.o.m)} × ${f.o.m}</div>
+      <button class="open" data-u="${esc(f.o.u)}">افتح</button></div></div>`).join("")
+    : `<p class="empty">مفيش موبايل قسطه بدون فوايد بالمبلغ ده${bank ? " على كارت " + esc(bank) : ""}. زوّد المبلغ أو اختار "أي بنك".</p>`;
+}
+
+// ---- market
+function lineChart(series) {
+  if (!series || series.length < 3) return "";
+  const xs = series.map(p => p[0]), ys = series.map(p => p[1]);
+  const lo = Math.min(...ys, 100), hi = Math.max(...ys, 100), pad = Math.max((hi - lo) * .2, .2);
+  const W = 320, H = 140, x0 = Math.min(...xs), x1 = Math.max(...xs);
+  const px = x => W - ((x - x0) / ((x1 - x0) || 1)) * W, py = y => H - ((y - lo + pad) / (hi - lo + 2 * pad)) * H;
+  const d = series.map((p, i) => (i ? "L" : "M") + px(p[0]).toFixed(1) + " " + py(p[1]).toFixed(1)).join(" ");
+  const col = ys.at(-1) > 100 ? "var(--fake)" : "var(--real)";
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="مؤشر الأسعار">
+    <line x1="0" x2="${W}" y1="${py(100)}" y2="${py(100)}" stroke="var(--hint)" stroke-dasharray="4 4" stroke-width="1"/>
+    <path d="${d}" fill="none" stroke="${col}" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg>`;
+}
+function renderMarket() {
+  const w = D.index.windows, r = D.rank;
+  const fake = Object.fromEntries((r.fake || []).map(f => [f[0], f]));
+  let html = "";
+  if (w.length) {
+    html += `<div class="card"><div class="section-title">مؤشر الأسعار</div><div class="stat">` + w.map(x => {
+      const ch = x[3], cls = ch > .05 ? "up" : ch < -.05 ? "down" : "";
+      return `<div><span class="sub">${esc(x[0])}</span><b class="${cls}">${ch > 0 ? "+" : ""}${ch.toFixed(2)}%</b>
+        <span class="sub">${fmt(x[6])} نزل · ${fmt(x[5])} زاد</span></div>`;
+    }).join("") + `</div>${lineChart(D.index.series)}
+    <p class="sub">كل موبايل مقارن بسعره هو نفسه في نفس المتجر. 100 = أول يوم البوت سجل فيه.</p></div>`;
+  }
+  if (r.stores.length) {
+    html += `<div class="card"><div class="section-title">مين الأرخص</div>
+      <p class="sub">كل متجر الأرخص في كام % من الموبايلات اللي بيبيعها (من ${fmt(r.models)} موبايل في أكتر من متجر)</p>` +
+      r.stores.map(s => { const share = (s[1] + s[2]) / s[3] * 100, f = fake[s[0]];
+        return `<div class="bar"><span>${esc(LABEL[s[0]] || s[0])}</span><span class="b"><i style="width:${share.toFixed(0)}%"></i></span>
+          <span class="v">${share.toFixed(0)}%</span></div>${f && f[1] ? `<div class="sub" style="margin:-4px 0 6px 0">🎭 ${Math.round(f[1] / f[2] * 100)}% من خصوماته الكبيرة وهمية</div>` : ""}`;
+      }).join("") + `</div>`;
+  }
+  if (D.fakes.length) {
+    html += `<div class="card"><div class="section-title">خصومات وهمية</div>
+      <p class="sub">خصم كبير مكتوب، ونفس الموبايل أرخص أو بنفس السعر في متجر تاني:</p>` +
+      D.fakes.slice(0, 12).map(f => `<div class="offer"><span class="store" style="grid-column:1 / 3">${esc(f.t)}</span>
+        <button class="open" data-u="${esc(f.ou)}">الأرخص</button>
+        <span class="meta"><span class="flag-fake">${esc(LABEL[f.s] || f.s)}: خصم ${f.c}%</span> (<s>${fmt(f.w)}</s> ← ${fmt(f.p)}) ·
+        ${esc(LABEL[f.os] || f.os)} بـ <b>${fmt(f.op)}</b></span></div>`).join("") + `</div>`;
+  }
+  $("#market").innerHTML = html || `<p class="empty">لسه مفيش بيانات سوق كفاية.</p>`;
+}
+
+// ---- wiring
+document.addEventListener("click", e => {
+  const open = e.target.closest(".open");
+  if (open) { e.stopPropagation(); openLink(open.dataset.u); return; }
+  const card = e.target.closest(".model");
+  if (card) expand(card);
+  const chip = e.target.closest(".chips button");
+  if (chip) { brand = chip.dataset.b === brand ? "" : chip.dataset.b;
+    document.querySelectorAll(".chips button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.b === brand))); renderList(); }
+  const tab = e.target.closest("nav button");
+  if (tab) {
+    document.querySelectorAll("nav button").forEach(b => b.setAttribute("aria-selected", String(b === tab)));
+    document.querySelectorAll(".view").forEach(v => v.hidden = v.id !== "v-" + tab.dataset.v);
+    if (tab.dataset.v === "inst") renderFits();
+    if (tab.dataset.v === "market") renderMarket();
+    window.scrollTo(0, 0);
+  }
+});
+document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.classList.contains("model")) expand(e.target); });
+$("#q").addEventListener("input", renderList);
+$("#monthly").addEventListener("input", renderFits);
+$("#bank").addEventListener("change", renderFits);
+
+fetch("data.json", {cache: "no-cache"}).then(r => r.json()).then(d => {
+  D = d; LABEL = d.labels; BANKS = d.banks;
+  const ago = Math.max(1, Math.round((Date.now() / 1000 - d.at) / 60));
+  $("#stamp").textContent = `${fmt(d.models.length)} موبايل في ${Object.keys(LABEL).length} متجر · اتحدّث من ${ago < 60 ? ago + " دقيقة" : Math.round(ago / 60) + " ساعة"}`;
+  const counts = {};
+  d.models.forEach(m => { if (m.b) counts[m.b] = (counts[m.b] || 0) + 1; });
+  $("#brands").innerHTML = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 9)
+    .map(([b]) => `<button data-b="${esc(b)}" aria-pressed="false">${esc(b)}</button>`).join("");
+  $("#bank").innerHTML += BANKS.map(b => `<option>${esc(b)}</option>`).join("");
+  $("#bank").value = localStorage.bank || "";
+  const start = new URLSearchParams(location.search).get("q") || (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || "";
+  if (start) $("#q").value = start;
+  renderList();
+}).catch(() => { $("#stamp").textContent = "مش قادر أحمّل الأسعار. اقفل التطبيق وافتحه تاني."; });
+</script>
+</body>
+</html>

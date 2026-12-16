@@ -9,6 +9,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import os as _os
+_os.environ["WEBAPP_DIR"] = ""      # tests never write the Mini App's data
 from pricebot.config import Config
 from pricebot.db import DB
 from pricebot.deals import DAY, analyze
@@ -1321,6 +1323,27 @@ def test_weekly_market_text():
     text = weekly_market_text(rank, [("twob", 30, 40), ("jumia", 0, 10)], idx)
     assert "رخصت (-1.20% آخر أسبوع)" in text and "Jumia 50%" in text and "2B 75%" in text and "Jumia 0%" not in text
     assert weekly_market_text({"stores": []}, [], {}) == ""
+
+
+def test_webapp_export():
+    import json, tempfile, os
+    from pricebot import webexport
+    db = DB(":memory:")
+    db.record(_prod("twob", "1", "Samsung Galaxy A17 128GB", 13999, list_price=19799, category="mobiles"))
+    db.record(_prod("jumia", "2", "Samsung Galaxy A17 128GB", 12999, category="mobiles"))
+    p = _prod("orange", "3", "Samsung Galaxy A17 128GB", 13500, category="mobiles")
+    p.installment = "تقسيط أورنج|24|12,24|تقسيط أورنج:24;CIB:24"
+    db.record(p)
+    db.ensure_user(843589338)
+    db.log_search("a17", 843589338)
+    path = webexport.write(db, tempfile.mkdtemp())
+    raw = open(path, encoding="utf-8").read()
+    d = json.loads(raw)
+    m = d["models"][0]
+    assert [o["s"] for o in m["o"]] == ["jumia", "orange", "twob"]
+    assert [o["f"] for o in m["o"]] == [False, False, True]          # 2B's 29% off: Jumia sells it for less
+    assert m["o"][1]["i"].startswith("تقسيط أورنج|24")
+    assert "843589338" not in raw and "a17\"" not in raw.lower().replace("a17 128", "")   # no users, no searches
 
 
 if __name__ == "__main__":

@@ -350,6 +350,13 @@ class Scanner:
         for name, store in self.stores.items():
             if store.blocked_until > time.time():
                 self.db.meta_set(f"blocked:{name}", store.blocked_until)
+        folder = getattr(self.cfg, "webapp_dir", "")
+        try:                                      # the Mini App's data: prices only, no users
+            if folder:
+                from . import webexport
+                await asyncio.to_thread(webexport.write, self.db, folder)
+        except Exception:
+            log.exception("webapp export failed")
         counts["seconds"] = round(time.time() - started)
         counts["blocked"] = [s.label for s in self.stores.values() if s.blocked]
         self.last_run = {**counts, "at": int(time.time())}
