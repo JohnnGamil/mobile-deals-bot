@@ -1684,6 +1684,35 @@ def test_sync_skips_download_of_a_copy_it_has_seen():
             sync._git, sync._workdir, sync._remote = old
 
 
+def test_old_cheapest_price_is_refreshed_from_its_page():
+    import asyncio, tempfile
+    from pricebot.scanner import Scanner
+    with tempfile.TemporaryDirectory() as tmp:
+        db = DB(os.path.join(tmp, "t.db"))
+        now = time.time()
+        old = _prod("jumia", "a1", "Samsung Galaxy A08 4/64 GB", 9497, category="mobiles")
+        db.record(old, now - 20 * 3600)                                     # cheapest, but 20 hours old
+        db.record(_prod("twob", "b1", "Samsung Galaxy A08 4/64 GB", 9999, category="mobiles"), now - 600)
+        db.record(_prod("jumia", "a2", "Samsung Galaxy A17 8/256 GB", 15000, category="mobiles"), now - 20 * 3600)
+        db.record(_prod("twob", "b2", "Samsung Galaxy A17 8/256 GB", 14000, category="mobiles"), now - 600)
+        stale = db.stale_best_offers(now=now)
+        assert [r["key"] for r in stale] == [old.key]                       # A17's old Jumia price isn't the cheapest
+        class Fake:
+            label, blocked = "Jumia", False
+            def owns(self, u): return True
+            async def fetch(self, u):
+                import dataclasses
+                return dataclasses.replace(old, sku="other-id", price=10447)  # the page: dearer now
+        sc = Scanner.__new__(Scanner)
+        sc.db, sc.stores = db, {"jumia": Fake()}
+        got = asyncio.run(sc.refresh_stale_best())
+        assert len(got) == 1
+        row = db.product(old.key)
+        assert row["last_price"] == 10447 and now - row["last_seen"] < 60     # same row, fresh, real price
+        assert db.stale_best_offers(now=time.time()) == []
+        db.con.close()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

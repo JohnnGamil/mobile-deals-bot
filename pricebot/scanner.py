@@ -367,6 +367,12 @@ class Scanner:
         # the very first crawl only builds history: no "new item" alerts from an empty database
         warm = self.db.stats()["points"] > 0
         results = await asyncio.gather(*jobs)
+        try:
+            refreshed = await self.refresh_stale_best()
+        except Exception:
+            log.exception("refreshing old cheapest prices failed")
+            refreshed = []
+        results = [*results, refreshed]
         users = self.db.users()
         phones: list[tuple[Product, DealInfo]] = []
         counts = {"products": 0, "mobiles": 0, "alerts": 0}
@@ -411,6 +417,47 @@ class Scanner:
         self.last_run = {**counts, "at": int(time.time())}
         log.info("crawl done: %s", self.last_run)
         return self.last_run
+
+    async def refresh_stale_best(self, per_store: int = 6) -> list[Product]:
+        """Open the product page of each cheapest-of-its-model offer the crawl didn't reach for 6+ hours (a few
+        per store per crawl, at the store's usual pace), so an old price never shows as today's cheapest."""
+        by_store: dict[str, list] = {}
+        for r in self.db.stale_best_offers():
+            store = self.stores.get(r["store"])
+            if store is None or store.blocked or not store.owns(r["url"]):
+                continue                     # e.g. an Amazon price read from Pricena: no page of our own to open
+            cap = 2 if r["store"] == "amazon" else per_store     # Amazon pauses the bot easily: just a couple
+            if len(by_store.setdefault(r["store"], [])) < cap:
+                by_store[r["store"]].append(r)
+
+        async def one_store(name: str, rows) -> list[Product]:
+            store, out = self.stores[name], []
+            for r in rows:
+                if store.blocked:
+                    break
+                try:
+                    p = await store.fetch(r["url"])
+                except Exception as e:
+                    log.info("refresh %s: %s", name, type(e).__name__)
+                    continue
+                if p is None:
+                    continue
+                if p.key != r["key"]:          # the page names it differently: update the listing's row
+                    import dataclasses
+                    p = dataclasses.replace(p, sku=r["sku"])
+                if not p.in_stock:
+                    self.db.mark_out_of_stock(p)
+                    continue
+                self.db.record(p)
+                out.append(p)
+            return out
+
+        done = await asyncio.gather(*(one_store(n, rows) for n, rows in by_store.items()))
+        got = [p for ps in done for p in ps]
+        if by_store:
+            log.info("refreshed %d old cheapest prices (%s)", sum(map(len, by_store.values())),
+                     ", ".join(f"{n} {len(v)}" for n, v in by_store.items()))
+        return got
 
     def fresh_launches(self, limit: int = 3) -> list[dict]:
         """New phone models not announced yet (each once, on the laptop or the cloud)."""

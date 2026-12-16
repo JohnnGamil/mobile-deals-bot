@@ -818,6 +818,23 @@ class DB:
 
     OUT_OF_STOCK_AGE = 3 * DAY_S
 
+    def stale_best_offers(self, older_than: float = 6 * 3600, window: float = 2 * DAY_S,
+                          now: float | None = None) -> list:
+        """Phone offers that are the cheapest of their model (what the app and /price show first) but that the
+        crawl hasn't seen for a while: a store's listing pages reach only its most popular phones, so these
+        can be a day old and wrong. Oldest first."""
+        now = now or time.time()
+        rows = self.con.execute(
+            "SELECT key, store, sku, url, title, model_key, last_price, last_seen FROM products "
+            "WHERE category='mobiles' AND model_key IS NOT NULL AND oos_at IS NULL AND last_seen > ?",
+            (now - window,)).fetchall()
+        best: dict = {}
+        for r in rows:
+            b = best.get(r["model_key"])
+            if b is None or r["last_price"] < b["last_price"]:
+                best[r["model_key"]] = r
+        return sorted((r for r in best.values() if now - r["last_seen"] > older_than), key=lambda r: r["last_seen"])
+
     def mark_out_of_stock(self, p: Product, now: int | None = None) -> None:
         """The store lists it as out of stock: not a current offer anywhere (deals, prices, search, the app) until
         it's back. Its last price stays as history; no new price point."""
