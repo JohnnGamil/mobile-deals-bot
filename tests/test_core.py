@@ -1505,6 +1505,37 @@ def test_one_dear_store_is_not_a_big_deal():
     assert top["s"] == "orange" and top["o"] == ["jumia", 11000] and "أرخص من باقي المتاجر" in top["y"]
 
 
+def test_out_of_stock_is_no_offer():
+    import tempfile
+    from pricebot import sync
+    db = DB(":memory:")
+    for st, pr in (("orange", 32199), ("jumia", 39000), ("mobilaty", 39500)):
+        db.record(_prod(st, "s25", "Samsung Galaxy S25 FE 5G 256 GB", pr, category="mobiles"))
+    sc = Scanner(Config(), db, {}, None)
+    assert sc.top_deals(limit=5)[0][0].store == "orange"
+    gone = _prod("orange", "s25", "Samsung Galaxy S25 FE 5G 256 GB", 32199, category="mobiles")
+    gone.in_stock = False
+    db.mark_out_of_stock(gone)
+    assert all(p.store != "orange" for p, _ in sc.top_deals(limit=5))        # "غير متوفر": no deal
+    mk = db.product("orange:s25")["model_key"]
+    assert db.model_low(mk)["store"] == "jumia"
+    assert all(o["s"] != "orange" for m in __import__("pricebot.webexport").webexport.build(db)["models"] for o in m["o"])
+    db.record(_prod("orange", "s25", "Samsung Galaxy S25 FE 5G 256 GB", 31999, category="mobiles"))   # back
+    assert db.model_low(mk)["store"] == "orange" and db.product("orange:s25")["oos_at"] is None
+    # an older "in stock" from the other copy doesn't undo a newer "out of stock"
+    with tempfile.TemporaryDirectory() as tmp:
+        a, b = DB(os.path.join(tmp, "a.db")), DB(os.path.join(tmp, "b.db"))
+        now = int(time.time())
+        b.record(_prod("orange", "x", "Honor X9d 512GB", 15000, category="mobiles"), now - 3600)
+        a.record(_prod("orange", "x", "Honor X9d 512GB", 15000, category="mobiles"), now - 7200)
+        p = _prod("orange", "x", "Honor X9d 512GB", 15000, category="mobiles")
+        a.mark_out_of_stock(p, now)
+        b.con.commit(); b.con.close()
+        sync.merge_into(a, os.path.join(tmp, "b.db"))
+        assert a.product("orange:x")["oos_at"] == now and a.product("orange:x")["last_seen"] < now - 2 * 86400
+        a.con.close()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

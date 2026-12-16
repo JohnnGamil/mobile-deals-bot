@@ -96,8 +96,8 @@ MERGE_SQL = [
          first_seen=MIN(products.first_seen, excluded.first_seen), last_seen=excluded.last_seen,
          brand=excluded.brand, category=excluded.category, coupon=excluded.coupon,
          coupon_price=excluded.coupon_price, model_key=excluded.model_key, tax=excluded.tax,
-         peers=excluded.peers, norm=excluded.norm, inst=excluded.inst
-       WHERE excluded.last_seen > products.last_seen""",
+         peers=excluded.peers, norm=excluded.norm, inst=excluded.inst, oos_at=excluded.oos_at
+       WHERE MAX(excluded.last_seen, COALESCE(excluded.oos_at, 0)) > MAX(products.last_seen, COALESCE(products.oos_at, 0))""",
     """INSERT INTO prices(key, price, ts) SELECT key, price, ts FROM r.prices rp
        WHERE rp.ts >= {keep_cut} AND rp.key IN (SELECT key FROM products) AND NOT EXISTS (SELECT 1 FROM prices p WHERE p.key=rp.key AND p.ts=rp.ts)""",
     """INSERT INTO alerts(chat_id, key, price, ts) SELECT chat_id, key, price, ts FROM r.alerts ra

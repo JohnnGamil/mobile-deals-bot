@@ -96,7 +96,8 @@ class DB:
         self.con.executescript(SCHEMA)
         cols = {r["name"] for r in self.con.execute("PRAGMA table_info(products)")}
         for col, typ in (("brand", "TEXT"), ("category", "TEXT"), ("coupon", "TEXT"), ("coupon_price", "REAL"),
-                         ("model_key", "TEXT"), ("tax", "TEXT"), ("peers", "TEXT"), ("norm", "TEXT"), ("inst", "TEXT")):
+                         ("model_key", "TEXT"), ("tax", "TEXT"), ("peers", "TEXT"), ("norm", "TEXT"), ("inst", "TEXT"),
+                         ("oos_at", "INTEGER")):   # oos_at: when the store last said "out of stock"
             if col not in cols:   # upgrade older databases
                 self.con.execute(f"ALTER TABLE products ADD COLUMN {col} {typ}")
         self.con.execute("CREATE INDEX IF NOT EXISTS idx_products_model ON products(model_key)")
@@ -192,7 +193,7 @@ class DB:
                  brand=COALESCE(excluded.brand, products.brand),
                  category=COALESCE(excluded.category, products.category), coupon=excluded.coupon,
                  coupon_price=excluded.coupon_price, model_key=excluded.model_key,
-                 tax=COALESCE(excluded.tax, products.tax), peers=excluded.peers, norm=excluded.norm,
+                 tax=COALESCE(excluded.tax, products.tax), peers=excluded.peers, norm=excluded.norm, oos_at=NULL,
                  inst=excluded.inst""",
             (p.key, p.store, p.sku, p.title, p.url, p.image, p.price, p.list_price, now, now,
              (p.brand or "").lower() or None, p.category, p.coupon, p.coupon_price, mkey, tax,
@@ -813,6 +814,18 @@ class DB:
         cur = self.con.execute("DELETE FROM watches WHERE chat_id=? AND key=?", (chat_id, key))
         self.con.commit()
         return cur.rowcount > 0
+
+    OUT_OF_STOCK_AGE = 3 * DAY_S
+
+    def mark_out_of_stock(self, p: Product, now: int | None = None) -> None:
+        """The store lists it as out of stock: not a current offer anywhere (deals, prices, search, the app) until
+        it's back. Its last price stays as history; no new price point."""
+        now = now or int(time.time())
+        if self.product(p.key) is None:
+            self.record_sold_out(p)
+        self.con.execute("UPDATE products SET oos_at=?, last_seen=MIN(last_seen, ?) WHERE key=?",
+                         (now, now - self.OUT_OF_STOCK_AGE, p.key))
+        self.con.commit()
 
     def record_sold_out(self, p: Product) -> None:
         """A product you can't buy now: keep its name and link (for a watch) but add no price,

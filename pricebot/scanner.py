@@ -140,6 +140,9 @@ class Scanner:
             if p.key in seen:
                 continue
             seen.add(p.key)
+            if not p.in_stock:                    # "غير متوفر": never an offer, a deal or a price to compare
+                self.db.mark_out_of_stock(p)
+                continue
             self._apply_code(p)
             self.db.record(p)
             kept.append(p)
