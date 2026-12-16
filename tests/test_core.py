@@ -1346,6 +1346,32 @@ def test_webapp_export():
     assert "843589338" not in raw and "a17\"" not in raw.lower().replace("a17 128", "")   # no users, no searches
 
 
+def test_webapp_publish():
+    import subprocess, tempfile
+    from pathlib import Path
+    from pricebot import webpublish
+    base = Path(tempfile.mkdtemp())
+    remote = base / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    src = base / "webapp"
+    src.mkdir()
+    (src / "index.html").write_text("<html></html>")
+    (src / "data.json").write_text('{"models": []}')
+    os.environ.update({"SYNC_REMOTE": str(remote), "PAGES_DIR": str(base / "pages"), "WEBAPP_PUBLISH": "1"})
+    try:
+        assert webpublish.enabled()
+        assert webpublish.publish(str(src)) and webpublish.publish(str(src))
+        files = subprocess.run(["git", "-C", str(remote), "ls-tree", "--name-only", "gh-pages"],
+                               capture_output=True, text=True).stdout.split()
+        assert sorted(files) == [".nojekyll", "data.json", "index.html"]
+        count = subprocess.run(["git", "-C", str(remote), "rev-list", "--count", "gh-pages"],
+                               capture_output=True, text=True).stdout.strip()
+        assert count == "1"                                   # replaced, not piled up
+    finally:
+        for k in ("SYNC_REMOTE", "PAGES_DIR", "WEBAPP_PUBLISH"):
+            os.environ.pop(k, None)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

@@ -409,9 +409,24 @@ class PriceBot:
         except Exception:
             log.exception("sync failed")
 
+    async def publish_webapp(self) -> None:
+        """Put the Mini App's fresh prices online (gh-pages), at most once an hour, from the laptop."""
+        import asyncio
+        import os
+        from . import webpublish
+        if not webpublish.enabled() or os.getenv("RUNNER") == "cloud" or not webpublish.due(self.db):
+            return
+        try:
+            if await asyncio.to_thread(webpublish.publish, self.cfg.webapp_dir):
+                webpublish.mark(self.db)
+                log.info("webapp published")
+        except Exception:
+            log.exception("webapp publish failed")
+
     async def crawl_job(self, c) -> None:
         await self.sync_job()               # pick up what the cloud did while the laptop was off
         await self.scanner.crawl_all()
+        await self.publish_webapp()
         await self.tell_owner(self.scanner.health_messages)
         if self.scanner.new_codes:
             for u in self.db.users():

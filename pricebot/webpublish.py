@@ -1,0 +1,60 @@
+"""Publish the Mini App (webapp/index.html + data.json) to the repository's gh-pages branch, which GitHub Pages
+serves over https. One commit, force-pushed each time, so the repository doesn't grow with every price update.
+Only the page and the price snapshot go out: no database, no users.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import shutil
+import time
+from pathlib import Path
+
+from . import sync
+
+log = logging.getLogger(__name__)
+BRANCH = "gh-pages"
+PUBLISH_EVERY = 3600
+FILES = ("index.html", "data.json")
+
+
+def enabled() -> bool:
+    return os.getenv("WEBAPP_PUBLISH", "") == "1" and sync._remote() is not None
+
+
+def _workdir() -> Path:
+    work = Path(os.getenv("PAGES_DIR", Path(__file__).resolve().parent.parent / ".sync" / "pages"))
+    work.mkdir(parents=True, exist_ok=True)
+    if not (work / ".git").exists():
+        sync._git(work, "init", "-q")
+        sync._git(work, "config", "user.name", "price-bot")
+        sync._git(work, "config", "user.email", "price-bot@users.noreply.github.com")
+    return work
+
+
+def publish(src: str = "webapp") -> bool:
+    """Copy the page and its data into a fresh commit and force-push it to gh-pages (slow: run in a thread)."""
+    src_dir = Path(src)
+    if not all((src_dir / f).exists() for f in FILES):
+        return False
+    work = _workdir()
+    for f in FILES:
+        shutil.copyfile(src_dir / f, work / f)
+    (work / ".nojekyll").write_text("")            # serve the files as they are
+    sync._git(work, "add", *FILES, ".nojekyll")
+    tree = sync._git(work, "write-tree").stdout.strip()
+    commit = sync._git(work, "commit-tree", tree, "-m", "Mini App: prices " + time.strftime("%Y-%m-%d %H:%M")).stdout.strip()
+    r = sync._git(work, "push", "-q", "-f", sync._remote(), f"{commit}:refs/heads/{BRANCH}", check=False)
+    if r.returncode != 0:
+        log.warning("webapp publish failed: %s", (r.stderr or "").strip()[:300])
+        return False
+    sync._git(work, "gc", "-q", "--prune=now", check=False)
+    return True
+
+
+def due(db) -> bool:
+    return time.time() - float(db.meta_get("webapp_published", "0") or 0) >= PUBLISH_EVERY
+
+
+def mark(db) -> None:
+    db.meta_set("webapp_published", time.time())
