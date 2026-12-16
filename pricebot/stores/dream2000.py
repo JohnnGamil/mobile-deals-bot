@@ -16,7 +16,7 @@ BASE = "https://dream2000.com"
 # Dream 2000, Alsheikh, Tradeline and Kimo all run on Shopify, which counted our requests together: three of them
 # answered 429 within an hour once they were read side by side. So all Shopify stores share one gate: one request
 # at a time, at least SHOPIFY_GAP seconds apart, on top of each store's own pause.
-SHOPIFY_GAP = 8.0
+SHOPIFY_GAP = 12.0   # 8 s still drew an occasional 429 from Dream 2000 and Alsheikh
 _gates: dict[int, asyncio.Lock] = {}
 _last_shopify = [0.0]
 
