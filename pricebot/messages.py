@@ -5,6 +5,7 @@ import html
 import re
 import time
 
+from . import installments
 from .catalog import short_title
 from .deals import DAY, DealInfo
 from .stores import STORE_LABELS, Product
@@ -297,6 +298,25 @@ def budget_text(budget, section: str | None, models: list[dict], limit: int = 10
     return "\n".join(lines)
 
 
+def monthly_text(words: str, monthly: float, models: list[dict], plan_of, bank: str | None = None,
+                 limit: int = 10) -> str:
+    """Answer to "موبايل قسطه 2000 في الشهر": the strongest models whose interest-free plan fits the payment."""
+    what = html.escape(words or "موبايلات")
+    card = f" بكارتك <b>{html.escape(bank)}</b>" if bank else ""
+    lines = [f"📅 <b>{what}</b> بقسط لحد <b>{egp(monthly)}</b> في الشهر، بدون فوايد ولا مصاريف{card}",
+             f"لقيت {len(models):,} موديل", "", "<b>أقوى حاجات تقدر تقسطها</b> (الأغلى الأول):"]
+    for n, m in enumerate(models[:limit], 1):
+        r = m["row"]
+        plan = plan_of(r)
+        months = installments.bank_months(plan, bank) or plan[1]
+        lines.append(f'{n}. <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 70))}</a>\n'
+                     f'    <b>{r["last_price"] / months:,.0f} ج.م × {installments._months_word(months)}</b>'
+                     f' = {egp(r["last_price"])} (نفس الكاش) · {STORE_LABELS.get(r["store"], r["store"])}')
+    if not bank:
+        lines.append("\n🏦 اختار بنك كارتك من /bank عشان أحسب على المدة اللي كارتك بياخدها بالظبط")
+    return "\n".join(lines)
+
+
 def keyword_alert_text(keyword: str, rows, previous: float | None, target: float | None) -> str:
     best = rows[0]
     head = (f"🎯 <b>{html.escape(keyword)}</b> وصل للسعر اللي طلبته!" if target and best["last_price"] <= target
@@ -338,6 +358,7 @@ HELP = """أهلاً بيك في بوت العروض 🛒
 💳 اكتب <code>A57 تقسيط</code> ← بس العروض اللي ليها تقسيط بدون فوايد ولا مصاريف (أورنج، فودافون، موبايلاتي، 2B، دريم 2000)، ومكتوب جنب كل سعر لحد كام شهر من غير فوايد والقسط الشهري، والمدد التانية المتاحة
 🌙 /night ← التنبيهات بالليل (من 12 لـ 8 الصبح) بتستنى وتوصلك في رسالة واحدة الصبح، أو خليها فورًا
 🏦 /bank ← اختار بنك كارتك، وأقولك جنب كل عرض تقسيط بكارتك لحد كام شهر بدون فوايد
+📅 <code>موبايل قسطه 2000 في الشهر</code> ← أقوى موبايلات تقسطها بدون فوايد بالمبلغ ده في الشهر
 🔍 في أي شات اكتب <code>@MobileDealsEG_bot A26</code> وابعت السعر لصاحبك
 🔔 ابعت لينك منتج خلصان وهقولك أول ما يرجع
 🎟️ /coupons ← أكواد الخصم الشغالة (مترتبة من الأكبر)

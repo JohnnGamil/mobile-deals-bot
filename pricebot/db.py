@@ -248,7 +248,7 @@ class DB:
         return out[:limit]
 
     def budget_search(self, words: str, low: float | None, high: float | None, stores: list[str] | None = None,
-                      max_age: int = 3 * 86400) -> tuple[str | None, list[dict]]:
+                      max_age: int = 3 * 86400, score=None) -> tuple[str | None, list[dict]]:
         """What can I get for this money? -> (section, one entry per model: its cheapest offer + store count).
 
         A section word ("موبايل", "لابتوب", "ثلاجة") limits to that section; the other words must be
@@ -296,6 +296,11 @@ class DB:
             floor = prices[len(prices) // 2] * 0.08
             rows = [r for r in rows if r["last_price"] >= floor]
         rows = [r for r in rows if not self._suspiciously_cheap(r)]
+        scored = {}
+        if score:            # e.g. the monthly payment: rows without one drop out, the lowest one stands for the model
+            scored = {r["key"]: score(r) for r in rows}
+            rows = [r for r in rows if scored[r["key"]] is not None]
+        rank = (lambda r: (scored[r["key"]], r["last_price"])) if score else (lambda r: r["last_price"])
         models: dict[str, dict] = {}
         for r in rows:
             mk = r["model_key"] if r["model_key"] and "|0" not in r["model_key"] else r["key"]
@@ -304,7 +309,7 @@ class DB:
                 models[mk] = {"row": r, "stores": {r["store"]}}
             else:
                 m["stores"].add(r["store"])
-                if r["last_price"] < m["row"]["last_price"]:
+                if rank(r) < rank(m["row"]):
                     m["row"] = r
         out = list(models.values())
         # the most you can get for the money first: the dearest models still in the budget

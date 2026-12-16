@@ -24,7 +24,7 @@ from . import installments
 from .db import ALL_STORES, DB
 from .deals import DAY, DealInfo
 from .catalog import short_title, SECTION_NAMES, find_section, normalize_brand
-from .messages import (HELP, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text,
+from .messages import (monthly_text, HELP, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text,
                        keyword_alert_text, price_text, budget_text)
 from .scanner import Scanner
 from .stores.couponsites import CouponSites
@@ -783,6 +783,39 @@ class PriceBot:
         await u.message.reply_text("▶️ التنبيهات رجعت.")
 
     # ---------- price search & keyword watches ----------
+    def monthly_plan(self, bank: str | None):
+        """The months this listing can be split into at 0% (the user's card's when we know it), or None."""
+        def months(r):
+            plan = self.db.installment(r)
+            if not plan:
+                return None
+            if bank and installments.providers_of(plan):
+                return installments.bank_months(plan, bank)   # this card isn't on the offer: it doesn't count
+            return installments.bank_months(plan, bank) or plan[1]
+        return months
+
+    async def answer_monthly(self, u: Update, user, monthly: float, words: str) -> None:
+        bank = user["bank"]
+        months_of = self.monthly_plan(bank)
+
+        def score(r):
+            m = months_of(r)
+            return r["last_price"] / m if m and r["last_price"] / m <= monthly + 0.5 else None
+        from .query import split_section
+        if not split_section(words or "")[0]:
+            words = ("موبايل " + (words or "")).strip()   # "سامسونج قسطه 3000": its phones, not its TVs
+        section, models = self.db.budget_search(words, None, monthly * 36, user["stores"].split(","), score=score)
+        models.sort(key=lambda m: -m["row"]["last_price"])
+        if not models:
+            await u.message.reply_text(
+                f"📅 مش لاقي {html.escape(words)} قسطه بدون فوايد لحد {egp(monthly)} في الشهر"
+                + (f" بكارت {html.escape(bank)}" if bank else "") + " 🤔\n"
+                "التقسيط بدون فوايد بنعرفه من أورنج وفودافون وموبايلاتي و2B ودريم 2000. جرب مبلغ أكبر شوية.",
+                parse_mode=ParseMode.HTML)
+            return
+        await u.message.reply_text(monthly_text(words, monthly, models, self.db.installment, bank),
+                                   parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+
     async def answer_price(self, u: Update, query: str) -> None:
         query = query.strip()
         if len(query) < 2:
@@ -790,7 +823,11 @@ class PriceBot:
                                        parse_mode=ParseMode.HTML)
             return
         user = self.db.ensure_user(u.effective_chat.id)
-        from .query import parse_budget
+        from .query import parse_budget, parse_monthly
+        monthly, monthly_words = parse_monthly(query)
+        if monthly:          # "موبايل قسطه 2000 في الشهر"
+            await self.answer_monthly(u, user, monthly, monthly_words)
+            return
         inst_only = bool(re.search(r"(?:^|\s)(?:بال)?(?:تقسيط|قسط|اقساط|أقساط)(?:\s|$)|installments?", query, re.I))
         if inst_only:   # "A57 تقسيط": only offers with an interest-free plan
             query = re.sub(r"(?:^|\s)(?:بال)?(?:تقسيط|قسط|اقساط|أقساط)(?=\s|$)|installments?", " ", query, flags=re.I).strip()

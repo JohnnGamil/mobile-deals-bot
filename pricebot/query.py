@@ -140,3 +140,24 @@ def has_budget_words(text: str) -> bool:
     t = " " + (text or "").translate(_DIGITS) + " "
     return bool(_UNDER.search(t) or _OVER.search(t) or _ABOUT.search(t)
                 or re.search(r"(?:من|بين|between|from)\s*\d[\d,.]*\s*(?:ألف|الف|k)?" + _TO + r"\d", t, re.I))
+
+
+_PER_MONTH = r"(?:في الشهر|فى الشهر|فالشهر|ف الشهر|بالشهر|كل شهر|شهريا|شهرياً|شهري|/\s*شهر|a month|per month|/\s*month|monthly)"
+_MONTHLY = re.compile(r"(?:(?:قسطه|قسطها|قسط|بقسط|القسط|اقساط|أقساط)\s*(?:شهري\s*)?(?:لحد|تحت|مش اكتر من|حوالي|في حدود)?\s*)?"
+                      + _NUM + r"\s*" + _PER_MONTH, re.I)
+_MONTHLY2 = re.compile(r"(?:قسطه|قسطها|بقسط|قسط)\s*(?:شهري\s*)?(?:لحد|تحت|مش اكتر من|حوالي|في حدود)?\s*" + _NUM, re.I)
+
+
+def parse_monthly(text: str) -> tuple[float | None, str]:
+    """'موبايل قسطه 2000 في الشهر' -> (2000, 'موبايل'); 'S26 تقسيط' -> (None, unchanged)."""
+    t = (text or "").translate(_DIGITS)
+    m = _MONTHLY.search(t) or _MONTHLY2.search(t)
+    if not m:
+        return None, text
+    value = _value(m.group(1), m.group(2))
+    if not 100 <= value <= 100000:
+        return None, text
+    rest = (t[:m.start()] + " " + t[m.end():])
+    rest = re.sub(r"(?:^|\s)(?:بال)?(?:تقسيط|قسط|اقساط|أقساط)(?=\s|$)|(?:بدون|من غير)\s+(?:فوايد|فوائد)", " ", rest)
+    rest = _FILLER.sub(" ", rest)
+    return value, re.sub(r"\s+", " ", rest).strip()

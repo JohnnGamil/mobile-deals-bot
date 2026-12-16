@@ -1119,6 +1119,30 @@ def test_orange_banks():
     assert plan[0] == "تقسيط أورنج" and I.bank_months(plan, "CIB") == 18 and I.bank_months(plan, "البنك الأهلي") == 6
 
 
+def test_monthly_budget():
+    from pricebot.query import parse_monthly
+    assert parse_monthly("موبايل قسطه 2000 في الشهر") == (2000.0, "موبايل")
+    assert parse_monthly("ايفون قسط 5 الاف في الشهر") == (5000.0, "ايفون")
+    assert parse_monthly("سامسونج بقسط 3000 شهريا") == (3000.0, "سامسونج")
+    assert parse_monthly("s26 تقسيط")[0] is None and parse_monthly("A57 256")[0] is None
+    db = DB(":memory:")
+    a = _prod("orange", "1", "Samsung Galaxy S26 256GB", 52000, category="mobiles")
+    a.installment = "تقسيط أورنج|24|6,12,24|تقسيط أورنج:24;CIB:24;البنك الأهلي:6"
+    b = _prod("noon", "2", "Samsung Galaxy S26 256GB", 50000, category="mobiles")
+    c = _prod("orange", "3", "Samsung Galaxy S26 Ultra 512GB", 90000, category="mobiles")
+    c.installment = "تقسيط أورنج|24"
+    for p in (a, b, c):
+        db.record(p)
+    from pricebot import installments as I
+    def score(r, bank=None):
+        plan = db.installment(r)
+        m = plan and (I.bank_months(plan, bank) or plan[1])
+        return r["last_price"] / m if m and r["last_price"] / m <= 2500 else None
+    _, models = db.budget_search("موبايل", None, 2500 * 36, score=score)
+    assert [m["row"]["store"] for m in models] == ["orange"]          # the S26 at Orange, not Noon's cash price
+    assert I.bank_months(db.installment(models[0]["row"]), "البنك الأهلي") == 6
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
