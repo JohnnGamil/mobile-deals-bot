@@ -224,8 +224,16 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8, ver
             shown.append(r)
         if len(shown) == limit:
             break
+    cheapest_by_model: dict[str, list] = {}          # [(price, store)] per model, tax-paid offers only
+    for r in rows[:300]:
+        if r["model_key"] and not re.search(r"\|0(\||$)", r["model_key"]) and (r["tax"] or "") != "unpaid":
+            cheapest_by_model.setdefault(r["model_key"], []).append((r["last_price"], r["store"]))
     for n, r in enumerate(shown, 1):
         was = f" <s>{egp(r['last_list_price'])}</s>" if r["last_list_price"] and r["last_list_price"] > r["last_price"] else ""
+        if was and (r["last_list_price"] - r["last_price"]) / r["last_list_price"] >= 0.15 and any(
+                st != r["store"] and r["last_price"] * 0.55 <= pr <= r["last_price"]
+                for pr, st in cheapest_by_model.get(r["model_key"] or "", [])):
+            was = " · 🎭 الخصم المكتوب وهمي (في متجر تاني بنفس السعر أو أقل)"
         tax = {"unpaid": " · 🧾❌ مش مدفوع الضريبة", "paid": " · 🧾✅ مدفوع الضريبة"}.get(r["tax"] or "", "")
         p = plan_of(r)
         inst = f" · {installments.line(p, r['last_price'], short=True, bank=bank)}" if p else ""

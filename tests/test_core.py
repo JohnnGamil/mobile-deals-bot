@@ -1275,6 +1275,16 @@ def test_fake_discounts():
     assert "خصم 29%" in text and "12,999" in text
 
 
+def test_fake_discount_in_results():
+    from pricebot.messages import price_text
+    db = DB(":memory:")
+    db.record(_prod("twob", "1", "Samsung Galaxy A17 128GB", 13999, list_price=19799, category="mobiles"))
+    db.record(_prod("jumia", "2", "Samsung Galaxy A17 128GB", 12999, category="mobiles"))
+    db.record(_prod("noon", "3", "Samsung Galaxy A57 256GB", 30000, list_price=40000, category="mobiles"))
+    text = price_text("galaxy", db.search("galaxy"), {}, {})
+    assert text.count("🎭") == 1 and "<s>40,000" in text
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
