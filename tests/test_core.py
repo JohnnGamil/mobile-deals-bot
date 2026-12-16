@@ -1588,6 +1588,13 @@ def test_new_stores_raya_tradeline_kimo():
     assert len(p2) == 1 and not p2[0].in_stock
 
 
+def test_xiaomi_note_is_redmi_note():
+    from pricebot.verify import model_key
+    a = model_key("xiaomi", "شاومي نوت 17 برو بشريحتين اتصال، 256 جيجابايت، 12 جيجا رام، شبكة الجيل الخامس - سماوي")
+    b = model_key("xiaomi", "Xiaomi Redmi Note 17 Pro 5G 12/256 GB")
+    assert a == b == "xiaomi|redminote17pro5g|256", (a, b)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

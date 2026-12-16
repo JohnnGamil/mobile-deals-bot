@@ -68,6 +68,8 @@ def model_key(brand: str | None, title: str) -> str | None:
                 break
     if model is None:
         return None
+    if brand.lower() == "xiaomi" and model.startswith("note"):
+        model = "redmi" + model          # "شاومي نوت 17" (Raya) is the Redmi Note 17 every other store lists
     if end:
         v = _VARIANT.match(t[end:end + 20])
         if v:
