@@ -722,6 +722,51 @@ def test_dream_promo_code_from_product_page():
     assert parse_promo("<p>no promo here</p>", "dream2000") == []
 
 
+def test_weekly_report_only_real_drops():
+    from pricebot.messages import weekly_text
+    db = DB(":memory:")
+    now = int(time.time())
+    H = 3600
+    # a real drop: 20,000 for two days, now 17,000, other stores 17,500
+    for ts, pr in ((now - 60 * H, 20000), (now - 30 * H, 20000), (now - H, 17000)):
+        db.record(_prod("jumia", "a57", "Samsung Galaxy A57 5G 256GB", pr, category="mobiles"), ts)
+    db.record(_prod("btech", "a57", "Samsung Galaxy A57 5G 256GB", 17500, category="mobiles"), now - H)
+    # an inflated "was": 30,000 while others sell it at 15,000
+    for ts, pr in ((now - 60 * H, 30000), (now - 30 * H, 30000), (now - H, 18155)):
+        db.record(_prod("jumia", "x7d", "Honor X7d 5G 256GB", pr, category="mobiles"), ts)
+    db.record(_prod("amazon", "x7d", "Honor X7d 256GB", 15000, category="mobiles"), now - H)
+    ch = db.weekly_changes(7)
+    titles = [r["title"] for _, r, _ in ch["drops"]]
+    assert titles == ["Samsung Galaxy A57 5G 256GB"]
+    text = weekly_text(ch, phones_only=True)
+    assert "17,000" in text and "Honor" not in text and "مين كان الأرخص" in text
+
+
+def test_compare_picks_the_plain_model_unless_asked():
+    import asyncio, types
+    from pricebot.bot import PriceBot
+    b = PriceBot.__new__(PriceBot)
+    b.db = DB(":memory:")
+    for sku, t, pr in (("1", "Apple iPhone 17 256GB", 60000), ("2", "Apple iPhone 17 Pro Max 256GB", 90000),
+                       ("3", "Apple iPhone 17 Pro Max 256GB", 91000)):
+        b.db.record(_prod("jumia" if sku != "3" else "btech", sku, t, pr, category="mobiles"))
+    plain = b._compare_side("ايفون 17", ["jumia", "btech"])
+    assert plain["row"]["title"] == "Apple iPhone 17 256GB"
+    pm = b._compare_side("ايفون 17 برو ماكس", ["jumia", "btech"])
+    assert "Pro Max" in pm["row"]["title"] and pm["stores"] == 2
+
+
+def test_search_feet_and_glued_model_numbers():
+    db = DB(":memory:")
+    db.record(_prod("btech", "f1", "ثلاجة بيكو ديفروست 438 لتر، سيلفر", 17300))
+    db.record(_prod("btech", "f2", "ثلاجة بيكو ديفروست 300 لتر", 12000))
+    db.record(_prod("jumia", "z8", "Samsung Galaxy Z Fold8 256GB", 90000, category="mobiles"))
+    db.record(_prod("jumia", "p1", "Apple iPhone 17 Pro Max 256GB", 90000, category="mobiles"))
+    assert [r["title"][:20] for r in db.search("ثلاجة 18 قدم")] == ["ثلاجة بيكو ديفروست 4"]
+    assert len(db.search("فولد 8")) == 1
+    assert len(db.search("ايفون 17 برو ماكس")) == 1
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

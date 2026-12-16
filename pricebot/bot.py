@@ -87,6 +87,8 @@ class PriceBot:
         a.add_handler(CommandHandler(["start", "help"], self.cmd_start))
         a.add_handler(CommandHandler("track", self.cmd_track))
         a.add_handler(CommandHandler("top", self.cmd_top))
+        a.add_handler(CommandHandler("week", self.cmd_week))
+        a.add_handler(CommandHandler("compare", self.cmd_compare))
         a.add_handler(CommandHandler("coupons", self.cmd_coupons))
         a.add_handler(CommandHandler("status", self.cmd_status))
         a.add_handler(CommandHandler("list", self.cmd_list))
@@ -107,6 +109,7 @@ class PriceBot:
         jq = a.job_queue
         jq.run_repeating(self.heartbeat, 300, first=5, name="heartbeat")
         jq.run_daily(self.daily_digest, dtime(20, 0, tzinfo=ZoneInfo("Africa/Cairo")), name="daily")
+        jq.run_daily(self.weekly_report, dtime(20, 5, tzinfo=ZoneInfo("Africa/Cairo")), days=(5,), name="weekly")
         jq.run_repeating(self.crawl_job, self.cfg.crawl_minutes * 60, first=15,
                          name="crawl", job_kwargs={"max_instances": 1, "coalesce": True})
         jq.run_repeating(lambda c: self.scanner.scan_watches(), self.cfg.watch_minutes * 60, first=60,
@@ -190,6 +193,8 @@ class PriceBot:
         await self._track(u, m.group(0), target)
 
     async def on_link(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
+        if self._from_own_search(u):
+            return
         await self._track(u, URL_RE.search(u.message.text).group(0), None)
 
     async def _set_menu(self, app) -> None:
@@ -197,6 +202,8 @@ class PriceBot:
         await app.bot.set_my_commands([
             BotCommand("top", "أحسن العروض دلوقتي (اكتب بعدها قسم: لابتوب، تلفزيونات...)"),
             BotCommand("price", "اعرف سعر أي حاجة (أو اكتب اسمها على طول)"),
+            BotCommand("week", "ملخص الأسبوع: أكبر تخفيضات حقيقية واللي غلي"),
+            BotCommand("compare", "قارن حاجتين: /compare S26 FE و A57"),
             BotCommand("watch", "تابعلي منتج: /watch ثلاجة توشيبا 15000"),
             BotCommand("list", "اللي بتتابعه"),
             BotCommand("coupons", "أكواد الخصم الشغالة"),
@@ -378,6 +385,102 @@ class PriceBot:
                         log.exception("code alert failed")
         await self.scanner.send_coupon_digests(self.send_coupons)
         await self.sync_job()
+
+    async def weekly_report(self, c=None, force_chat: int | None = None) -> int:
+        """Friday evening: the week's real drops, rises and cheapest store. Once a week (laptop or cloud)."""
+        from datetime import datetime
+        from .messages import weekly_text
+        week = datetime.now(ZoneInfo("Africa/Cairo")).strftime("%G-W%V")
+        if force_chat is None:
+            if self.db.meta_get("weekly_week", "") == week:
+                return 0
+            self.db.meta_set("weekly_week", week)
+        sent = 0
+        users = self.db.users() if force_chat is None else [self.db.ensure_user(force_chat)]
+        for u in users:
+            if force_chat is None and u["paused"]:
+                continue
+            try:
+                ch = self.db.weekly_changes(7, u["stores"].split(","))
+                text = weekly_text(ch, phones_only=(u["scope"] or "all") != "all")
+                if text:
+                    await self.app.bot.send_message(u["chat_id"], text, parse_mode=ParseMode.HTML,
+                                                    disable_web_page_preview=True)
+                    sent += 1
+                elif force_chat is not None:
+                    await self.app.bot.send_message(u["chat_id"], "لسه مفيش تغييرات كفاية الأسبوع ده 📅")
+            except Exception:
+                log.exception("weekly report failed for %s", u["chat_id"])
+        return sent
+
+    def _compare_side(self, words: str, stores: list[str]) -> dict | None:
+        rows = [r for r in self.db.search(words) if r["store"] in stores]
+        fixed = None
+        if not rows:
+            fixed = self.db.corrected(words)
+            rows = [r for r in self.db.search(fixed) if r["store"] in stores] if fixed else []
+        rows = [r for r in rows if r["model_key"] and not r["model_key"].endswith("|0")] or rows
+        if not rows:
+            return None
+        # the model most stores carry among the matches, at its cheapest offer
+        count: dict[str, set] = {}
+        for r in rows:
+            count.setdefault(r["model_key"] or r["key"], set()).add(r["store"])
+        from .catalog import normalize_text
+        asked = " " + normalize_text(words if not fixed else fixed).replace("برو", "pro").replace("ماكس", "max") \
+            .replace("الترا", "ultra").replace("بلس", "plus") + " "
+
+        def extra(k: str) -> int:   # variant words in the model that the question didn't ask for
+            name = k.split("|")[1] if "|" in k else ""
+            return sum(1 for v in ("promax", "pro", "max", "ultra", "plus", "fe", "lite", "mini", "air", "edge", "xl", "neo")
+                       if v in name and v not in asked.replace(" ", "") and not (v in ("pro", "max") and "promax" in name and "promax" in asked.replace(" ", "")))
+        model = max(count, key=lambda k: (-extra(k), len(count[k]), -min(r["last_price"] for r in rows if (r["model_key"] or r["key"]) == k)))
+        mine = sorted((r for r in rows if (r["model_key"] or r["key"]) == model), key=lambda r: r["last_price"])
+        best = mine[0]
+        keys = self.db.model_keys(best)
+        q = ",".join("?" for _ in keys)
+        low30 = self.db.con.execute(f"SELECT MIN(price) FROM prices WHERE key IN ({q}) AND ts>=?",
+                                    [*keys, int(time.time()) - 30 * 86400]).fetchone()[0]
+        return {"words": fixed or words, "row": best, "stores": len(count[model]), "low30": low30,
+                "verdict": self.db.price_verdict(keys, best["last_price"])}
+
+    async def cmd_compare(self, u: Update, c: ContextTypes.DEFAULT_TYPE, text: str | None = None) -> None:
+        text = text if text is not None else " ".join(c.args)
+        parts = [p.strip() for p in re.split(r"\s+(?:و|ولا|مع|vs\.?|versus|or)\s+|\s*[|،,/]\s*", text, maxsplit=1, flags=re.I) if p.strip()]
+        if len(parts) != 2:
+            await u.message.reply_text("قارن بين حاجتين كده: <code>/compare S26 FE و A57</code>", parse_mode=ParseMode.HTML)
+            return
+        user = self.db.ensure_user(u.effective_chat.id)
+        sides = [self._compare_side(p, user["stores"].split(",")) for p in parts]
+        for p, s in zip(parts, sides):
+            if s is None:
+                await u.message.reply_text(f"مش لاقي <b>{html.escape(p)}</b> في المتاجر دلوقتي 🤔", parse_mode=ParseMode.HTML)
+                return
+        lines = ["⚖️ <b>مقارنة</b>", ""]
+        for icon, s in zip(("🅰️", "🅱️"), sides):
+            r = s["row"]
+            tax = {"paid": "🧾✅ مدفوع الضريبة", "unpaid": "🧾❌ مش مدفوع الضريبة"}.get(r["tax"] or "", "")
+            lines += [f'{icon} <a href="{html.escape(r["url"])}"><b>{html.escape(r["title"][:80])}</b></a>',
+                      f"    💰 أرخص سعر: <b>{egp(r['last_price'])}</b> في {STORE_LABELS.get(r['store'], r['store'])}"
+                      f" · في {s['stores']} متجر" + (f" · {tax}" if tax else "")]
+            if s["low30"] and s["low30"] < r["last_price"] - 1:
+                lines.append(f"    📉 أقل سعر في 30 يوم: {egp(s['low30'])}")
+            if s["verdict"]:
+                lines.append(f"    {s['verdict']}")
+            lines.append("")
+        a, b = (s["row"]["last_price"] for s in sides)
+        if abs(a - b) < 1:
+            lines.append("🟰 نفس السعر تقريبًا")
+        else:
+            cheap = "🅰️" if a < b else "🅱️"
+            lines.append(f"💸 {cheap} أرخص بـ <b>{egp(abs(a - b))}</b> ({abs(a - b) / max(a, b) * 100:.0f}%)")
+        kb = Kb([[Btn("📈 تاريخ 🅰️", callback_data=f"hist:{sides[0]['row']['key']}"),
+                  Btn("📈 تاريخ 🅱️", callback_data=f"hist:{sides[1]['row']['key']}")]])
+        await u.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=kb,
+                                   disable_web_page_preview=True)
+
+    async def cmd_week(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
+        await self.weekly_report(force_chat=u.effective_chat.id)
 
     async def daily_digest(self, c) -> None:
         from datetime import datetime
@@ -628,7 +731,18 @@ class PriceBot:
     async def cmd_price(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         await self.answer_price(u, " ".join(c.args))
 
+    def _from_own_search(self, u: Update) -> bool:
+        """A result someone picked from '@bot ...' search: a message to show, not a question to answer."""
+        via = getattr(u.message, "via_bot", None)
+        return via is not None and via.id == self.app.bot.id
+
     async def on_text(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
+        if self._from_own_search(u):
+            return
+        m = re.match(r"\s*(?:قارن|قارنلي|compare)\s+(?:بين\s+)?(.+)", u.message.text or "", re.I)
+        if m:
+            await self.cmd_compare(u, c, m.group(1))
+            return
         await self.answer_price(u, u.message.text)
 
     def _add_keyword(self, chat: int, words: str, target: float | None) -> tuple[str, list]:

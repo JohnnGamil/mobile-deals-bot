@@ -262,7 +262,10 @@ for _words in BRANDS.values():
         _SYNONYMS.setdefault(_w, set()).update(_group)
 for _a, _b in [("لابتوب", "laptop"), ("تلفزيون", "tv"), ("تليفزيون", "tv"), ("شاشه", "tv"), ("موبايل", "phone"),
                ("ثلاجه", "refrigerator"), ("غساله", "washing"), ("تكييف", "air conditioner"), ("سماعه", "headphones"),
-               ("ساعه", "watch"), ("جيجا", "gb"), ("قلايه", "fryer"), ("مكنسه", "vacuum")]:
+               ("ساعه", "watch"), ("جيجا", "gb"), ("قلايه", "fryer"), ("مكنسه", "vacuum"),
+               # model words: "ايفون 17 برو ماكس" finds "iPhone 17 Pro Max"
+               ("برو", "pro"), ("ماكس", "max"), ("الترا", "ultra"), ("بلس", "plus"), ("لايت", "lite"),
+               ("ميني", "mini"), ("فولد", "fold"), ("فليب", "flip"), ("نوت", "note"), ("ايدج", "edge")]:
     _SYNONYMS.setdefault(_a, set()).update({_a, _b})
     _SYNONYMS.setdefault(_b, set()).update({_a, _b})
 
@@ -286,7 +289,10 @@ def query_terms(query: str) -> list[set[str]]:
     for tok in _TOKEN.findall(text):
         if len(tok) < 2 and not tok.isdigit():
             continue
-        terms.append(_SYNONYMS.get(tok, {tok}) | {tok})
+        group = _SYNONYMS.get(tok, {tok}) | {tok}
+        if tok.isdigit() and terms and not any(w.isdigit() for w in terms[-1]):
+            group |= {w + tok for w in terms[-1] if " " not in w}   # "فولد 8" also finds "Fold8"
+        terms.append(group)
     return terms
 
 

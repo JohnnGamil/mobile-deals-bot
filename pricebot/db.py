@@ -176,6 +176,18 @@ class DB:
     def search(self, query: str, max_age: int = 3 * 86400, limit: int = 400) -> list[sqlite3.Row]:
         """Products seen lately whose title contains every word of the query (any spelling)."""
         from .catalog import is_part, matches, normalize_text, query_terms
+        feet = re.search(r"(?<!\d)(\d{1,2})\s*(?:قدم|قدام|ft|feet)\b", normalize_text(query))
+        if feet:   # "ثلاجة 18 قدم": stores mostly write litres; shops count about 24-29 litres a foot
+            n = int(feet.group(1))
+            rest = (normalize_text(query)[:feet.start()] + " " + normalize_text(query)[feet.end():]).strip()
+            rows = self.search(rest, max_age, limit=2000) if rest else []
+
+            def fits(title: str) -> bool:
+                t = normalize_text(title)
+                if re.search(rf"(?<!\d){n}\s*(?:قدم|ft|feet|cu)", t):
+                    return True
+                return any(n * 24 <= int(l) <= n * 29 for l in re.findall(r"(\d{3})\s*(?:لتر|l\b|liter|litre)", t))
+            return [r for r in rows if fits(r["title"])][:limit]
         terms = query_terms(query)
         if not terms:
             return []
@@ -320,6 +332,68 @@ class DB:
             else:
                 out.append(tok)
         return " ".join(out) if changed else None
+
+    def weekly_changes(self, days: int = 7, stores: list[str] | None = None) -> dict:
+        """The week in prices: real drops (lowest in 30 days, well below the week's high), rises, and which
+        store was cheapest for the most models. One line per model (or per product without one)."""
+        now = int(time.time())
+        week, month = now - days * 86400, now - 30 * 86400
+        q = """SELECT p.*, MAX(h.price) AS wk_high, MIN(h.price) AS wk_low,
+                      (SELECT MIN(price) FROM prices WHERE key=p.key AND ts>=?) AS mo_low,
+                      (SELECT price FROM prices WHERE key=p.key AND ts<=? ORDER BY ts DESC LIMIT 1) AS before
+               FROM products p JOIN prices h ON h.key=p.key AND h.ts>=?
+               WHERE p.last_seen>=? AND p.last_price>=300 GROUP BY p.key"""
+        rows = self.con.execute(q, (month, week, week, now - 2 * 86400)).fetchall()
+        if stores:
+            rows = [r for r in rows if r["store"] in stores]
+        from .catalog import is_part
+        base = lambda k: k.replace("5g|", "|") if k else k      # "x7d5g" and "x7d" sold side by side
+        floor: dict[str, float] = {}                            # cheapest now, per model, any store
+        for r in rows:
+            mk = base(r["model_key"])
+            if mk and not mk.endswith("|0"):
+                floor[mk] = min(floor.get(mk, r["last_price"]), r["last_price"])
+        drops, rises, best = {}, {}, {}
+        for r in rows:
+            if is_part(r["title"]):
+                continue
+            ident = r["model_key"] or r["key"]
+            price, high = r["last_price"], r["wk_high"]
+            if high and price <= high * 0.9 and price <= (r["mo_low"] or price) + 0.5:
+                first, last = self.con.execute(
+                    "SELECT MIN(ts), MAX(ts) FROM prices WHERE key=? AND ts>=? AND price>=?",
+                    (r["key"], week, high * 0.98)).fetchone()
+                if not first or last - first < 12 * 3600:
+                    continue                  # the high price only flashed by: not a real "was"
+                cheapest = floor.get(base(r["model_key"]))
+                if cheapest and (high > cheapest * 1.25 or price > cheapest * 1.05):
+                    continue                  # "was" inflated against other stores, or still dearer than them
+                pct = (high - price) / high * 100
+                if ident not in drops or pct > drops[ident][0]:
+                    drops[ident] = (pct, r, high)
+            before = r["before"]
+            if before and price >= before * 1.08:
+                pct = (price - before) / before * 100
+                if ident not in rises or pct > rises[ident][0]:
+                    rises[ident] = (pct, r, before)
+            if r["model_key"] and not r["model_key"].endswith("|0"):
+                cur = best.get(r["model_key"])
+                if cur is None or price < cur[0]:
+                    best[r["model_key"]] = (price, r["store"], r["category"] == "mobiles")
+        def tally(phones: bool):
+            wins: dict[str, int] = {}
+            n = 0
+            for _, store, is_phone in best.values():
+                if phones and not is_phone:
+                    continue
+                n += 1
+                wins[store] = wins.get(store, 0) + 1
+            return sorted(wins.items(), key=lambda kv: -kv[1]), n
+        wins, models = tally(False)
+        wins_m, models_m = tally(True)
+        return {"drops": sorted(drops.values(), key=lambda x: -x[0]),
+                "rises": sorted(rises.values(), key=lambda x: -x[0]),
+                "wins": wins, "models": models, "wins_phones": wins_m, "models_phones": models_m}
 
     def model_keys(self, row) -> list[str]:
         """Every listing of the same model (any store) when its model is known, else just this one."""

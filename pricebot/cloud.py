@@ -131,6 +131,8 @@ async def main() -> None:
         if not quiet and today.hour >= 20 and meta_get(bot.db, "digest_day") != today.strftime("%Y-%m-%d"):
             await bot.daily_digest(None)
             meta_set(bot.db, "digest_day", today.strftime("%Y-%m-%d"))
+        if not quiet and today.weekday() == 4 and today.hour >= 20:     # Friday evening
+            await bot.weekly_report()
 
         # save the shared copy now: if anything cuts the run short later, the crawl isn't lost
         pushed = False

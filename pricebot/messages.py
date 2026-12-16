@@ -217,6 +217,35 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8, ver
     return "\n".join(lines)
 
 
+def weekly_text(ch: dict, phones_only: bool = False) -> str | None:
+    """Friday's summary of the week."""
+    drops = [d for d in ch["drops"] if not phones_only or d[1]["category"] == "mobiles"]
+    rises = [d for d in ch["rises"] if not phones_only or d[1]["category"] == "mobiles"]
+    wins = ch["wins_phones"] if phones_only else ch["wins"]
+    if not drops and not rises and not wins:
+        return None
+    lines = ["📅 <b>ملخص الأسبوع</b>", ""]
+    if not drops:
+        lines += ["📉 مفيش تخفيضات حقيقية كبيرة الأسبوع ده (خصم 10% أو أكتر وأقل سعر في 30 يوم).", ""]
+    if drops:
+        lines.append("📉 <b>أكبر تخفيضات حقيقية</b> (أقل سعر في 30 يوم):")
+        for n, (pct, r, high) in enumerate(drops[:8], 1):
+            lines.append(f'{n}. <a href="{html.escape(r["url"])}">{html.escape(r["title"][:60])}</a>\n'
+                         f"    <b>{egp(r['last_price'])}</b> · {STORE_LABELS.get(r['store'], r['store'])}"
+                         f" · كان {egp(high)} (−{pct:.0f}%)")
+        lines.append("")
+    if rises:
+        lines.append("📈 <b>غليت الأسبوع ده:</b>")
+        for pct, r, before in rises[:4]:
+            lines.append(f"• {html.escape(r['title'][:50])}: {egp(before)} ← <b>{egp(r['last_price'])}</b> (+{pct:.0f}%)")
+        lines.append("")
+    models = ch["models_phones"] if phones_only else ch["models"]
+    if wins:
+        top = " · ".join(f"{STORE_LABELS.get(s, s)} {n}" for s, n in wins[:4])
+        lines.append(f"🏪 <b>مين كان الأرخص أكتر</b> (من {models:,} {'موبايل' if phones_only else 'موديل'}): {top}")
+    return "\n".join(lines)
+
+
 def budget_text(budget, section: str | None, models: list[dict], limit: int = 10) -> str:
     """Answer to "what can I get for this money": the strongest choices in the range, one per model."""
     if budget.low is not None and budget.high is not None:
@@ -285,6 +314,10 @@ HELP = """أهلاً بيك في بوت العروض 🛒
 
 <b>الأوامر:</b>
 🏆 /top ← أحسن العروض في كل الأقسام · <code>/top موبايلات</code> أو <code>/top لابتوب</code> أو <code>/top تلفزيونات</code> أو <code>/top كله</code>
+⚖️ <code>قارن S26 FE و A57</code> ← مقارنة جنب بعض
+📅 /week ← ملخص الأسبوع: أكبر تخفيضات حقيقية واللي غلي (وبيوصلك كل جمعة)
+🔍 في أي شات اكتب <code>@MobileDealsEG_bot A26</code> وابعت السعر لصاحبك
+🔔 ابعت لينك منتج خلصان وهقولك أول ما يرجع
 🎟️ /coupons ← أكواد الخصم الشغالة (مترتبة من الأكبر)
 📋 /list ← اللي بتتابعه
 📉 /drop ← أقل نسبة نزول تستاهل تنبيه
