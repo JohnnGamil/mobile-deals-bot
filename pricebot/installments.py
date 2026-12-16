@@ -135,7 +135,7 @@ def line(plan, price: float, short: bool = False, where: str | None = None) -> s
     name, months = plan[0], plan[1]
     opts = options_of(plan)
     if short:
-        return f"💳 لحد {months} شهر بدون فوايد ({price / months:,.0f}/شهر)"
+        return f"💳 لحد {_months_word(months)} بدون فوايد ({price / months:,.0f}/شهر)"
     place = f" في {where}" if where else ""
     text = (f"💳 تقسيط بدون فوايد ولا مصاريف لحد <b>{_months_word(months)}</b>{place} ({name}): "
             f"<b>{price / months:,.0f} ج.م</b> في الشهر")
