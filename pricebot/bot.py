@@ -290,9 +290,13 @@ class PriceBot:
         lines = [f"📈 <b>تاريخ السعر</b> — {html.escape(short_title(prod['title'], 110))}", ""]
         now_rows = sorted(cheapest.items(), key=lambda kv: kv[1][0])
         lines.append("🏪 <b>الأسعار دلوقتي:</b>")
-        for n, (store, (price, _)) in enumerate(now_rows):
+        from . import installments
+        for n, (store, (price, k)) in enumerate(now_rows):
             mark = "👈 الأرخص" if n == 0 and len(now_rows) > 1 else ""
-            lines.append(f"  • {STORE_LABELS.get(store, store)}: <b>{egp(price)}</b> {mark}".rstrip())
+            row = self.db.product(k)
+            plan = self.db.installment(row) if row is not None else None
+            inst = f" · {installments.line(plan, price, short=True)}" if plan else ""
+            lines.append(f"  • {STORE_LABELS.get(store, store)}: <b>{egp(price)}</b>{inst} {mark}".rstrip())
         if allpts:
             low = min(allpts, key=lambda x: x[1])
             high = max(allpts, key=lambda x: x[1])
@@ -522,7 +526,10 @@ class PriceBot:
         q = ",".join("?" for _ in keys)
         low30 = self.db.con.execute(f"SELECT MIN(price) FROM prices WHERE key IN ({q}) AND ts>=?",
                                     [*keys, int(time.time()) - 30 * 86400]).fetchone()[0]
-        return {"words": fixed or words, "row": best, "stores": len(count[model]), "low30": low30,
+        planned = [(r, self.db.installment(r)) for r in mine]
+        planned = [(r, p) for r, p in planned if p]
+        plan = min(planned, key=lambda x: x[0]["last_price"] / x[1][1]) if planned else None
+        return {"words": fixed or words, "row": best, "stores": len(count[model]), "low30": low30, "plan": plan,
                 "verdict": self.db.price_verdict(keys, best["last_price"])}
 
     async def cmd_compare(self, u: Update, c: ContextTypes.DEFAULT_TYPE, text: str | None = None) -> None:
@@ -548,6 +555,10 @@ class PriceBot:
                 lines.append(f"    📉 أقل سعر في 30 يوم: {egp(s['low30'])}")
             if s["verdict"]:
                 lines.append(f"    {s['verdict']}")
+            if s.get("plan"):
+                from . import installments
+                pr, pp = s["plan"]
+                lines.append(f"    {installments.line(pp, pr['last_price'])} في {STORE_LABELS.get(pr['store'], pr['store'])}")
             lines.append("")
         a, b = (s["row"]["last_price"] for s in sides)
         if abs(a - b) < 1:
@@ -762,6 +773,10 @@ class PriceBot:
             return
         user = self.db.ensure_user(u.effective_chat.id)
         from .query import parse_budget
+        inst_only = bool(re.search(r"(?:^|\s)(?:بال)?(?:تقسيط|قسط|اقساط|أقساط)(?:\s|$)|installments?", query, re.I))
+        if inst_only:   # "A57 تقسيط": only offers with an interest-free plan
+            query = re.sub(r"(?:^|\s)(?:بال)?(?:تقسيط|قسط|اقساط|أقساط)(?=\s|$)|installments?", " ", query, flags=re.I).strip()
+            query = re.sub(r"\s*(?:بدون|من غير)\s+(?:فوايد|فوائد)\s*", " ", query).strip() or query
         budget = parse_budget(query)
         if budget.any and budget.words:
             section, models = self.db.budget_search(budget.words, budget.low, budget.high, user["stores"].split(","))
@@ -806,6 +821,14 @@ class PriceBot:
                     query = fixed
                 else:
                     fixed = None
+        if inst_only and rows:
+            with_plan = [r for r in rows if self.db.installment(r)]
+            if not with_plan:
+                await u.message.reply_text(
+                    f"💳 لقيت \"{html.escape(query)}\" بس مفيش عرض تقسيط بدون فوايد عليه دلوقتي في المتاجر اللي بنتابعها.\n"
+                    "التقسيط بدون فوايد بنعرفه من موبايلاتي وفودافون و2B ودريم 2000.", parse_mode=ParseMode.HTML)
+                return
+            rows = with_plan
         if not rows and budget.any:
             await u.message.reply_text(
                 f"مش لاقي \"{html.escape(query)}\" في الميزانية دي من اللي البوت شافه في آخر 3 أيام 🤔\n"
@@ -829,7 +852,8 @@ class PriceBot:
         kb = Kb([[Btn("🔔 تابعلي البحث ده", callback_data=f"kw:{qid}")],
                  [Btn(f"🛒 أرخص واحد ({STORE_LABELS.get(rows[0]['store'], rows[0]['store'])})", url=rows[0]["url"])]])
         verdict = self.db.price_verdict(self.db.model_keys(rows[0]), rows[0]["last_price"])
-        text = price_text(query, rows, stats, stats30, verdict=verdict)
+        text = price_text(query, rows, stats, stats30, verdict=verdict, plan_of=self.db.installment,
+                          installments_only=inst_only)
         sized = next((r for r in rows[:10] if (r["model_key"] or "").count("|") >= 2
                       and (r["model_key"] or "").split("|")[2] not in ("", "0")), None)
         base = lambda r: "|".join((r["model_key"] or r["key"]).split("|")[:2])

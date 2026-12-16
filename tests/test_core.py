@@ -984,6 +984,31 @@ def test_a_paused_store_stays_paused_after_a_restart():
     assert Shy.calls == 1
 
 
+def test_interest_free_installments():
+    from pricebot import installments as I
+    from pricebot.messages import price_text
+    assert I.months_for(14933, 179199) == 12 and I.months_for(15500, 179199) is None   # 15,500 x 12 has interest
+    page = """<script type="application/json" data-bnpl-data>{"fintech":[{"name":"Forsa","plans":[
+      {"months":12,"deposit":null,"fees":"0%","interest":"0%","monthly":"4417"},
+      {"months":24,"deposit":"0%","fees":"0%","interest":null,"monthly":"2900"}]},
+      {"name":"valu","plans":[{"months":6,"deposit":"0%","fees":"5%","interest":"0%","monthly":"8833"}]}]}</script>"""
+    assert I.twob_plans(page, 52999) == [("فرصة", 12)]          # 24 months costs more, valU has a 5% fee
+    assert I.best([("فرصة", 12), ("CIB", 12), ("فرصة", 6)]) == ("فرصة، CIB", 12)
+    assert I.mobilaty_plan("تقسيط بنك مصر (0% رسوم شراء، 0% فوائد) — 6 شهور, تقسيط بنك مصر (0% رسوم شراء، 0% فوائد) — 12 شهر") == ("بنك مصر", 12)
+    db = DB(":memory:")
+    p = _prod("mobilaty", "m1", "Samsung Galaxy A57 256GB", 30000, category="mobiles")
+    p.installment = I.encode(("بنك مصر", 12))
+    db.record(p)
+    db.record(_prod("twob", "t1", "Samsung Galaxy A57 256GB", 29000, category="mobiles"))
+    db.record(_prod("jumia", "j1", "Samsung Galaxy A57 256GB", 28000, category="mobiles"))
+    db.set_store_installment("twob", ("فرصة", 6))
+    rows = db.search("A57")
+    plans = {r["store"]: db.installment(r) for r in rows}
+    assert plans == {"jumia": None, "twob": ("فرصة", 6), "mobilaty": ("بنك مصر", 12)}
+    text = price_text("A57", rows, {}, {}, plan_of=db.installment)
+    assert "2,500 ج.م</b> × 12 شهر (بنك مصر)" in text           # the lowest monthly payment comes first
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

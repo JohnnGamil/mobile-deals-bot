@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 
+from .. import installments
 from .amazon import guess_brand
 from .base import Product, Store, looks_like_phone
 
@@ -86,6 +87,15 @@ class Vodafone(Store):
         image = main.get("image") if isinstance(main.get("image"), str) else None
         page_url = (main.get("url") or url).split("?", 1)[0]
 
+        # the shop's own data: each version's monthly amount ("installmentPerMonth"), next to its sku
+        monthly: dict[str, float] = {}
+        marks = list(re.finditer(r'"sku":"(\w+)"', html))
+        for i, m in enumerate(marks):
+            end = marks[i + 1].start() if i + 1 < len(marks) else len(html)
+            per = re.search(r'"installmentPerMonth":([\d.]+)', html[m.end():end])
+            if per and float(per.group(1)) > 0:
+                monthly.setdefault(m.group(1), float(per.group(1)))
+
         def make(node: dict, title: str, sku: str, list_price: float | None) -> Product | None:
             offer = node.get("offers") if isinstance(node.get("offers"), dict) else (node.get("offers") or [{}])[0]
             if not isinstance(offer, dict) or "InStock" not in str(offer.get("availability", "InStock")):
@@ -97,7 +107,9 @@ class Vodafone(Store):
             if price <= 0:
                 return None
             title = clean_title(title)
+            n = installments.months_for(monthly[sku], price) if sku in monthly else None
             return Product(
+                installment=installments.encode(("فودافون", n)) if n else None,
                 store=self.name, sku=sku, title=title, price=price, url=page_url,
                 list_price=list_price if list_price and list_price > price else None,
                 image=node.get("image") if isinstance(node.get("image"), str) else image,

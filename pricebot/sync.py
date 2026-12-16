@@ -96,7 +96,7 @@ MERGE_SQL = [
          first_seen=MIN(products.first_seen, excluded.first_seen), last_seen=excluded.last_seen,
          brand=excluded.brand, category=excluded.category, coupon=excluded.coupon,
          coupon_price=excluded.coupon_price, model_key=excluded.model_key, tax=excluded.tax,
-         peers=excluded.peers, norm=excluded.norm
+         peers=excluded.peers, norm=excluded.norm, inst=excluded.inst
        WHERE excluded.last_seen > products.last_seen""",
     """INSERT INTO prices(key, price, ts) SELECT key, price, ts FROM r.prices rp
        WHERE rp.ts >= {keep_cut} AND rp.key IN (SELECT key FROM products) AND NOT EXISTS (SELECT 1 FROM prices p WHERE p.key=rp.key AND p.ts=rp.ts)""",
@@ -112,7 +112,7 @@ MERGE_SQL = [
        ON CONFLICT(chat_id, keyword) DO UPDATE SET best=MIN(COALESCE(keywords.best, excluded.best),
                                                             COALESCE(excluded.best, keywords.best))""",
     """INSERT INTO meta(key, value) SELECT key, value FROM r.meta
-       WHERE key IN ('digest_day', 'weekly_week') OR key LIKE 'crawled:%' OR key LIKE 'q:%' OR key LIKE 'launch:%'
+       WHERE key IN ('digest_day', 'weekly_week') OR key LIKE 'crawled:%' OR key LIKE 'inst:%' OR key LIKE 'q:%' OR key LIKE 'launch:%'
        ON CONFLICT(key) DO UPDATE SET value=MAX(meta.value, excluded.value)""",
     "INSERT OR IGNORE INTO tombstones(kind, chat_id, ref, ts) SELECT kind, chat_id, ref, ts FROM r.tombstones",
     # what either side deleted stays deleted

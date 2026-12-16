@@ -238,6 +238,37 @@ class Scanner:
         new = self.db.save_codes(found)
         return new if had_codes else []   # first run: just remember them, no flood
 
+    async def refresh_installments(self) -> None:
+        """2B and Dream 2000 show their interest-free plans on product pages only: every 6 hours, read 3 recent
+        phone pages of each and keep the plans all of them offer (with the sums checked for 2B)."""
+        from . import installments
+        for name, parse in (("twob", "twob"), ("dream2000", "dream")):
+            store = self.stores.get(name)
+            key = f"crawled:inst:{name}"
+            if store is None or store.blocked or time.time() - float(self.db.meta_get(key, "0") or 0) < 6 * 3600:
+                continue
+            self.db.meta_set(key, time.time())
+            rows = self.db.con.execute(
+                "SELECT url, last_price FROM products WHERE store=? AND category='mobiles' AND last_seen>=? "
+                "ORDER BY last_seen DESC, last_price DESC LIMIT 3", (name, int(time.time()) - 2 * 86400)).fetchall()
+            common = None
+            for r in rows:
+                try:
+                    page = await store._get(r["url"].split("?", 1)[0] if name == "twob" else r["url"])
+                except Exception as e:
+                    log.info("installments %s: %s", name, e)
+                    continue
+                if parse == "twob":
+                    p = store.parse_product(page, r["url"])
+                    plans = installments.twob_plans(page, p.price if p else r["last_price"])
+                else:
+                    plans = installments.dream_plans(page)
+                common = set(plans) if common is None else common & set(plans)
+            if common is not None:
+                plan = installments.best(common)
+                self.db.set_store_installment(name, plan)
+                log.info("installments %s: %s", name, plan)
+
     def code_info(self, store: str, coupon_text: str):
         """-> (code, max discount in EGP or None) for the current code matching this coupon."""
         import re
@@ -263,6 +294,7 @@ class Scanner:
         for name, store in self.stores.items():    # a store that told us to stop stays paused across restarts
             store.blocked_until = max(store.blocked_until, float(self.db.meta_get(f"blocked:{name}", "0") or 0))
         self.new_codes = await self.refresh_codes()
+        await self.refresh_installments()
         jobs = []
         seen: set[str] = set()
         for name, store in self.stores.items():

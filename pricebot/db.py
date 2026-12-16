@@ -65,7 +65,7 @@ class DB:
         self.con.executescript(SCHEMA)
         cols = {r["name"] for r in self.con.execute("PRAGMA table_info(products)")}
         for col, typ in (("brand", "TEXT"), ("category", "TEXT"), ("coupon", "TEXT"), ("coupon_price", "REAL"),
-                         ("model_key", "TEXT"), ("tax", "TEXT"), ("peers", "TEXT"), ("norm", "TEXT")):
+                         ("model_key", "TEXT"), ("tax", "TEXT"), ("peers", "TEXT"), ("norm", "TEXT"), ("inst", "TEXT")):
             if col not in cols:   # upgrade older databases
                 self.con.execute(f"ALTER TABLE products ADD COLUMN {col} {typ}")
         self.con.execute("CREATE INDEX IF NOT EXISTS idx_products_model ON products(model_key)")
@@ -135,18 +135,20 @@ class DB:
         self.con.execute(
             """INSERT INTO products(key, store, sku, title, url, image, last_price, last_list_price,
                                    first_seen, last_seen, brand, category, coupon, coupon_price, model_key, tax, peers,
-                                   norm)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                                   norm, inst)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(key) DO UPDATE SET title=excluded.title, url=excluded.url,
                  image=COALESCE(excluded.image, products.image), last_price=excluded.last_price,
                  last_list_price=excluded.last_list_price, last_seen=excluded.last_seen,
                  brand=COALESCE(excluded.brand, products.brand),
                  category=COALESCE(excluded.category, products.category), coupon=excluded.coupon,
                  coupon_price=excluded.coupon_price, model_key=excluded.model_key,
-                 tax=COALESCE(excluded.tax, products.tax), peers=excluded.peers, norm=excluded.norm""",
+                 tax=COALESCE(excluded.tax, products.tax), peers=excluded.peers, norm=excluded.norm,
+                 inst=excluded.inst""",
             (p.key, p.store, p.sku, p.title, p.url, p.image, p.price, p.list_price, now, now,
              (p.brand or "").lower() or None, p.category, p.coupon, p.coupon_price, mkey, tax,
-             json.dumps(p.peers, ensure_ascii=False) if p.peers else None, normalize_text(p.title)),
+             json.dumps(p.peers, ensure_ascii=False) if p.peers else None, normalize_text(p.title),
+             getattr(p, "installment", None)),
         )
         last = self.con.execute(
             "SELECT price, ts FROM prices WHERE key=? ORDER BY ts DESC LIMIT 1", (p.key,)
@@ -451,6 +453,39 @@ class DB:
         if best is None or best["last_price"] > price * (1 + max_extra):
             return None
         return {"row": best, "size": int(best["model_key"].split("|")[2]), "extra": best["last_price"] - price}
+
+    def installment(self, row) -> tuple[str, int] | None:
+        """The interest-free plan for this listing: its own, or its store's phone plans (2B, Dream 2000),
+        read from the store's product pages in the last 3 days."""
+        from . import installments
+        own = installments.decode(row["inst"] if "inst" in row.keys() else None)
+        if own:
+            return own
+        if row["category"] != "mobiles":
+            return None
+        pol = self._inst_policy().get(row["store"])
+        return tuple(pol) if pol else None
+
+    def _inst_policy(self) -> dict:
+        now = time.time()
+        cache = getattr(self, "_inst_cache", None)
+        if cache and now - cache[0] < 600:
+            return cache[1]
+        pol = {}
+        for k, v in self.con.execute("SELECT key, value FROM meta WHERE key LIKE 'inst:%'"):
+            try:
+                d = json.loads(v)
+            except ValueError:
+                continue
+            if d.get("plan") and now - d.get("at", 0) < 3 * 86400:
+                pol[k[5:]] = d["plan"]
+        self._inst_cache = (now, pol)
+        return pol
+
+    def set_store_installment(self, store: str, plan) -> None:
+        self.meta_set(f"inst:{store}", json.dumps({"at": int(time.time()), "plan": list(plan) if plan else None},
+                                                  ensure_ascii=False))
+        self._inst_cache = None
 
     def model_keys(self, row) -> list[str]:
         """Every listing of the same model (any store) when its model is known, else just this one."""

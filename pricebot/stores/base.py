@@ -44,6 +44,7 @@ class Product:
     coupon: str | None = None         # coupon / promo text shown by the store
     coupon_price: float | None = None # price after the coupon, when we can compute it
     peers: list | None = None         # [(store name, price)] other shops' prices for the same phone, when the source lists them
+    installment: str | None = None    # "provider|months": interest-free plan the store shows for this product
     in_stock: bool = True             # False: the store shows it but you can't buy it now (a pasted link)
 
     @property

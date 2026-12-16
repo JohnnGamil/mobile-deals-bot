@@ -12,6 +12,7 @@ import re
 
 from bs4 import BeautifulSoup
 
+from .. import installments
 from .amazon import guess_brand
 from .base import Product, Store, looks_like_phone, parse_price
 
@@ -98,6 +99,8 @@ class Mobilaty(Store):
                 image = img.get("data-src") or img.get("src")
                 if image and image.startswith("data:"):
                     image = None
+            gw = it.select_one(".be-loop-gw-info")
+            plan = installments.mobilaty_plan(gw.get("aria-label") or gw.get_text(" ") if gw else "")
             sku_box = it.select_one(".wd-product-sku")
             sku = re.sub(r"\D", "", sku_box.get_text(strip=True)) if sku_box else ""
             out.append(Product(
@@ -106,7 +109,7 @@ class Mobilaty(Store):
                 list_price=list_price if list_price and list_price > price else None,
                 image=image, brand=guess_brand(title),
                 category="mobiles" if (phones and price >= 1500) or looks_like_phone(title, price) else None,
-                in_stock=in_stock,
+                in_stock=in_stock, installment=installments.encode(plan),
             ))
         return out
 

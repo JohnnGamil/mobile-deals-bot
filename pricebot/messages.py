@@ -175,13 +175,17 @@ def _median(values: list[float]) -> float:
     return v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2
 
 
-def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8, verdict: str | None = None) -> str:
+def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8, verdict: str | None = None,
+               plan_of=None, installments_only: bool = False) -> str:
     """Answer to "how much is X": cheapest now, average, lowest ever, per store, the cheapest offers."""
     prices = [r["last_price"] for r in rows]
     stores = {}
     for r in rows:
         stores.setdefault(r["store"], r)          # rows are sorted cheapest first
-    lines = [f"🔎 <b>{html.escape(query)}</b> — لقيت {len(rows):,} منتج في {len(stores)} متجر", ""]
+    from . import installments
+    plan_of = plan_of or (lambda r: None)
+    head = "💳 بالتقسيط بدون فوايد: " if installments_only else "🔎 "
+    lines = [f"{head}<b>{html.escape(query)}</b> — لقيت {len(rows):,} منتج في {len(stores)} متجر", ""]
     best = rows[0]
     lines.append(f'💰 أرخص سعر دلوقتي: <b>{egp(best["last_price"])}</b> في {STORE_LABELS.get(best["store"], best["store"])}'
                  + (" (🧾❌ مش مدفوع الضريبة)" if best["tax"] == "unpaid" else ""))
@@ -200,6 +204,12 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8, ver
         per = " · ".join(f"{STORE_LABELS.get(s, s)} {egp(r['last_price'])}" for s, r in
                          sorted(stores.items(), key=lambda x: x[1]["last_price"]))
         lines.append(f"🏪 أرخص في كل متجر: {per}")
+    planned = [(r, plan_of(r)) for r in rows[:300]]
+    planned = [(r, p) for r, p in planned if p]
+    if planned:
+        r, p = min(planned, key=lambda x: (x[0]["last_price"] / x[1][1], x[0]["last_price"]))
+        lines.append(f'{installments.line(p, r["last_price"])} في {STORE_LABELS.get(r["store"], r["store"])}'
+                     f' — <a href="{html.escape(r["url"])}">{egp(r["last_price"])} إجمالي</a>، يعني نفس سعر الكاش')
     lines += ["", "<b>أرخص العروض:</b>"]
     shown, seen = [], set()
     for r in rows:                       # one line per offer, not one per colour of it
@@ -212,8 +222,10 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8, ver
     for n, r in enumerate(shown, 1):
         was = f" <s>{egp(r['last_list_price'])}</s>" if r["last_list_price"] and r["last_list_price"] > r["last_price"] else ""
         tax = {"unpaid": " · 🧾❌ مش مدفوع الضريبة", "paid": " · 🧾✅ مدفوع الضريبة"}.get(r["tax"] or "", "")
+        p = plan_of(r)
+        inst = f" · {installments.line(p, r['last_price'], short=True)}" if p else ""
         lines.append(f'{n}. <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 70))}</a>\n'
-                     f'    <b>{egp(r["last_price"])}</b>{was} · {STORE_LABELS.get(r["store"], r["store"])}{tax}')
+                     f'    <b>{egp(r["last_price"])}</b>{was} · {STORE_LABELS.get(r["store"], r["store"])}{tax}{inst}')
     if len(rows) > 60:
         lines.append("\n💡 النتايج كتير: زوّد كلمة عشان تضيّق البحث (الماركة، الموديل، السعة، المقاس).")
     return "\n".join(lines)
@@ -319,6 +331,7 @@ HELP = """أهلاً بيك في بوت العروض 🛒
 ⚖️ <code>قارن S26 FE و A57</code> ← مقارنة جنب بعض
 📅 /week ← ملخص الأسبوع: أكبر تخفيضات حقيقية واللي غلي (وبيوصلك كل جمعة)
 🆕 /new ← موبايلات جديدة نزلت السوق (وبيوصلك تنبيه أول ما واحد ينزل)
+💳 اكتب <code>A57 تقسيط</code> ← بس العروض اللي ليها تقسيط بدون فوايد ولا مصاريف (موبايلاتي، فودافون، 2B، دريم 2000)، والقسط الشهري مكتوب جنب كل سعر
 🌙 /night ← التنبيهات بالليل (من 12 لـ 8 الصبح) بتستنى وتوصلك في رسالة واحدة الصبح، أو خليها فورًا
 🔍 في أي شات اكتب <code>@MobileDealsEG_bot A26</code> وابعت السعر لصاحبك
 🔔 ابعت لينك منتج خلصان وهقولك أول ما يرجع
