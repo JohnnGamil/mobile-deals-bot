@@ -117,7 +117,8 @@ def analyze(db: DB, p: Product, now: int | None = None) -> DealInfo:
     from .verify import other_stores, product_key, tax_status
     row = db.product(p.key)
     key = row["model_key"] if row is not None else product_key(p.brand, p.title, p.category)
-    info.others = other_stores(db, p.store, key)
+    from .verify import ram_gb
+    info.others = other_stores(db, p.store, key, ram=ram_gb(p.title))
     if not info.others and row is not None and row["peers"]:
         # the source itself lists other shops for this exact phone (Pricena for noon)
         import json

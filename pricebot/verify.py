@@ -137,16 +137,43 @@ def tax_status(title: str) -> str | None:
     return None
 
 
-def other_stores(db, store: str, key: str | None, max_age: int = 12 * 3600) -> list[tuple[str, float, str]]:
-    """Cheapest current price of the same phone on each other store: [(store, price, url)]."""
+_RAM = [re.compile(p, re.I) for p in (
+    r"(?<!\d)(\d{1,2})\s*(?:gb|جيجا(?:\s*بايت|بايت)?)?\s*(?:ram|رام|رامات)",
+    r"(?:ram|رام|رامات|ذاكرة وصول عشوائي|ذاكرة رام)[^0-9]{0,14}(\d{1,2})(?!\d)\s*(?:gb|جيجا)",
+    r"ذاكرة\s*(\d{1,2})(?!\d)\s*(?:gb|جيجا)",                                   # Jumia: "ذاكرة 8 جيجابايت - سعة 256"
+    r"(?<![\d.])(\d{1,2})\s*(?:gb)?\s*[/+]\s*(?:32|64|128|256|512)(?!\d)",       # 8/256, 8GB+256GB
+    r"(?<!\d)(?:32|64|128|256|512)\s*(?:gb|جيجا(?:\s*بايت|بايت)?)?\s*/\s*(\d{1,2})(?!\d)",   # 256/8, 256 جيجابايت/8
+    r"(?<!\d)(?:32|64|128|256|512)\s*gb\s*[,،]\s*(\d{1,2})\s*gb")]               # "128 GB, 6 GB"
+
+
+def ram_gb(title: str) -> int | None:
+    """A phone listing's RAM in GB when the title says it ("8/256", "رام 8 جيجا", "12GB RAM"), else None.
+    The model key leaves RAM out (many stores don't name it), so 4/128 and 6/128 share one key."""
+    t = (title or "").translate(_ARABIC_DIGITS)
+    for r in _RAM:
+        m = r.search(t)
+        if m and 2 <= int(m.group(1)) <= 24:
+            return int(m.group(1))
+    return None
+
+
+def other_stores(db, store: str, key: str | None, max_age: int = 12 * 3600,
+                 ram: int | None = None) -> list[tuple[str, float, str]]:
+    """Cheapest current price of the same phone on each other store: [(store, price, url)].
+    With `ram`, a listing that names a different RAM is left out (4/128 is no cheaper 8/128)."""
     if not key or re.search(r"\|0(\||$)", key):
         return []   # storage unknown: comparing would mix 128GB and 512GB versions
     rows = db.con.execute(
-        "SELECT store, MIN(last_price) AS price, url FROM products "
-        "WHERE model_key=? AND store<>? AND last_seen>=? GROUP BY store",
+        "SELECT store, last_price AS price, url, title FROM products "
+        "WHERE model_key=? AND store<>? AND last_seen>=? AND oos_at IS NULL ORDER BY last_price",
         (key, store, int(time.time()) - max_age),
     ).fetchall()
-    return [(r["store"], r["price"], r["url"]) for r in rows]
+    best: dict = {}
+    for r in rows:
+        if ram and (other := ram_gb(r["title"])) and other != ram:
+            continue
+        best.setdefault(r["store"], (r["store"], r["price"], r["url"]))
+    return list(best.values())
 
 
 def same_store_min(db, store: str, key: str | None, max_age: int = 12 * 3600) -> float | None:

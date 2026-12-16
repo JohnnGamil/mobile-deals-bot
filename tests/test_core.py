@@ -1828,6 +1828,26 @@ def test_a_drop_that_is_going_back_up_is_no_deal():
         db.con.close()
 
 
+def test_ram_sizes_under_one_key():
+    import tempfile
+    from pricebot import webexport
+    from pricebot.verify import ram_gb, other_stores
+    assert ram_gb("Samsung Galaxy A57 5G 8/256GB") == 8 and ram_gb("Infinix هوت 70، ذاكرة 4 جيجابايت") == 4
+    assert ram_gb("هونر X7e – 128 GB, 6 GB, أزرق") == 6 and ram_gb("iPhone 17 256GB") is None
+    with tempfile.TemporaryDirectory() as tmp:
+        db = DB(os.path.join(tmp, "t.db"))
+        now = time.time()
+        db.record(_prod("jumia", "h4", "Infinix Hot 70 4/128 GB", 10555, category="mobiles"), now - 60)
+        db.record(_prod("twob", "h6", "Infinix Hot 70 6/128 GB", 11999, category="mobiles"), now - 60)
+        db.record(_prod("raya", "h", "Infinix Hot 70 128 GB", 12500, category="mobiles"), now - 60)
+        key = db.product("jumia:h4")["model_key"]
+        assert {s for s, _, _ in other_stores(db, "jumia", key, ram=4)} == {"raya"}     # not the 6 GB one
+        m = webexport.build(db, now)["models"][0]
+        rams = {o["s"]: o.get("r") for o in m["o"]}
+        assert rams == {"jumia": 4, "twob": 6, "raya": None} and "4/128" not in m["t"] and "6/128" not in m["t"]
+        db.con.close()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

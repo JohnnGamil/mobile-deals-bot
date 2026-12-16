@@ -15,6 +15,9 @@ import time
 HISTORY_DAYS = 30
 
 
+from .verify import ram_gb  # noqa: E402
+
+
 def build(db, now: int | None = None) -> dict:
     from . import installments, market
     from .stores import STORE_LABELS
@@ -37,7 +40,7 @@ def build(db, now: int | None = None) -> dict:
                 "s": r["store"], "p": round(r["last_price"]), "u": r["url"],
                 "w": round(r["last_list_price"]) if r["last_list_price"] and r["last_list_price"] > r["last_price"] else None,
                 "i": installments.encode(plan) if plan else None,
-                "f": False, "x": unpaid, "_k": r["key"],
+                "f": False, "x": unpaid, "_k": r["key"], "_r": ram_gb(r["title"]),
                 "a": round((now - r["last_seen"]) / 3600) if now - r["last_seen"] >= 3 * 3600 else 0,   # hours old
             }
             if len(r["title"]) < len(m["t"]) and not unpaid:
@@ -64,6 +67,14 @@ def build(db, now: int | None = None) -> dict:
         offers = sorted(m["o"].values(), key=lambda o: o["p"])
         low = offers[0]["p"]
         offers = [o for o in offers if o["p"] <= low * 1.8]     # a much dearer "same" phone is another variant
+        # one key, several RAM sizes (4/128 and 6/128): each offer says its RAM, the title says none
+        rams = {o["_r"] for o in offers if o["_r"]}
+        for o in offers:
+            r_ = o.pop("_r")
+            if len(rams) > 1 and r_:
+                o["r"] = r_
+        if len(rams) > 1:
+            m["t"] = re.sub(r"(?<![\d.])\d{1,2}\s*(?:gb)?\s*/\s*(\d{2,4})(?!\d)", r"\1", m["t"], flags=re.I)
         for o in offers:      # a big "was" price while another store sells it for the same or less: fake
             o["f"] = bool(o["w"] and (o["w"] - o["p"]) / o["w"] >= 0.2 and any(
                 x is not o and not x["x"] and o["p"] * 0.55 <= x["p"] <= o["p"] for x in offers))
