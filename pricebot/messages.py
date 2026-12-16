@@ -217,8 +217,11 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8, ver
         when = time.strftime("%d/%m", time.localtime(stats["low_ts"]))
         lines.append(f"📉 أقل سعر شفناه في أي وقت: <b>{egp(stats['all_time_low'])}</b> (يوم {when})")
     if len(stores) > 1:
-        per = " · ".join(f"{STORE_LABELS.get(s, s)} {egp(r['last_price'])}" for s, r in
-                         sorted(stores.items(), key=lambda x: x[1]["last_price"]))
+        from .verify import ram_gb
+        rams = {s: ram_gb(r["title"] or "") for s, r in stores.items()}
+        mixed = len({x for x in rams.values() if x}) > 1        # 4 GB here, 6 GB there: say which is which
+        per = " · ".join(f"{STORE_LABELS.get(s, s)} {egp(r['last_price'])}" + (f" (رام {rams[s]})" if mixed and rams[s] else "")
+                         for s, r in sorted(stores.items(), key=lambda x: x[1]["last_price"]))
         lines.append(f"🏪 أرخص في كل متجر: {per}")
     planned = [(r, plan_of(r)) for r in rows[:300]]
     planned = [(r, p) for r, p in planned if p]

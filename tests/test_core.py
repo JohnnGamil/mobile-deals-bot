@@ -1881,6 +1881,20 @@ def test_pc_parts_are_computers():
     assert section_for("ساتر رضاعه قطن معالج بيكرف") != "لابتوب وكمبيوتر"
 
 
+def test_price_text_names_ram_when_stores_differ():
+    from pricebot.messages import price_text
+    row = lambda st, t, p: {"store": st, "title": t, "last_price": p, "url": "u", "model_key": "infinix|hot70|128",
+                            "key": st + ":1", "tax": None, "coupon_price": None, "last_seen": time.time(),
+                            "last_list_price": None}
+    st = {"min": 9299, "avg": 10700, "max": 12100, "n": 2}
+    text = price_text("هوت 70", [row("jumia", "Infinix Hot 70 4/128 GB", 9299),
+                                 row("amazon", "Infinix Hot 70 6/128 GB", 12100)], st, st)
+    assert "(رام 4)" in text and "(رام 6)" in text
+    same = price_text("هوت 70", [row("jumia", "Infinix Hot 70 4/128 GB", 9299),
+                                 row("amazon", "Infinix Hot 70 4/128 GB", 9999)], st, st)
+    assert "رام 4)" not in same
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
