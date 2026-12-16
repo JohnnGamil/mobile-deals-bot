@@ -127,7 +127,8 @@ class Raya(Store):
     async def plan(self) -> list[tuple[str, int]]:
         out = []
         for sec in SECTIONS[1:]:
-            out += [(f"{sec}?page={n}", 1) for n in range(1, min(self._pages.get(sec, 3), MAX_PAGES) + 1)]
+            # a section's size is learnt from its first page: until then, read only that page (no 404 guesses)
+            out += [(f"{sec}?page={n}", 1) for n in range(1, min(self._pages.get(sec, 1), MAX_PAGES) + 1)]
         return out
 
     async def crawl(self, target: str, pages: int) -> list[Product]:

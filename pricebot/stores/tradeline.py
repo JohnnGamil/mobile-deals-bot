@@ -24,6 +24,11 @@ class Tradeline(Dream2000):
     pages = 10                          # about 2,000 products (Dec 2026); pages past the end come back empty
     priority_collections: list[str] = []
     min_interval = 3 * 3600
+    # its feed answered "too many requests" (429) on the first run: a page of 250 products every 20-30 s,
+    # and a short share of the crawl, so a full pass spreads over several runs
+    min_delay = 20.0
+    max_delay = 30.0
+    budget_factor = 0.4
 
     def skip(self, item: dict) -> bool:
         t = (item.get("title") or "").lower()
