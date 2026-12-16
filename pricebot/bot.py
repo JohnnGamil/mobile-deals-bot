@@ -672,6 +672,13 @@ class PriceBot:
         await u.effective_message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML,
                                              disable_web_page_preview=True)
 
+    def app_button(self, query: str, chat_type: str):
+        """'📱 قارن في التطبيق': the Mini App opened on this search (web app buttons work in private chats only)."""
+        url = self.cfg.webapp_url
+        if not url.startswith("https://") or chat_type != "private":
+            return None
+        return Btn("📱 قارن كل المتاجر في التطبيق", web_app=WebAppInfo(url=f"{url}?q={quote(query[:60])}"))
+
     async def cmd_app(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         url = self.cfg.webapp_url
         if not url.startswith("https://"):
@@ -1062,8 +1069,12 @@ class PriceBot:
         qid = str(abs(hash(query)) % 10**8)
         self._queries[qid] = query
         self.db.meta_set(f"q:{qid}", query)   # the button may be pressed after a restart
-        kb = Kb([[Btn("🔔 تابعلي البحث ده", callback_data=f"kw:{qid}")],
-                 [Btn(f"🛒 أرخص واحد ({STORE_LABELS.get(rows[0]['store'], rows[0]['store'])})", url=rows[0]["url"])]])
+        buttons = [[Btn("🔔 تابعلي البحث ده", callback_data=f"kw:{qid}")],
+                   [Btn(f"🛒 أرخص واحد ({STORE_LABELS.get(rows[0]['store'], rows[0]['store'])})", url=rows[0]["url"])]]
+        app_btn = self.app_button(query, u.effective_chat.type)
+        if app_btn:
+            buttons.append([app_btn])
+        kb = Kb(buttons)
         verdict = self.db.price_verdict(self.db.model_keys(rows[0]), rows[0]["last_price"])
         text = price_text(query, rows, stats, stats30, verdict=verdict, plan_of=self.db.installment,
                           installments_only=inst_only, bank=user["bank"])

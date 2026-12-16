@@ -1491,6 +1491,20 @@ def test_retry_after_respected():
     asyncio.run(run())
 
 
+def test_one_dear_store_is_not_a_big_deal():
+    db = DB(":memory:")
+    db.record(_prod("orange", "1", "Honor X6c 6/256 GB", 8530, category="mobiles"))
+    db.record(_prod("amazon", "2", "Honor X6c 6/256 GB", 15300, category="mobiles"))
+    sc = Scanner(Config(), db, {}, None)
+    p = _prod("orange", "1", "Honor X6c 6/256 GB", 8530, category="mobiles")
+    assert sc.saving_pct(p, analyze(db, p)) <= 15                     # one overpriced listing proves little
+    db.record(_prod("jumia", "3", "Honor X6c 6/256 GB", 11000, category="mobiles"))
+    assert sc.saving_pct(p, analyze(db, p)) > 20                      # two stores agree: a real gap
+    deals = sc.deals_for_app()
+    top = deals["phones"][0]
+    assert top["s"] == "orange" and top["o"] == ["jumia", 11000] and "أرخص من باقي المتاجر" in top["y"]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

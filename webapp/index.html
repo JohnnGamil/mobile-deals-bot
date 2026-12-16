@@ -128,6 +128,8 @@
   .item .t { font-size: 14px; line-height: 1.4; }
   .item .p { font: 600 16px var(--num); color: var(--brass); direction: ltr; white-space: nowrap; }
   .item .meta { grid-column: 1 / -1; font-size: 12.5px; color: var(--hint); }
+  .deal .why { color: var(--real); font-weight: 600; font-size: 13px; }
+  .deal .pct { font: 700 13px var(--num); background: var(--real); color: #fff; border-radius: 8px; padding: 2px 7px; direction: ltr; unicode-bidi: isolate; display: inline-block; }
   .empty { text-align: center; color: var(--hint); padding: 30px 10px; }
   @media (prefers-reduced-motion: no-preference) { .card { transition: transform .12s; } .model:active { transform: scale(.99); } }
 </style>
@@ -146,6 +148,16 @@
   </div>
   <main id="list"></main>
   <main id="more"></main>
+</section>
+
+<section class="view" id="v-deals" hidden>
+  <main>
+    <div class="cats" id="dealtabs" style="padding-top:12px">
+      <button data-d="phones" aria-pressed="true">📱 موبايلات</button><button data-d="all" aria-pressed="false">🛍️ كل الأقسام</button>
+    </div>
+    <p class="sub">عروض البوت اتأكد منها: نزلت فعلاً عن سعرها، أو أرخص من متجرين تانيين على الأقل، أو بكوبون. الخصومات الوهمية مش هنا.</p>
+    <div id="deals"></div>
+  </main>
 </section>
 
 <section class="view" id="v-inst" hidden>
@@ -170,6 +182,7 @@
 
 <nav role="tablist">
   <button role="tab" data-v="prices" aria-selected="true">الأسعار</button>
+  <button role="tab" data-v="deals" aria-selected="false">🔥 العروض</button>
   <button role="tab" data-v="inst" aria-selected="false">التقسيط</button>
   <button role="tab" data-v="market" aria-selected="false">السوق</button>
 </nav>
@@ -382,6 +395,20 @@ async function showHits(seq) {
     }).join("") + (perCat[cat] > shown.length ? `<p class="sub">بيظهر أرخص 40. اكتب اسم أدق عشان توصل للي عايزه.</p>` : "");
 }
 
+// ---- deals
+let dealKind = "phones";
+function renderDeals() {
+  const list = (D.deals && D.deals[dealKind]) || [];
+  document.querySelectorAll("#dealtabs button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.d === dealKind)));
+  $("#deals").innerHTML = list.length ? list.map(x => `<div class="card item deal">
+      <span class="t">${esc(x.t)}</span><span class="p">${fmt(x.p)}</span>
+      <button class="open" data-u="${esc(x.u)}">افتح</button>
+      <span class="meta"><span class="pct">−${x.v}%</span> <span class="why">${esc(x.y)}</span><br>
+        في <bdi>${esc(LABEL[x.s] || x.s)}</bdi>${x.w ? ` · كان <s>${fmt(x.w)}</s>` : ""}${x.o ? ` · نفسه في <bdi>${esc(LABEL[x.o[0]] || x.o[0])}</bdi> بـ ${fmt(x.o[1])}` : ""}
+        ${dealKind === "all" && x.c ? ` · ${esc(x.c)}` : ""}</span></div>`).join("")
+    : `<p class="empty">مفيش عروض قوية دلوقتي. البوت بيدوّر كل ربع ساعة.</p>`;
+}
+
 // ---- installments
 function renderFits() {
   const amount = +$("#monthly").value, bank = $("#bank").value;
@@ -459,6 +486,8 @@ document.addEventListener("click", e => {
   if (open) { e.stopPropagation(); openLink(open.dataset.u); return; }
   const card = e.target.closest(".model");
   if (card && !e.target.closest(".more")) expand(card);
+  const dealBtn = e.target.closest("#dealtabs button");
+  if (dealBtn) { dealKind = dealBtn.dataset.d; renderDeals(); return; }
   const catBtn = e.target.closest(".cats button");
   if (catBtn) { searchCat = +catBtn.dataset.c; showHits(searchSeq); return; }
   const chip = e.target.closest(".chips button");
@@ -470,6 +499,7 @@ document.addEventListener("click", e => {
     document.querySelectorAll(".view").forEach(v => v.hidden = v.id !== "v-" + tab.dataset.v);
     if (tab.dataset.v === "inst") renderFits();
     if (tab.dataset.v === "market") renderMarket();
+    if (tab.dataset.v === "deals") renderDeals();
     window.scrollTo(0, 0);
   }
 });

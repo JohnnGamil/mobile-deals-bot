@@ -82,13 +82,14 @@ def build(db, now: int | None = None) -> dict:
     }
 
 
-def write(db, folder: str) -> str:
+def write(db, folder: str, deals=None) -> str:
     """Write <folder>/data.json (atomically) and return its path."""
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, "data.json")
     tmp = path + ".tmp"
     data = build(db)
     data["search"] = write_search(db, folder)      # first, so data.json never points at missing files
+    data["deals"] = deals() if deals else {"phones": [], "all": []}
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
     os.replace(tmp, path)

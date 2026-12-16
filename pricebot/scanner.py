@@ -400,7 +400,7 @@ class Scanner:
         try:                                      # the Mini App's data: prices only, no users
             if folder:
                 from . import webexport
-                await asyncio.to_thread(webexport.write, self.db, folder)
+                await asyncio.to_thread(webexport.write, self.db, folder, self.deals_for_app)
         except Exception:
             log.exception("webapp export failed")
         counts["seconds"] = round(time.time() - started)
@@ -513,11 +513,34 @@ class Scanner:
         elif d.claim_verified is None:
             claimed = d.claimed_discount * 0.4   # nothing to compare with: weak signal
         else:
-            claimed = min(d.claimed_discount, d.vs_others * 2)
+            claimed = min(d.claimed_discount, max(d.vs_others, 0) * 2)
         cross = max(0.0, d.vs_others or 0.0)
+        if len({o[0] for o in (d.others or [])}) < 2:
+            cross = min(cross, 15.0)             # one other store can just be overpriced: a big gap needs two
         if d.others_from_listing and p.category != "mobiles":
             cross *= 0.5                         # a comparison site's grouping of accessories is a weak signal
         return round(max(d.best_drop if d.has_history else 0, claimed, coupon, cross), 1)
+
+    def deals_for_app(self) -> dict:
+        """The /top deals for the Mini App: phones, and a mix of every section, each with why it's a deal."""
+        def row(p: Product, d) -> dict:
+            save = self.saving_pct(p, d)
+            if d.has_history and d.best_drop >= save:
+                why = f"📉 نزل {save:.0f}% عن سعره الأيام اللي فاتت"
+            elif p.coupon_price and (p.price - p.coupon_price) / p.price * 100 >= save - 0.1:
+                why = f"🎟️ {p.coupon_price:,.0f} بالكوبون"
+            elif d.vs_others is not None and d.vs_others >= save - 0.1:
+                why = f"✅ أرخص من باقي المتاجر بـ {d.vs_others:.0f}%"
+            elif d.claim_verified:
+                why = f"✅ خصم {d.claimed_discount:.0f}% واتأكدنا منه"
+            else:
+                why = f"خصم {d.claimed_discount:.0f}% حسب المتجر"
+            other = d.cheapest_other
+            return {"t": p.title[:120], "s": p.store, "p": round(p.price), "u": p.url, "c": p.category or "",
+                    "w": round(p.list_price) if p.list_price and p.list_price > p.price else None,
+                    "v": round(save), "y": why, "o": [other[0], round(other[1])] if other else None}
+        return {"phones": [row(p, d) for p, d in self.top_deals(limit=30, section="mobiles")],
+                "all": [row(p, d) for p, d in self.top_deals(limit=60, section=None)]}
 
     def top_deals(self, brand: str | None = None, limit: int = 10,
                   section: str | None = "mobiles") -> list[tuple[Product, DealInfo]]:
