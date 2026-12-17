@@ -508,11 +508,30 @@ class PriceBot:
         except Exception:
             log.exception("sync failed")
 
+    WEEK_TTL = 90 * 60
+
+    def week_changes(self, stores: str, fresh: bool = False) -> dict:
+        """The week's changes for a set of stores, remembered until the next crawl (they only change then)."""
+        cache = self.__dict__.setdefault("_week_cache", {})
+        hit = cache.get(stores)
+        if hit and not fresh and time.time() - hit[0] < self.WEEK_TTL:
+            return hit[1]
+        ch = self.db.weekly_changes(7, stores.split(","))
+        cache[stores] = (time.time(), ch)
+        return ch
+
+    def _warm_all(self) -> int:
+        n = self.scanner.warm_top()
+        for stores in {u["stores"] for u in self.db.users()} | set(self.__dict__.get("_week_cache", {})):
+            self.week_changes(stores, fresh=True)        # /week for every store choice people have
+            n += 1
+        return n
+
     async def warm_top(self, c=None) -> None:
-        """/top answers from memory: work it out now, in a worker thread, not when someone asks."""
+        """/top and /week answer from memory: work them out now, in a worker thread, not when someone asks."""
         try:
             t = time.time()
-            n = await asyncio.to_thread(self.scanner.warm_top)
+            n = await asyncio.to_thread(self._warm_all)
             log.info("top lists ready (%d) in %.0f s", n, time.time() - t)
         except Exception:
             log.exception("warming /top failed")
@@ -652,7 +671,7 @@ class PriceBot:
             if force_chat is None and u["paused"]:
                 continue
             try:
-                ch = await asyncio.to_thread(self.db.weekly_changes, 7, u["stores"].split(","))
+                ch = await asyncio.to_thread(self.week_changes, u["stores"])
                 text = weekly_text(ch, phones_only=(u["scope"] or "all") != "all")
                 if text and extra:
                     text += "\n\n" + extra

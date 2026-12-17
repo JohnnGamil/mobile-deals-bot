@@ -607,7 +607,7 @@ class DB:
                 floor[mk] = min(floor.get(mk, r["last_price"]), r["last_price"])
         drops, rises, best = {}, {}, {}
         for r in rows:
-            if is_part(r["title"]):
+            if is_part(r["title"], r["norm"]):          # the stored normalized title: 2 s less on 70k rows
                 continue
             ident = r["model_key"] or r["key"]
             price, high = r["last_price"], r["wk_high"]

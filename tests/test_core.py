@@ -2438,6 +2438,27 @@ def test_polite_pause_is_kept_but_nobody_waits_for_it():
     assert hits[1] - hits[0] >= 0.55                    # the store still sees the same polite spacing
 
 
+def test_week_answers_from_memory():
+    from pricebot.bot import PriceBot
+    bot = PriceBot.__new__(PriceBot)
+    calls = []
+
+    class FakeDB:
+        def weekly_changes(self, days, stores):
+            calls.append(tuple(stores)); return {"drops": [], "n": len(calls)}
+        def users(self):
+            return [{"stores": "jumia,amazon"}, {"stores": "jumia,amazon"}, {"stores": "noon"}]
+
+    class FakeScanner:
+        def warm_top(self):
+            return 2
+    bot.db, bot.scanner = FakeDB(), FakeScanner()
+    assert bot._warm_all() == 4 and len(calls) == 2           # each store choice worked out once
+    assert bot.week_changes("noon")["n"] in (1, 2) and len(calls) == 2   # /week: from memory, no wait
+    bot.week_changes("noon", fresh=True)
+    assert len(calls) == 3
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
