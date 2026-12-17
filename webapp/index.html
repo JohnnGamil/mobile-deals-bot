@@ -414,14 +414,18 @@ function prevGen(m) {
   return `<div class="since" style="color:var(--hint)">⏮ الجيل اللي قبله (${esc(p.t.replace(/ \d+(GB|TB)$/, ""))}) بـ ${fmt(p.o[0].p)}: أرخص بـ ${fmt(d)} (${Math.round(d / m.o[0].p * 100)}%)</div>`;
 }
 // this year's model at the same storage when it costs only a little more (S25 FE -> S26 FE)
-function nextGen(m) {
+function newer(m) {
   const [b, mod, gb, ...rest] = m.k.split("|");
-  const mm = mod.match(/^([a-z]*?)(\d+)(.*)$/);
-  if (!mm || (b === "honor" && mm[1] === "x") || (b === "vivo" && /^[yv]$/.test(mm[1]))) return "";
+  const mm = (mod || "").match(/^([a-z]*?)(\d+)(.*)$/);
+  if (!mm || (b === "honor" && mm[1] === "x") || (b === "vivo" && /^[yv]$/.test(mm[1]))) return null;
   const key = [b, mm[1] + (+mm[2] + 1) + mm[3], gb, ...rest].join("|");
   const n = D.models.find(x => x.k === key);
-  if (!n) return "";
-  const d = n.o[0].p - m.o[0].p;
+  return n && n.o[0].p >= m.o[0].p * 0.6 ? {n, d: n.o[0].p - m.o[0].p} : null;
+}
+function nextGen(m) {
+  const x = newer(m);
+  if (!x) return "";
+  const {n, d} = x;
   if (d / m.o[0].p > 0.15) return "";                 // only when the step up is small
   const name = esc(n.t.replace(/ \d+(GB|TB)$/, ""));
   return d <= 0
@@ -436,7 +440,7 @@ function unpaidTwin(m) {
   return `<div class="since" style="color:var(--hint)">🧾 في نسخة مش مدفوع ضريبتها بـ ${fmt(t.o[0].p)} في ${esc(LABEL[t.o[0].s] || t.o[0].s)} (أرخص بـ ${fmt(m.o[0].p - t.o[0].p)}) — بس لازم تدفع ضريبتها بنفسك وإلا الشبكة هتقفلها</div>`;
 }
 let onlyFavs = false, budget = "", sortBy = 0;
-const SORTS = ["الأشهر", "الأرخص الأول", "أكبر فرق بين المتاجر", "أطول تقسيط بدون فوايد"];
+const SORTS = ["الأشهر", "الأرخص الأول", "أكبر فرق بين المتاجر", "أطول تقسيط بدون فوايد", "⏭ الجديد بسعر القديم"];
 // the longest 0% plan for your card on any store of this phone (0 = none)
 const longestPlan = (m, bank) => Math.max(0, ...m.o.map(o => cardMonths(decode(o.i), bank) || 0));
 function renderList() {
@@ -448,6 +452,9 @@ function renderList() {
   let items = D.models.filter(m => (!onlyFavs || fv[m.id]) && (!brand || m.b === brand) && inBudget(m) && matches(m, q)
     && (!mine || m.o.some(o => o.s === mine)));
   if (sortBy === 1) items = items.slice().sort((a, b) => a.o[0].p - b.o[0].p);
+  // old phones whose newer generation costs the same, less, or at most 3% more: same rule as /upgrade
+  if (sortBy === 4) items = items.map(m => [m, newer(m)]).filter(x => x[1] && x[1].d <= x[0].o[0].p * 0.03)
+    .sort((a, b) => a[1].d / a[0].o[0].p - b[1].d / b[0].o[0].p).map(x => x[0]);
   if (sortBy === 3) items = items.map(m => [m, longestPlan(m, bank)]).filter(x => x[1])
     .sort((a, b) => b[1] - a[1] || a[0].o[0].p - b[0].o[0].p).map(x => x[0]);
   if (sortBy === 2) items = items.filter(m => m.o.length > 1).sort((a, b) => (b.o.at(-1).p - b.o[0].p) / b.o.at(-1).p - (a.o.at(-1).p - a.o[0].p) / a.o.at(-1).p);
