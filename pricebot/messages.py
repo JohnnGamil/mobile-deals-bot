@@ -56,36 +56,47 @@ def compare_lines(p: Product, d: DealInfo) -> list[str]:
 
 
 def deal_text(p: Product, d: DealInfo, reason: str = "", verdict: str | None = None) -> str:
+    """Short and plain: what it costs, why it's a deal (one or two lines), where else, and only the warnings
+    that matter. The tax line is for phones only (it decides whether a phone works on the network)."""
     title = html.escape(short_title(p.title, 180))
+    store = STORE_LABELS.get(p.store, p.store) + (f" · {html.escape(p.seller)}" if p.seller else "")
     lines = [f'{d.fire} <a href="{html.escape(p.url)}"><b>{title}</b></a>', ""]
     if reason:
-        lines += [reason, ""]
-    lines.append(f"💰 السعر دلوقتي: <b>{egp(p.price)}</b>")
+        lines.append(reason)
+    lines.append(f"💰 <b>{egp(p.price)}</b> في {store}")
+    why = []
+    if d.is_all_time_low:
+        why.append("🏆 أقل سعر شفناه ليه")
+    if d.prev and d.drop_vs_prev >= 1:
+        why.append(f"↘️ كان {egp(d.prev)} (نزل {d.drop_vs_prev:.0f}%)")
+    elif d.avg30 and d.drop_vs_avg >= 1:
+        why.append(f"📉 أقل من سعره العادي بـ {d.drop_vs_avg:.0f}% (عادةً {egp(d.avg30)})")
+    if why:
+        lines.append(" · ".join(why))
     if verdict:
         lines.append(verdict)
-    if d.avg30:
-        lines.append(f"📊 متوسط آخر 30 يوم: {egp(d.avg30)}"
-                     + (f"  (أقل بـ <b>{d.drop_vs_avg:.0f}%</b>)" if d.drop_vs_avg >= 1 else ""))
-    if d.prev and d.drop_vs_prev >= 1:
-        lines.append(f"↘️ كان من شوية: {egp(d.prev)}  (نزل {d.drop_vs_prev:.0f}%)")
-    if d.is_all_time_low:
-        lines.append("🏆 <b>أقل سعر شفناه للمنتج ده!</b>")
-    if d.fake_discount and p.list_price:
-        lines.append(f"⚠️ المتجر كاتب إنه كان بـ {egp(p.list_price)} "
-                     "بس احنا عمرنا ما شفناه بالسعر ده (خصم وهمي)")
-    elif d.claimed_discount >= 5 and p.list_price:
-        lines.append(f"🏷️ قبل الخصم حسب المتجر: {egp(p.list_price)} (-{d.claimed_discount:.0f}%)")
     if p.coupon:
-        after = f" ← بعد الكوبون: <b>{egp(p.coupon_price)}</b>" if p.coupon_price else ""
+        after = f" ← بعده: <b>{egp(p.coupon_price)}</b>" if p.coupon_price else ""
         text, _, code = p.coupon.partition(" — الكود: ")
         code_txt = f" — الكود: <code>{html.escape(code)}</code>" if code else ""
         lines.append(f"🎟️ {html.escape(text)}{code_txt}{after}")
         if not p.coupon_price:
-            lines.append("   ⚠️ الكوبون ده ليه حد أقصى مش مكتوب، وغالباً بيبقى صغير (25-50 ج.م). جربه في السلة الأول.")
-    lines += compare_lines(p, d)
-    lines.append(tax_line(d.tax))
-    lines.append(f"🏪 {STORE_LABELS.get(p.store, p.store)}"
-                 + (f" · {html.escape(p.seller)}" if p.seller else ""))
+            lines.append("   الكوبون ده ليه حد أقصى مش مكتوب (غالبًا 25-50 ج.م): جربه في السلة الأول")
+    if d.others:
+        others = " · ".join(f"{STORE_LABELS.get(s, s)} {egp(pr)}" for s, pr, _ in sorted(d.others, key=lambda o: o[1])[:3])
+        lines.append(f"🔎 في متاجر تانية: {others}")
+        said = "أرخص من باقي المتاجر" in (reason or "")
+        if d.vs_others is not None and d.vs_others >= 3 and not said:
+            lines.append(f"✅ أرخص من أي متجر تاني بـ {d.vs_others:.0f}%")
+        elif d.vs_others is not None and d.vs_others <= -3:
+            lines.append(f"⚠️ فيه متجر تاني أرخص بـ {-d.vs_others:.0f}%")
+    if d.fake_discount and p.list_price:
+        lines.append(f"⚠️ الخصم وهمي: المتجر كاتب إنه كان بـ {egp(p.list_price)} واحنا عمرنا ما شفناه بالسعر ده")
+    elif d.claimed_discount >= 15 and d.claim_verified is False:
+        lines.append(f"⚠️ خصم الـ {d.claimed_discount:.0f}% مش حقيقي: بيتباع بنفس السعر تقريبًا في مكان تاني")
+    if p.category == "mobiles":
+        lines.append({"paid": "🧾 الضريبة مدفوعة", "unpaid": "🧾 الضريبة مش مدفوعة: هتدفعها عشان يشتغل على الشبكة"}
+                     .get(d.tax or "", "🧾 الضريبة مش مكتوبة: اسأل قبل ما تشتري"))
     return "\n".join(lines)
 
 

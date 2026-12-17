@@ -437,14 +437,14 @@ def test_wording_for_any_product_and_listing_peers():
     db.con.execute("UPDATE products SET peers=? WHERE key=?", (json.dumps([["Amazon EG", 9900]]), p.key))
     d = analyze(db, p)
     text = deal_text(p, d)
-    assert "نفس المنتج" in text and "الموبايل" not in text
+    assert "في متاجر تانية" in text and "الموبايل" not in text and "الضريبة" not in text   # tax: phones only
     assert "Amazon.eg" in text and "Amazon EG" not in text      # one name per store
     assert d.others_from_listing
     sc = Scanner(Config(), db, {}, None)
     assert sc.reason_other(p, d, 20) is None                     # a comparison site's grouping is not enough
     phone = _prod("jumia", "ph", "Samsung Galaxy A17 256GB", 16000, category="mobiles")
     db.record(phone)
-    assert "نفس الموبايل" in deal_text(phone, analyze(db, phone))
+    assert "🧾 الضريبة" in deal_text(phone, analyze(db, phone))      # phones: the tax line stays
 
 
 def test_generic_keys_ignore_specs():
@@ -2115,6 +2115,18 @@ def test_offer_question():
     t = offer_text("S26", 50000, 41000, "Jumia", 9, 39000)
     assert "غالي" in t and "يمكن ينزل" in t and "39,000" in t
     assert "اتأكد قبل ما تدفع" in offer_text("S26", 20000, 41000, "Jumia", 9, None)
+
+
+def test_deal_text_is_short():
+    from pricebot.deals import DealInfo
+    db = DB(":memory:")
+    p = _prod("amazon", "pz-1", "Elvive Oil 100ml", 453, category="عناية شخصية")
+    db.record(p)
+    d = analyze(db, p)
+    d.others = [("noon", 823, None)]; d.vs_others = 45
+    text = deal_text(p, d, reason="🏷️ أرخص من باقي المتاجر بـ 45% (عناية شخصية)")
+    assert text.count("45%") == 1 and "الضريبة" not in text and "💰 <b>453" in text
+    assert len(text.split("\n")) <= 6
 
 
 if __name__ == "__main__":
