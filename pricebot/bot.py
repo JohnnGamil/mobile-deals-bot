@@ -151,8 +151,9 @@ class PriceBot:
     async def cmd_start(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         user = self.db.ensure_user(u.effective_chat.id)
         arg = (c.args or [""])[0]
-        if arg.startswith("m_"):                 # "🔔 نبهني لو نزل" from the Mini App
-            await self.watch_model(u.effective_chat.id, arg[2:])
+        if arg.startswith("m_"):                 # "🔔 نبهني لو نزل" from the Mini App ("m_<id>_10": only at a 10% drop)
+            mid, _, pct = arg[2:].partition("_")
+            await self.watch_model(u.effective_chat.id, mid, int(pct) if pct in ("5", "10", "15") else None)
             return
         await u.message.reply_text(HELP, parse_mode=ParseMode.HTML)
         await self.scanner.send_coupon_digests(self.send_coupons, users=[user])
@@ -1002,7 +1003,13 @@ class PriceBot:
         await u.message.reply_text(monthly_text(words, monthly, models, self.db.installment, bank),
                                    parse_mode=ParseMode.HTML, disable_web_page_preview=True, reply_markup=kb)
 
-    async def watch_model(self, chat: int, mid: str) -> None:
+    def set_model_target(self, chat: int, model_key: str, best: float, pct: int) -> int:
+        """'🎯 لو نزل 10%': quiet until the lowest price reaches best - pct%; time-stamped so the sync keeps the newest."""
+        target = round(best * (1 - pct / 100))
+        self.db.meta_set(f"mtgt:{chat}:{model_key}", f"{int(time.time())}:{target}")
+        return target
+
+    async def watch_model(self, chat: int, mid: str, pct: int | None = None) -> None:
         mk = self.db.model_by_id(mid)
         low = self.db.model_low(mk) if mk else None
         if low is None:
@@ -1012,6 +1019,14 @@ class PriceBot:
         title = display_name(mk, [low["title"]]) or short_title(low["title"], 90)    # "Oppo Reno 16F 5G 256GB"
         self.db.add_model_watch(chat, mk, title, low["last_price"])
         store = STORE_LABELS.get(low["store"], low["store"])
+        if pct:                                  # the target was picked in the app
+            target = self.set_model_target(chat, mk, low["last_price"], pct)
+            await self.app.bot.send_message(
+                chat, f"🎯 <b>تمام، بتابعلك {html.escape(title)}</b> في كل المتاجر.\n"
+                      f"أرخص سعر دلوقتي {egp(low['last_price'])} في {store}.\n"
+                      f"هبعتلك لما يوصل <b>{egp(target)}</b> أو أقل (نزول {pct}%).",
+                parse_mode=ParseMode.HTML, reply_markup=Kb([[Btn("🔕 بطّل تتابعه", callback_data=f"rmm:{mid}")]]))
+            return
         await self.app.bot.send_message(
             chat, f"🔔 <b>تمام، بتابعلك {html.escape(title)}</b> في كل المتاجر.\n"
                   f"أرخص سعر دلوقتي {egp(low['last_price'])} في {store}.\n"
@@ -1321,8 +1336,7 @@ class PriceBot:
             if not w or not pct.isdigit():
                 await q.answer("مش لاقي المتابعة دي")
                 return
-            target = round(w["best"] * (1 - int(pct) / 100))
-            self.db.meta_set(f"mtgt:{chat}:{w['model']}", f"{int(time.time())}:{target}")   # newest wins in sync
+            target = self.set_model_target(chat, w["model"], w["best"], int(pct))
             await q.answer(f"تمام: هبعتلك لما يوصل {target:,} ج.م أو أقل", show_alert=True)
             await q.edit_message_reply_markup(Kb([[Btn(f"✅ هدفك {target:,} ج.م (نزول {pct}%)", callback_data="noop:")],
                                                   [Btn("🔕 بطّل تتابعه", callback_data=f"rmm:{mid}")]]))

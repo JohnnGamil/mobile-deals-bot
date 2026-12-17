@@ -499,6 +499,7 @@ function expand(card) {
   const m = D.models[+card.dataset.i], bank = localStorage.bank || "";
   box.innerHTML = `<div class="offers">${m.o.map(o => offerRow(o, bank)).join("")}</div>${spark(m.h)}
     <div class="acts"><button class="watch" data-m="${esc(m.id)}">🔔 نبهني لو نزل عن ${fmt(m.o[0].p)}</button>
+      <button class="watch" data-m="${esc(m.id)}" data-pct="10" title="هبعتلك بس لما ينزل 10%">🎯 لو وصل ${fmt(m.o[0].p * 0.9)}</button>
     <button class="share" data-t="${esc(m.t)}">↗️ ابعته لحد</button>
     <button class="cmp-add" data-c="${esc(m.id)}" aria-pressed="${cmp.includes(m.id)}">⚖️ ${cmp.includes(m.id) ? "في المقارنة" : "قارن"}</button></div>`;
 }
@@ -574,8 +575,8 @@ function closeCmp() {
 }
 
 // the bot does the watching: a start link brings the chat up with "/start m_<id>"
-function watchModel(id) {
-  const link = `https://t.me/${D.bot}?start=m_${id}`;
+function watchModel(id, pct) {
+  const link = `https://t.me/${D.bot}?start=m_${id}${pct ? "_" + pct : ""}`;
   if (tg && tg.openTelegramLink) { tg.openTelegramLink(link); tg.close(); } else window.open(link, "_blank", "noopener");
 }
 function shareModel(title) {
@@ -830,7 +831,7 @@ document.addEventListener("click", e => {
   const star = e.target.closest(".star");
   if (star) { e.stopPropagation(); toggleFav(star.dataset.fav); return; }
   const watch = e.target.closest(".watch");
-  if (watch) { e.stopPropagation(); watchModel(watch.dataset.m); return; }
+  if (watch) { e.stopPropagation(); watchModel(watch.dataset.m, watch.dataset.pct); return; }
   const ca = e.target.closest(".cmp-add");
   if (ca) { e.stopPropagation(); toggleCmp(ca.dataset.c); return; }
   if (e.target.closest("#cmpgo")) { showCmp(); return; }

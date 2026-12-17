@@ -2064,6 +2064,24 @@ def test_shopify_links_answered_from_feed():
     assert p is None and d is None
 
 
+def test_watch_from_app_with_target():
+    from pricebot.bot import PriceBot
+    db = DB(":memory:")
+    db.record(_prod("jumia", "2", "Samsung Galaxy A17 128GB", 10000, category="mobiles"))
+    mk = db.con.execute("SELECT model_key FROM products WHERE key='jumia:2'").fetchone()[0]
+    db.ensure_user(5)
+    sent = []
+    class FakeBot:
+        async def send_message(self, chat, text, **kw):
+            sent.append(text)
+    class FakeApp:
+        bot = FakeBot()
+    b = PriceBot.__new__(PriceBot); b.db = db; b.app = FakeApp()
+    asyncio.run(b.watch_model(5, db.model_id(mk), 10))
+    assert db.model_watches(5) and db.meta_get(f"mtgt:5:{mk}").endswith(":9000")
+    assert "9,000" in sent[-1] and "10%" in sent[-1]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
