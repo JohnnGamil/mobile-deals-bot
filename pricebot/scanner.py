@@ -644,7 +644,7 @@ class Scanner:
         return {"phones": [row(p, d) for p, d in self.top_deals(limit=30, section="mobiles")],
                 "all": [row(p, d) for p, d in self.top_deals(limit=60, section=None)]}
 
-    TOP_TTL = 10 * 60          # prices change once a crawl (every 30 minutes); stock changes reset it at once
+    TOP_TTL = 90 * 60          # prices change only in a crawl, and every crawl refreshes it (warm_top)
 
     def top_deals(self, brand: str | None = None, limit: int = 10,
                   section: str | None = "mobiles") -> list[tuple[Product, DealInfo]]:
@@ -653,11 +653,26 @@ class Scanner:
         cache = self.__dict__.setdefault("_top_cache", {})
         hit = cache.get((brand, section))
         stock = getattr(self.db, "stock_version", 0)
-        if hit and time.time() - hit[0] < self.TOP_TTL and hit[1] >= limit and hit[3] == stock:
+        if hit and time.time() - hit[0] < self.TOP_TTL and hit[1] >= limit:
+            if hit[3] != stock:          # something sold out since: drop it, keep the rest (no 30 s redo)
+                gone = {k for (k,) in self.db.con.execute("SELECT key FROM products WHERE oos_at>=?",
+                                                          (int(hit[0]) - 1,))}
+                hit = (hit[0], hit[1], [(p, d) for p, d in hit[2] if p.key not in gone], stock)
+                cache[(brand, section)] = hit
             return hit[2][:limit]
         result = self._top_deals(brand, max(limit, 60), section)
         cache[(brand, section)] = (time.time(), max(limit, 60), result, stock)
         return result[:limit]
+
+    def warm_top(self) -> int:
+        """Work out /top again for everything people asked for (and phones / everything), so no one waits
+        the ~30 s it takes on a big catalog. Runs in a worker thread after each crawl and at startup."""
+        cache = self.__dict__.setdefault("_top_cache", {})
+        keys = set(cache) | {(None, "mobiles"), (None, None)}
+        for brand, section in keys:
+            result = self._top_deals(brand, 60, section)
+            cache[(brand, section)] = (time.time(), 60, result, getattr(self.db, "stock_version", 0))
+        return len(keys)
 
     def _top_deals(self, brand: str | None, limit: int, section: str | None) -> list[tuple[Product, DealInfo]]:
         out = []

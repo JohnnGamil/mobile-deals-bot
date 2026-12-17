@@ -191,6 +191,7 @@ class PriceBot:
         jq.run_repeating(self.heartbeat, 300, first=5, name="heartbeat")
         jq.run_repeating(self.drain_outbox, 15, first=20, name="outbox",
                          job_kwargs={"max_instances": 1, "coalesce": True})
+        jq.run_once(self.warm_top, 90, name="warm_top")          # /top ready from memory soon after a start
         jq.run_daily(self.morning_digest, dtime(8, 0, tzinfo=ZoneInfo("Africa/Cairo")), name="morning")
         jq.run_daily(self.daily_digest, dtime(20, 0, tzinfo=ZoneInfo("Africa/Cairo")), name="daily")
         jq.run_daily(self.weekly_report, dtime(20, 5, tzinfo=ZoneInfo("Africa/Cairo")), days=(5,), name="weekly")
@@ -507,6 +508,15 @@ class PriceBot:
         except Exception:
             log.exception("sync failed")
 
+    async def warm_top(self, c=None) -> None:
+        """/top answers from memory: work it out now, in a worker thread, not when someone asks."""
+        try:
+            t = time.time()
+            n = await asyncio.to_thread(self.scanner.warm_top)
+            log.info("top lists ready (%d) in %.0f s", n, time.time() - t)
+        except Exception:
+            log.exception("warming /top failed")
+
     async def publish_webapp(self) -> None:
         """Put the Mini App's fresh prices online (gh-pages), at most once an hour, from the laptop."""
         import asyncio
@@ -528,6 +538,7 @@ class PriceBot:
     async def crawl_job(self, c) -> None:
         await self.sync_job()               # pick up what the cloud did while the laptop was off
         await self.scanner.crawl_all()
+        await self.warm_top()
         await self.publish_webapp()
         await self.tell_owner(self.scanner.health_messages)
         if self.scanner.new_codes:

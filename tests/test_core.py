@@ -2391,6 +2391,25 @@ def test_watchdog_names_what_holds_the_bot_up():
     assert len(dog.stalls) == 1 and "slow_database_call" in dog.stalls[0][1] and not dog.fired
 
 
+def test_top_is_ready_from_memory_and_drops_sold_out():
+    import time as _t
+    db = DB(":memory:")
+    sc = Scanner(Config(), db, {}, None)
+    calls = []
+    real = sc._top_deals
+    sc._top_deals = lambda *a: (calls.append(a), real(*a))[1]
+    assert sc.warm_top() == 2 and len(calls) == 2              # phones and everything, worked out ahead
+    sc.top_deals(limit=5); sc.top_deals(limit=5, section=None)
+    assert len(calls) == 2                                     # answered from memory, no 30 s wait
+    p = _prod("jumia", "x1", "Samsung Galaxy A57 256GB", 15000, category="mobiles")
+    db.record(p)
+    sc._top_cache[(None, "mobiles")] = (_t.time() - 5, 60, [(p, analyze(db, p))], db.__dict__.get("stock_version", 0))
+    db.mark_out_of_stock(p)
+    assert sc.top_deals(limit=5) == [] and len(calls) == 2    # sold out: dropped, without working it all out again
+    sc.top_deals(limit=5, brand="Samsung")
+    assert sc.warm_top() == 3                                  # and what people asked for is kept ready too
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
