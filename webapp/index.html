@@ -282,8 +282,10 @@ function priceQuery(q) {
        .replace(/(فوق|اكتر من|أكتر من|اكثر من|أكثر من|over|above|>)\s*([\d٠-٩][\d٠-٩,،.]*)\s*(الف|ألف|آلاف|الاف|k)?/gi, (_, w, n, u) => { lo = amount(n, u); return " "; });
   // "قسط 1000", "1500 في الشهر": 0% installments of at most that much a month (with your card)
   let monthly = 0;
-  q = q.replace(/(?:قسط|بقسط|القسط)\s*([\d٠-٩][\d٠-٩,،]*)\s*(?:في الشهر|شهريا|شهري)?|([\d٠-٩][\d٠-٩,،]*)\s*(?:في الشهر|شهريا|شهري)/g,
-    (_, a, b) => { monthly = +digits(a || b).replace(/[,،]/g, ""); return " "; });
+  q = q.replace(/(?:ب)?(?:ال)?قسط(?:ه|ها)?\s*([\d٠-٩][\d٠-٩,،.]*)\s*(الف|ألف|آلاف|الاف|k)?\s*(?:في الشهر|شهريا|شهري)?|([\d٠-٩][\d٠-٩,،.]*)\s*(الف|ألف|آلاف|الاف|k)?\s*(?:في الشهر|شهريا|شهري)/gi,
+    (_, a, ka, b, kb) => { const v = +digits(a || b).replace(/[,،]/g, ""); monthly = (ka || kb) ? v * 1000 : v; return " "; });
+  // the whole app is phones: "موبايل تحت 15 الف" / "تليفون قسطه 2000" mean any phone
+  if (lo || hi || monthly) q = q.replace(/(^|\s)(?:ال)?(?:موبايل(?:ات)?|تليفون(?:ات)?|هاتف|فون)(?=\s|$)/g, " ");
   return {q: q.replace(/\s+/g, " ").trim(), lo, hi, monthly};
 }
 // the smallest 0% monthly payment for this phone with the user's card: [monthly, offer, months] or null
