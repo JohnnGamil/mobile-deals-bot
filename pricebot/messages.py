@@ -583,3 +583,33 @@ def drops_digest_text(drops: list[dict], limit: int = 6) -> str | None:
     if len(drops) > limit:
         lines.append(f"\nوالباقي في تبويب العروض ← 📉 نزلت النهارده في التطبيق.")
     return "\n".join(lines)
+
+
+def offer_text(title: str, offered: float, best: float, store: str, n_stores: int, low30: float | None,
+               tax_unpaid: bool = False) -> str:
+    """'S26 بـ 45000 كويس؟': a price someone offered you, next to the cheapest price online."""
+    d = offered - best
+    pct = d / best * 100 if best else 0
+    if offered < best * 0.7:
+        head = (f"⚠️ <b>أرخص من السوق بكتير</b> ({abs(pct):.0f}% تحت أرخص سعر أونلاين)\n"
+                "اتأكد قبل ما تدفع: مش مستعمل ولا متجدد؟ نسخة رسمية بضمان؟ الرام والمساحة نفس اللي فاكره؟ الضريبة مدفوعة؟")
+    elif d <= 0:
+        head = f"🔥 <b>لقطة!</b> أرخص من أرخص سعر أونلاين بـ {egp(-d)}"
+        if pct < -5:
+            head += "\nبس اتأكد إنه جديد بضمان الوكيل والضريبة مدفوعة"
+    elif pct <= 3:
+        head = f"✅ <b>سعر كويس</b>: قريب جدًا من أرخص سعر أونلاين (الفرق {egp(d)} بس)"
+    elif pct <= 8:
+        head = f"🟡 <b>مقبول</b>، بس أغلى من أونلاين بـ {egp(d)} ({pct:.0f}%)"
+    else:
+        head = f"🔴 <b>غالي</b>: أغلى من أونلاين بـ {egp(d)} ({pct:.0f}%)"
+    lines = [f"🏷️ عارضين عليك: <b>{egp(offered)}</b>", f"📱 {html.escape(title)}", "", head, "",
+             f"💰 أرخص سعر أونلاين: <b>{egp(best)}</b> في {html.escape(store)} (من {stores_word(n_stores)})"]
+    if low30 and low30 < best - 1:
+        lines.append(f"📉 أقل سعر في آخر 30 يوم: {egp(low30)}")
+    if tax_unpaid:
+        lines.append("🧾 أرخص سعر أونلاين ده لنسخة مش مدفوعة الضريبة، فقارنه بحذر")
+    if d > 0 and pct > 3:
+        lines.append(f"💬 قول للبياع إن {html.escape(store)} بيبيعه بـ {egp(best)}، يمكن ينزل")
+    lines.append("ℹ️ اتأكد إن الرام والمساحة نفس اللي بتقارن بيه")
+    return "\n".join(lines)

@@ -2102,6 +2102,21 @@ def test_direct_store_links():
     assert a.affiliate_url(p) == "https://www.amazon.eg/dp/B0CZ38KQQH"
 
 
+def test_offer_question():
+    from pricebot.query import parse_offer
+    from pricebot.messages import offer_text
+    assert parse_offer("S26 بـ 45000 كويس؟") == (45000.0, "S26")
+    assert parse_offer("المحل عارض عليا A57 ب 17 الف") == (17000.0, "A57")
+    assert parse_offer("S26 256GB 45,000 جنيه مناسب؟") == (45000.0, "S26 256GB")
+    assert parse_offer("A57 كويس؟") is None and parse_offer("S26 45000") is None
+    assert parse_offer("سامسونج تحت 15000") is None
+    assert "لقطة" in offer_text("S26", 40000, 41000, "Jumia", 9, None)
+    assert "سعر كويس" in offer_text("S26", 42000, 41000, "Jumia", 9, None)
+    t = offer_text("S26", 50000, 41000, "Jumia", 9, 39000)
+    assert "غالي" in t and "يمكن ينزل" in t and "39,000" in t
+    assert "اتأكد قبل ما تدفع" in offer_text("S26", 20000, 41000, "Jumia", 9, None)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

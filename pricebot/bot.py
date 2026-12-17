@@ -25,7 +25,7 @@ from . import installments
 from .db import ALL_STORES, DB
 from .deals import DAY, DealInfo
 from .catalog import short_title, SECTION_NAMES, find_section, normalize_brand
-from .messages import (stores_word, seen_ago, trending_text, weekly_market_text, fake_text, ranking_text, installment_digest_text, market_text, monthly_text, installment_map_text, HELP, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text,
+from .messages import (offer_text, stores_word, seen_ago, trending_text, weekly_market_text, fake_text, ranking_text, installment_digest_text, market_text, monthly_text, installment_map_text, HELP, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text,
                        keyword_alert_text, price_text, budget_text)
 from .scanner import Scanner
 from .stores.couponsites import CouponSites
@@ -1236,7 +1236,26 @@ class PriceBot:
         if m:
             await self.cmd_compare(u, c, m.group(1))
             return
+        from .query import parse_offer
+        offer = parse_offer(u.message.text or "")
+        if offer and await self.answer_offer(u, *offer):
+            return
         await self.answer_price(u, u.message.text)
+
+    async def answer_offer(self, u: Update, offered: float, words: str) -> bool:
+        """'S26 بـ 45000 كويس؟': a price from a shop, against the cheapest online. False when the phone isn't found."""
+        user = self.db.ensure_user(u.effective_chat.id)
+        side = self._compare_side(words, user["stores"].split(","))
+        if side is None:
+            return False
+        r = side["row"]
+        store = STORE_LABELS.get(r["store"], r["store"])
+        text = offer_text(short_title(r["title"], 80), offered, r["last_price"], store, side["stores"],
+                          side["low30"], tax_unpaid=r["tax"] == "unpaid")
+        kb = Kb([[Btn(f"🛒 افتح على {store}", url=r["url"])],
+                 [Btn("📈 تاريخ السعر", callback_data=f"hist:{r['key']}")]])
+        await u.message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=kb, disable_web_page_preview=True)
+        return True
 
     def _add_keyword(self, chat: int, words: str, target: float | None) -> tuple[str, list]:
         user = self.db.ensure_user(chat)

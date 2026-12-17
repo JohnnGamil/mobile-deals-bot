@@ -161,3 +161,33 @@ def parse_monthly(text: str) -> tuple[float | None, str]:
     rest = re.sub(r"(?:^|\s)(?:بال)?(?:تقسيط|قسط|اقساط|أقساط)(?=\s|$)|(?:بدون|من غير)\s+(?:فوايد|فوائد)", " ", rest)
     rest = _FILLER.sub(" ", rest)
     return value, re.sub(r"\s+", " ", rest).strip()
+
+
+_OFFER_ASK = re.compile(r"كويس|حلو|غال[يى]|رخيص|مناسب|معقول|لقط[ةه]|ينفع|اشتري|اشتريه|[اآ]خده|عارض|بيبيع|المحل|التاجر|\bfair\b|\bgood price\b", re.I)
+_OFFER_PRICE = re.compile(r"(?:بسعر|بـ|ب)?\s*(\d[\d,٬]*(?:\.\d+)?)\s*(الف|ألف|آلاف|الاف|k)?(?!\s*(?:gb|g\b|جيجا|جيga|tb|تيرا|ram|رام|mp|ميجا|hz|mah|بوصة|انش))\s*(?:ج\.م|جنيه|ج|egp|le)?", re.I)
+_OFFER_FILLER = re.compile(r"(?:^|\s)(?:هل|ده|دا|دي|سعر|السعر|عليا|عليه|في|يا|بوت|كده|كدا|ولا|لا|و|انا|أنا|مني|ليا|محل|المحل|التاجر|عارض|عارضين|بيبيعه|بيبيعوه|"
+                           r"كويس|حلو|غالي|غالى|رخيص|مناسب|معقول|لقطة|لقطه|ينفع|اشتريه|اشتري|اخده|آخده|بسعر|بـ|ب)(?=\s|$)")
+
+
+def parse_offer(text: str) -> tuple[float, str] | None:
+    """'S26 بـ 45000 كويس؟' / 'المحل عارض عليا A57 ب 17 الف' -> (price, 'S26'): someone offered this price,
+    is it good? Needs a question word and a price of at least 1000 (not 256GB or the 57 in A57)."""
+    t = (text or "").translate(_DIGITS)
+    if not _OFFER_ASK.search(t):
+        return None
+    best = None
+    for m in _OFFER_PRICE.finditer(t):
+        v = float(m.group(1).replace(",", "").replace("٬", ""))
+        if m.group(2):
+            v *= 1000
+        if 1000 <= v <= 500000 and (best is None or v > best[0]):
+            best = (v, m)
+    if best is None:
+        return None
+    v, m = best
+    rest = t[:m.start()] + " " + t[m.end():]
+    rest = re.sub(r"[؟?!.,،]", " ", rest)
+    rest = _OFFER_FILLER.sub(" ", " " + rest + " ")
+    rest = _OFFER_FILLER.sub(" ", rest)
+    words = re.sub(r"\s+", " ", rest).strip()
+    return (v, words) if len(words) >= 2 else None
