@@ -108,6 +108,7 @@ class PriceBot:
         a.add_handler(CommandHandler("track", self.cmd_track))
         a.add_handler(CommandHandler("top", self.cmd_top))
         a.add_handler(CommandHandler("week", self.cmd_week))
+        a.add_handler(CommandHandler("drops", self.cmd_drops))
         a.add_handler(CommandHandler("new", self.cmd_new))
         a.add_handler(CommandHandler("night", self.cmd_night))
         a.add_handler(CommandHandler("bank", self.cmd_bank))
@@ -236,6 +237,7 @@ class PriceBot:
         await app.bot.set_my_commands([
             BotCommand("top", "أحسن العروض دلوقتي (اكتب بعدها قسم: لابتوب، تلفزيونات...)"),
             BotCommand("price", "اعرف سعر أي حاجة (أو اكتب اسمها على طول)"),
+            BotCommand("drops", "موبايلات سعرها نزل النهارده بجد (نفس المتجر عن امبارح)"),
             BotCommand("week", "ملخص الأسبوع: أكبر تخفيضات حقيقية واللي غلي"),
             BotCommand("new", "موبايلات جديدة نزلت السوق"),
             BotCommand("night", "التنبيهات بالليل: تستنى للصبح ولا فورًا"),
@@ -763,6 +765,17 @@ class PriceBot:
             return
         await u.message.reply_text(installment_map_text(tiers, user["bank"]), parse_mode=ParseMode.HTML,
                                    disable_web_page_preview=True)
+
+    async def cmd_drops(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
+        """/drops: today's real cuts now, not only in the evening message."""
+        import asyncio
+        from . import webexport
+        from .messages import drops_digest_text
+        data = await asyncio.to_thread(webexport.build, self.db)
+        text = drops_digest_text(webexport.todays_drops(data["models"]), limit=12)
+        await u.effective_message.reply_text(
+            text or "📉 لسه مفيش موبايل سعره نزل النهارده في المتجر الأرخص (2% أو أكتر). جرب كمان شوية.",
+            parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
     async def cmd_week(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         await self.weekly_report(force_chat=u.effective_chat.id)
