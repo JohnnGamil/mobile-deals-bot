@@ -2082,6 +2082,11 @@ def test_watch_from_app_with_target():
     assert "9,000" in sent[-1] and "10%" in sent[-1]
 
 
+def test_stores_word():
+    from pricebot.messages import stores_word
+    assert [stores_word(n) for n in (1, 2, 3, 10, 11, 14)] == ["متجر واحد", "متجرين", "3 متاجر", "10 متاجر", "11 متجر", "14 متجر"]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

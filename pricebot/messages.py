@@ -190,6 +190,11 @@ def seen_ago(row, now: float | None = None) -> str:
     return f" (🕒 السعر ده من {'يوم' if h >= 24 and h < 48 else f'{h // 24} أيام' if h >= 48 else f'{h} {"ساعات" if h <= 10 else "ساعة"}'})"
 
 
+def stores_word(n: int) -> str:
+    """Arabic counting: متجر واحد، متجرين، 3-10 متاجر، 11 وأكتر متجر."""
+    return "متجر واحد" if n == 1 else "متجرين" if n == 2 else f"{n} متاجر" if n <= 10 else f"{n} متجر"
+
+
 def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8, verdict: str | None = None,
                plan_of=None, installments_only: bool = False, bank: str | None = None) -> str:
     """Answer to "how much is X": cheapest now, average, lowest ever, per store, the cheapest offers."""
@@ -200,7 +205,7 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8, ver
     from . import installments
     plan_of = plan_of or (lambda r: None)
     head = "💳 بالتقسيط بدون فوايد: " if installments_only else "🔎 "
-    lines = [f"{head}<b>{html.escape(query)}</b> — لقيت {len(rows):,} منتج في {len(stores)} متجر", ""]
+    lines = [f"{head}<b>{html.escape(query)}</b> — لقيت {len(rows):,} منتج في {stores_word(len(stores))}", ""]
     best = rows[0]
     lines.append(f'💰 أرخص سعر دلوقتي: <b>{egp(best["last_price"])}</b> في {STORE_LABELS.get(best["store"], best["store"])}'
                  + (" (🧾❌ مش مدفوع الضريبة)" if best["tax"] == "unpaid" else "")
