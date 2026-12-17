@@ -8,6 +8,20 @@ import time
 from . import installments
 from .catalog import short_title
 from .words import count
+from .arname import arabic_name
+
+
+def _cat(r):
+    try:
+        return r["category"]
+    except (KeyError, IndexError, TypeError):
+        return getattr(r, "category", None)
+
+
+def what_is(title, category=None, sep: str = "\n") -> str:
+    """Under an English product name: what it is, in Arabic ('↳ كيبورد'). Empty for Arabic names and phones."""
+    ar = arabic_name(title, category)
+    return f"{sep}↳ <i>{html.escape(ar)}</i>" if ar else ""
 from .deals import DAY, DealInfo
 from .stores import STORE_LABELS, Product
 
@@ -61,7 +75,7 @@ def deal_text(p: Product, d: DealInfo, reason: str = "", verdict: str | None = N
     that matter. The tax line is for phones only (it decides whether a phone works on the network)."""
     title = html.escape(short_title(p.title, 180))
     store = STORE_LABELS.get(p.store, p.store) + (f" · {html.escape(p.seller)}" if p.seller else "")
-    lines = [f'{d.fire} <a href="{html.escape(p.url)}"><b>{title}</b></a>', ""]
+    lines = [f'{d.fire} <a href="{html.escape(p.url)}"><b>{title}</b></a>' + what_is(p.title, p.category), ""]
     if reason:
         lines.append(reason)
     lines.append(f"💰 <b>{egp(p.price)}</b> في {store}")
@@ -108,7 +122,7 @@ def history_text(title: str, rows, now: int | None = None) -> str:
         return "لسه مفيش تاريخ أسعار للمنتج ده."
     days = max(1, round((now - rows[0]["ts"]) / DAY))
     return "\n".join([
-        f"📈 <b>تاريخ السعر</b> — {html.escape(title[:120])}",
+        f"📈 <b>تاريخ السعر</b> — {html.escape(title[:120])}" + what_is(title),
         "",
         f"<code>{sparkline(prices)}</code>",
         f"أقل سعر: {egp(min(prices))}",
@@ -224,7 +238,8 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 6, ver
     lines = [f"{head}<b>{html.escape(query)}</b> — في {stores_word(len(stores))}", ""]
     lines.append(f'💰 أرخص سعر: <b>{egp(best["last_price"])}</b> في {STORE_LABELS.get(best["store"], best["store"])}'
                  + (" (🧾 الضريبة مش مدفوعة)" if best["tax"] == "unpaid" else "") + seen_ago(best))
-    lines.append(f'    <a href="{html.escape(best["url"])}">{html.escape(short_title(best["title"], 80))}</a>')
+    lines.append(f'    <a href="{html.escape(best["url"])}">{html.escape(short_title(best["title"], 80))}</a>'
+                 + what_is(best["title"], _cat(best), "\n    "))
     if verdict:
         lines.append(verdict)
     elif one_model:                                  # averages of different products mean nothing
@@ -281,8 +296,10 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 6, ver
         if one_model:
             lines.append(f'{n}. <a href="{html.escape(r["url"])}">{label}</a> — <b>{egp(r["last_price"])}</b>{was}{tail}')
         else:
+            ar = arabic_name(r["title"], _cat(r))
             lines.append(f'{n}. <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 45))}</a>'
-                         f' — <b>{egp(r["last_price"])}</b>{was} · {label}{tail}')
+                         + (f' <i>({html.escape(ar)})</i>' if ar else "")
+                         + f' — <b>{egp(r["last_price"])}</b>{was} · {label}{tail}')
     if len(rows) > 60 and not one_model:
         lines.append("\n💡 زوّد كلمة عشان تضيّق البحث (الموديل، السعة، المقاس)")
     return "\n".join(lines)
@@ -523,7 +540,8 @@ def keyword_alert_text(keyword: str, rows, previous: float | None, target: float
     lines = [head, "",
              f'💰 <b>{egp(best["last_price"])}</b> في {STORE_LABELS.get(best["store"], best["store"])}'
              + (f" (كان أرخص حاجة بـ {egp(previous)})" if previous else ""),
-             f'<a href="{html.escape(best["url"])}">{html.escape(short_title(best["title"], 90))}</a>']
+             f'<a href="{html.escape(best["url"])}">{html.escape(short_title(best["title"], 90))}</a>'
+             + what_is(best["title"], _cat(best))]
     if len(rows) > 1:
         lines.append("\nوبعده:")
         for r in rows[1:4]:

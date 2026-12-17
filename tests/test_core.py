@@ -2143,6 +2143,26 @@ def test_help_is_short():
     assert "/taqseet" in HELP_ALL and "XPRS" in HELP_ALL
 
 
+def test_arabic_name_under_english_titles():
+    from pricebot.arname import arabic_name as a
+    from pricebot.messages import deal_text
+    from pricebot.stores import Product
+    from pricebot.deals import DealInfo
+    assert a("Philips MG5730 Series 5000 Multigroom") == "ماكينة حلاقة وتشذيب"
+    assert a("Logitech K120 Wired Keyboard") == "كيبورد"
+    assert a("Tefal Easy Fry Air Fryer 4.2L") == "قلاية هوائية"
+    assert a("HP 15 Laptop 16GB RAM 512GB SSD") == "لابتوب"                 # spec words don't win
+    assert a("Anti-Vibration Washing Machine Feet Pads - Set of 4") != "غسالة"  # pads FOR a washer
+    assert a("Spigen Rugged Armor case for Galaxy S26") == "جراب / كفر"
+    assert a("Sony DualSense Wireless Controller For PS5") == "دراعة ألعاب"
+    assert a("ثلاجة توشيبا 338 لتر") is None                               # already Arabic
+    assert a("Samsung Galaxy A57 5G", "mobiles") is None                   # everybody knows a phone
+    assert a("Kieslect Chooper") is None and a("") is None and a(None) is None
+    p = Product("jumia", "x1", "Logitech K120 Wired Keyboard", 450.0, "https://www.jumia.com.eg/x1.html")
+    d = DealInfo(price=450.0, avg30=600.0, min30=450.0, max30=600.0, prev=600.0, all_time_low=450.0, points=10, drop_vs_prev=25.0)
+    assert deal_text(p, d).split("\n")[1] == "↳ <i>كيبورد</i>"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
