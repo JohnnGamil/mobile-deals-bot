@@ -29,7 +29,7 @@ from .messages import (seen_ago, trending_text, weekly_market_text, fake_text, r
                        keyword_alert_text, price_text, budget_text)
 from .scanner import Scanner
 from .stores.couponsites import CouponSites
-from .stores import STORE_LABELS, Amazon, BTech, Dream2000, Vodafone, AlSheikh, Mobilaty, TwoB, Orange, Raya, Tradeline, Kimo, Jumia, Noon, Phones7, Product, StoreBlocked, StoreUnavailable
+from .stores import STORE_LABELS, Amazon, BTech, Dream2000, Vodafone, AlSheikh, Mobilaty, TwoB, Orange, Raya, Tradeline, Kimo, Xprs, Jumia, Noon, Phones7, Product, StoreBlocked, StoreUnavailable
 
 log = logging.getLogger(__name__)
 URL_RE = re.compile(r"https?://\S+")
@@ -56,6 +56,7 @@ class PriceBot:
             "raya": Raya(self.http, cfg.bot_contact),
             "tradeline": Tradeline(self.http, cfg.bot_contact),
             "kimo": Kimo(self.http, cfg.bot_contact),
+            "xprs": Xprs(self.http, cfg.bot_contact),
             "couponsites": CouponSites(self.http, cfg.bot_contact),
         }
         self.app = Application.builder().token(cfg.bot_token).post_init(self._set_menu).build()

@@ -1963,6 +1963,30 @@ def test_tablets_filed_with_phones():
     assert db.product("amazon:t2")["category"] == "تابلت"                    # never pulled back to phones
 
 
+def test_xprs_feed():
+    import json
+    from pricebot.stores.xprs import Xprs
+    from pricebot.db import ALL_STORES
+    feed = {"products": [{"title": "Samsung Galaxy A08 Dual Sim 4G 6GB Ram 128GB", "handle": "samsung-galaxy-a08",
+                          "product_type": "mobile Phones", "vendor": "Samsung", "tags": [], "images": [],
+                          "variants": [{"id": 1, "title": "Silver", "price": "13425.00", "compare_at_price": None,
+                                        "available": True}]}]}
+    ps = Xprs.__new__(Xprs).parse_feed(json.dumps(feed), phone_hint=True)
+    assert len(ps) == 1 and ps[0].store == "xprs" and ps[0].price == 13425 and ps[0].category == "mobiles"
+    assert "myxprs.com/products/samsung-galaxy-a08" in ps[0].url and "xprs" in ALL_STORES.split(",")
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:            # had every store on: the new one is switched on too
+        path = os.path.join(tmp, "t.db")
+        db = DB(path)
+        db.ensure_user(7)
+        db.con.execute("UPDATE users SET stores=? WHERE chat_id=7",
+                       ("amazon,jumia,noon,btech,dream2000,vodafone,alsheikh,mobilaty,twob,orange,raya,tradeline,kimo",))
+        db.con.commit(); db.con.close()
+        db = DB(path)
+        assert "xprs" in db.ensure_user(7)["stores"].split(",")
+        db.con.close()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

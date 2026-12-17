@@ -113,7 +113,7 @@ STORE_HOME = {"amazon": "https://www.amazon.eg", "noon": "https://www.noon.com/e
               "alsheikh": "https://alsheikhstores.com", "mobilaty": "https://mobilaty.com/ar/",
               "twob": "https://2b.com.eg/ar/", "orange": "https://eshop.orange.eg/ar/",
               "raya": "https://www.rayashop.com/ar", "tradeline": "https://tradelinestores.com",
-              "kimo": "https://www.kimostore.net"}
+              "kimo": "https://www.kimostore.net", "xprs": "https://myxprs.com"}
 
 
 _CAP = re.compile(r"(?:max(?:imum)?\s+discount\s+(?:of\s+)?(?:EGP|LE)?\s*|(?:حتى|بحد أقصى|حد أقصى)\s*)([\d,]+)\s*(?:جنيه|ج\.?م|EGP|LE)?", re.I)
