@@ -4,7 +4,9 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import html
+import json
 import logging
+import random
 import re
 import time
 from urllib.parse import quote
@@ -92,16 +94,60 @@ class PriceBot:
         row = self.db.con.execute("SELECT key, model_key FROM products WHERE key=?", (p.key,)).fetchone()
         verdict = self.db.price_verdict(self.db.model_keys(row), p.price) if row else None
         text = deal_text(p, d, reason, verdict)
-        kb = self.deal_keyboard(p)
-        if p.image and len(text) <= 1000:
+        await self.deliver(chat_id, text, self.deal_keyboard(p), photo=p.image if len(text) <= 1000 else None)
+
+    # ---------- alerts go out one at a time: a minute or two apart, never ten at once ----------
+    PACE = (60, 120)          # seconds between two alerts to the same chat (random, so it feels natural)
+
+    async def deliver(self, chat_id, text: str, kb: Kb | None = None, photo: str | None = None,
+                      paced: bool = True) -> None:
+        """An alert nobody asked for right now. Kept in the outbox (it survives a restart) and sent when this
+        chat's turn comes; paced=False sends at once (an answer to something the user just did)."""
+        if not paced:
+            await self._send_now(chat_id, text, kb, photo)
+            return
+        if not self.db.outbox_add(chat_id, text, kb.to_json() if kb else None, photo):
+            log.info("outbox full for %s: alert dropped", chat_id)
+        await self.drain_outbox()
+
+    async def _send_now(self, chat_id, text: str, kb: Kb | None, photo: str | None) -> None:
+        if photo:
             try:
-                await self.app.bot.send_photo(chat_id, p.image, caption=text,
-                                              parse_mode=ParseMode.HTML, reply_markup=kb)
+                await self.app.bot.send_photo(chat_id, photo, caption=text, parse_mode=ParseMode.HTML, reply_markup=kb)
                 return
             except Exception as e:  # bad image URL etc. -> plain text
                 log.info("photo failed, sending text: %s", e)
-        await self.app.bot.send_message(chat_id, text, parse_mode=ParseMode.HTML,
-                                        reply_markup=kb, disable_web_page_preview=True)
+        await self.app.bot.send_message(chat_id, text, parse_mode=ParseMode.HTML, reply_markup=kb,
+                                        disable_web_page_preview=True)
+
+    async def drain_outbox(self, c=None) -> int:
+        """Every chat whose pause is over gets its oldest waiting alert. Runs every 15 s and after each new alert."""
+        if getattr(self, "_draining", False):
+            return 0
+        self._draining = True
+        sent = 0
+        try:
+            nxt = self.__dict__.setdefault("_next_alert_at", {})
+            for chat in self.db.outbox_chats():
+                if time.time() < nxt.get(chat, 0):
+                    continue
+                row = self.db.outbox_pop(chat)
+                if row is None:
+                    continue
+                to = int(chat) if chat.lstrip("-").isdigit() else chat
+                kb = Kb.de_json(json.loads(row["kb"]), self.app.bot) if row["kb"] else None
+                try:
+                    await self._send_now(to, row["text"], kb, row["photo"])
+                    sent += 1
+                except Exception as e:
+                    from telegram.error import Forbidden
+                    if isinstance(e, Forbidden):       # blocked the bot: nothing more for this chat
+                        self.db.outbox_clear(chat)
+                    log.info("alert to %s failed: %s", chat, e)
+                nxt[chat] = time.time() + random.uniform(*self.PACE)
+        finally:
+            self._draining = False
+        return sent
 
     # ---------- commands ----------
     def _register(self) -> None:
@@ -142,6 +188,8 @@ class PriceBot:
         a.add_handler(MessageHandler(filters.COMMAND & filters.ChatType.PRIVATE, self.on_unknown_command))
         jq = a.job_queue
         jq.run_repeating(self.heartbeat, 300, first=5, name="heartbeat")
+        jq.run_repeating(self.drain_outbox, 15, first=20, name="outbox",
+                         job_kwargs={"max_instances": 1, "coalesce": True})
         jq.run_daily(self.morning_digest, dtime(8, 0, tzinfo=ZoneInfo("Africa/Cairo")), name="morning")
         jq.run_daily(self.daily_digest, dtime(20, 0, tzinfo=ZoneInfo("Africa/Cairo")), name="daily")
         jq.run_daily(self.weekly_report, dtime(20, 5, tzinfo=ZoneInfo("Africa/Cairo")), days=(5,), name="weekly")
@@ -486,11 +534,10 @@ class PriceBot:
                 mine = [c for c in self.scanner.new_codes if c["store"] in u["stores"].split(",")]
                 if mine:
                     try:
-                        await self.app.bot.send_message(u["chat_id"], codes_text(mine, "🆕🎟️ <b>كود خصم جديد ظهر!</b>"),
-                                                        parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+                        await self.deliver(u["chat_id"], codes_text(mine, "🆕🎟️ <b>كود خصم جديد ظهر!</b>"))
                     except Exception:
                         log.exception("code alert failed")
-        await self.scanner.send_coupon_digests(self.send_coupons)
+        await self.scanner.send_coupon_digests(lambda *a: self.send_coupons(*a, paced=True))
         await self.announce_launches(getattr(self.scanner, "new_launches", []))
         await self.sync_job()
 
@@ -511,8 +558,7 @@ class PriceBot:
                          [Btn("🎯 تابع سعره", callback_data=f"tw:{r['key']}"),
                           Btn("📈 الأسعار", callback_data=f"hist:{r['key']}")]])
                 try:
-                    await self.app.bot.send_message(u["chat_id"], text, parse_mode=ParseMode.HTML,
-                                                    reply_markup=kb, disable_web_page_preview=True)
+                    await self.deliver(u["chat_id"], text, kb)
                     sent += 1
                 except Exception:
                     log.exception("launch alert failed for %s", u["chat_id"])
@@ -839,12 +885,11 @@ class PriceBot:
             except Exception:
                 log.exception("daily digest failed for %s", u["chat_id"])
 
-    async def send_coupons(self, chat_id, store, coupon, phones) -> None:
+    async def send_coupons(self, chat_id, store, coupon, phones, paced: bool = False) -> None:
         text = coupon_digest_text(STORE_LABELS.get(store, store), coupon, phones, self.cfg.favorite_brands)
         rows = [[Btn(f"{n}. 🛒 {short_title(p.title, 30)}", url=self.stores[store].affiliate_url(p))]
                 for n, p in enumerate(phones[:5], 1)]
-        await self.app.bot.send_message(chat_id, text, parse_mode=ParseMode.HTML,
-                                        reply_markup=Kb(rows), disable_web_page_preview=True)
+        await self.deliver(chat_id, text, Kb(rows), paced=paced)
 
     def top_message(self, brand: str | None, section: str | None = "mobiles") -> tuple[str, Kb | None]:
         deals = self.scanner.top_deals(brand, limit=10, section=section)
@@ -1067,8 +1112,7 @@ class PriceBot:
         kb = Kb([[Btn(f"🛒 افتح على {store}", url=row["url"])],
                  [Btn("📈 تاريخ السعر", callback_data=f"hist:{row['key']}"),
                   Btn("🔕 بطّل تتابعه", callback_data=f"rmm:{mid}")]])
-        await self.app.bot.send_message(chat_id, "\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=kb,
-                                        disable_web_page_preview=True)
+        await self.deliver(chat_id, "\n".join(lines), kb)
 
     async def send_monthly_alert(self, chat_id, k, monthly: float, row, months: int) -> None:
         store = STORE_LABELS.get(row["store"], row["store"])
@@ -1078,8 +1122,7 @@ class PriceBot:
                  f" = {egp(row['last_price'])} (نفس الكاش) في {store}"]
         kb = Kb([[Btn(f"🛒 افتح على {store}", url=row["url"])],
                  [Btn("📈 تاريخ السعر", callback_data=f"hist:{row['key']}")]])
-        await self.app.bot.send_message(chat_id, "\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=kb,
-                                        disable_web_page_preview=True)
+        await self.deliver(chat_id, "\n".join(lines), kb)
 
     async def answer_price(self, u: Update, query: str) -> None:
         query = query.strip()
@@ -1365,14 +1408,12 @@ class PriceBot:
             lines.append(verdict)
         kb = Kb([[Btn(f"🛒 افتح على {store}", url=row["url"])],
                  [Btn("📈 تاريخ السعر", callback_data=f"hist:{row['key']}")]])
-        await self.app.bot.send_message(chat_id, "\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=kb,
-                                        disable_web_page_preview=True)
+        await self.deliver(chat_id, "\n".join(lines), kb)
 
     async def send_keyword_alert(self, chat_id, k, rows, previous) -> None:
         text = keyword_alert_text(k["keyword"], rows, previous, k["target"])
         kb = Kb([[Btn(f"🛒 افتح على {STORE_LABELS.get(rows[0]['store'], rows[0]['store'])}", url=rows[0]["url"])]])
-        await self.app.bot.send_message(chat_id, text, parse_mode=ParseMode.HTML, reply_markup=kb,
-                                        disable_web_page_preview=True)
+        await self.deliver(chat_id, text, kb)
 
     def scope_kb(self, chat: int) -> Kb:
         cur = self.db.ensure_user(chat)["scope"] or "all"

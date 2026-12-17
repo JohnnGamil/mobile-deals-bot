@@ -405,6 +405,22 @@ async def main():
     replies = [s for s in SENT if s[0] in ("sendMessage", "sendPhoto")]
     for label, n in silent:
         PROBLEMS.append(f"[{label[:80]!r}] no answer at all")
+    # a crawl that finds 8 deals for one person: one message now, the rest wait their turn
+    from pricebot.deals import analyze
+    from pricebot.stores import Product
+    picks = pb.db.con.execute("SELECT * FROM products WHERE last_seen>? AND image IS NOT NULL ORDER BY random() LIMIT 8",
+                              (int(time.time()) - 86400,)).fetchall()
+    CURRENT["input"] = "[burst of 8 deals]"
+    n0 = len(SENT)
+    for r in picks:
+        prod = Product(r["store"], r["sku"], r["title"], r["last_price"], r["url"], image=r["image"],
+                       category=r["category"])
+        await pb.send_deal(USER + 7, prod, analyze(pb.db, prod), "📉 نزل")
+    burst = [a for a, _ in SENT[n0:] if a in ("sendMessage", "sendPhoto")]
+    if len(burst) != 1 or pb.db.outbox_count(USER + 7) != len(picks) - 1:
+        PROBLEMS.append(f"burst of {len(picks)} deals: {len(burst)} sent at once, {pb.db.outbox_count(USER + 7)} waiting")
+    pb._next_alert_at[str(USER + 7)] = 0
+    await pb.drain_outbox()                       # the next one, when its turn comes (checked by FakeTelegram)
     # /top a second time must come from memory
     t0 = time.time()
     await run("/top (again)", message("/top"))

@@ -2203,6 +2203,59 @@ def test_type_search_finds_the_thing_not_its_accessories():
     assert found[:3] == ["k2", "k3", "k5"] and "k1" not in found
 
 
+def test_alerts_are_paced_one_at_a_time():
+    import asyncio, types, time as _t
+    from telegram import InlineKeyboardButton as Btn, InlineKeyboardMarkup as Kb
+    from telegram.error import Forbidden
+    from pricebot.bot import PriceBot
+    db = DB(":memory:")
+    sent = []
+
+    class FakeBot:
+        async def send_message(self, chat, text, **kw):
+            if chat == 666:
+                raise Forbidden("blocked")
+            sent.append((chat, text, kw.get("reply_markup")))
+
+        async def send_photo(self, chat, photo, caption=None, **kw):
+            raise RuntimeError("bad image")                 # falls back to text
+
+    def make():
+        b = types.SimpleNamespace(db=db, app=types.SimpleNamespace(bot=FakeBot()), PACE=PriceBot.PACE)
+        for name in ("deliver", "_send_now", "drain_outbox"):
+            setattr(b, name, types.MethodType(getattr(PriceBot, name), b))
+        return b
+
+    async def run():
+        b = make()
+        kb = Kb([[Btn("🛒 افتح", url="https://example.com/x")]])
+        for n in range(5):
+            await b.deliver(111, f"deal {n}", kb, photo="https://img/x.jpg")
+        await b.deliver(222, "other chat", None)
+        assert [x[1] for x in sent] == ["deal 0", "other chat"]      # one each, right away
+        assert db.outbox_count(111) == 4
+        assert await b.drain_outbox() == 0                         # too soon: still waiting
+        gap = b._next_alert_at["111"] - _t.time()
+        assert 55 <= gap <= 120
+        assert sent[0][2].inline_keyboard[0][0].url == "https://example.com/x"
+        b2 = make()                                                 # a restart: the queue is still there
+        assert await b2.drain_outbox() == 1 and sent[-1][1] == "deal 1"
+        assert sent[-1][2].inline_keyboard[0][0].text == "🛒 افتح"   # buttons survive the database
+        await b2.deliver(666, "to someone who blocked the bot")
+        await b2.deliver(666, "again")
+        b2._next_alert_at["666"] = 0
+        await b2.drain_outbox()
+        assert db.outbox_count(666) == 0
+        await b2.deliver(333, "now", paced=False)                   # an answer: not queued
+        assert sent[-1][1] == "now" and db.outbox_count(333) == 0
+        for n in range(30):
+            db.outbox_add(444, f"x{n}")
+        assert db.outbox_count(444) == db.OUTBOX_CAP                # a flood is cut
+        db.outbox_add(555, "old", now=int(_t.time()) - 7 * 3600)
+        assert "555" not in db.outbox_chats()                       # a 7-hour-old price is not news
+    asyncio.run(run())
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

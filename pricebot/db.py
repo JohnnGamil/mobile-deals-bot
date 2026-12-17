@@ -16,6 +16,11 @@ KEEP_DAYS = 120    # price history kept
 GONE_DAYS = 21     # a non-phone product not seen this long is gone from the store (full rotation takes ~3 days)   # bump when brand / section / model-key rules change: stored products get recomputed
 
 SCHEMA = f"""
+CREATE TABLE IF NOT EXISTS outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT NOT NULL, text TEXT NOT NULL, kb TEXT, photo TEXT,
+    created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS outbox_chat ON outbox(chat_id, id);
 CREATE TABLE IF NOT EXISTS products (
     key TEXT PRIMARY KEY, store TEXT, sku TEXT, title TEXT, url TEXT, image TEXT,
     last_price REAL, last_list_price REAL, first_seen INTEGER, last_seen INTEGER
@@ -251,6 +256,42 @@ class DB:
                 "stores": dict(self.con.execute("SELECT store, COUNT(*) FROM products GROUP BY store").fetchall()),
                 "points": one("SELECT COUNT(*) FROM prices"),
                 "users": one("SELECT COUNT(*) FROM users")}
+
+    # ---------- outbox: alerts wait here and go out one at a time per chat ----------
+    OUTBOX_CAP = 20            # waiting alerts per chat; more than that in one crawl is noise
+    OUTBOX_MAX_AGE = 6 * 3600  # a price from 6 hours ago is not news
+
+    def outbox_add(self, chat_id, text: str, kb: str | None = None, photo: str | None = None,
+                   now: int | None = None) -> bool:
+        n = self.con.execute("SELECT COUNT(*) FROM outbox WHERE chat_id=?", (str(chat_id),)).fetchone()[0]
+        if n >= self.OUTBOX_CAP:
+            return False
+        self.con.execute("INSERT INTO outbox(chat_id, text, kb, photo, created) VALUES(?,?,?,?,?)",
+                         (str(chat_id), text, kb, photo, now or int(time.time())))
+        self.con.commit()
+        return True
+
+    def outbox_chats(self, now: int | None = None) -> list[str]:
+        now = now or int(time.time())
+        self.con.execute("DELETE FROM outbox WHERE created<?", (now - self.OUTBOX_MAX_AGE,))
+        return [r[0] for r in self.con.execute("SELECT DISTINCT chat_id FROM outbox ORDER BY chat_id")]
+
+    def outbox_pop(self, chat_id) -> sqlite3.Row | None:
+        """The oldest waiting alert for this chat, taken out (sent at most once, even if sending fails)."""
+        row = self.con.execute("SELECT * FROM outbox WHERE chat_id=? ORDER BY id LIMIT 1", (str(chat_id),)).fetchone()
+        if row is not None:
+            self.con.execute("DELETE FROM outbox WHERE id=?", (row["id"],))
+            self.con.commit()
+        return row
+
+    def outbox_clear(self, chat_id) -> None:
+        self.con.execute("DELETE FROM outbox WHERE chat_id=?", (str(chat_id),))
+        self.con.commit()
+
+    def outbox_count(self, chat_id=None) -> int:
+        if chat_id is None:
+            return self.con.execute("SELECT COUNT(*) FROM outbox").fetchone()[0]
+        return self.con.execute("SELECT COUNT(*) FROM outbox WHERE chat_id=?", (str(chat_id),)).fetchone()[0]
 
     def search(self, query: str, max_age: int = 3 * 86400, limit: int = 400) -> list[sqlite3.Row]:
         """Products seen lately whose title contains every word of the query (any spelling)."""
