@@ -65,6 +65,12 @@
   .ladder .dot.fake { border-color: var(--fake); }
   .ladder .tag { position: absolute; top: 21px; font-size: 10.5px; color: var(--hint); transform: translateX(50%); white-space: nowrap; }
   .ladder .tag.low { color: var(--brass); font-weight: 600; }
+  .ladder .tag:not(.low) { transform: translateX(0); }
+  .ladder .tag.low { transform: translateX(100%); }
+  [dir="rtl"] .ladder .tag.low, .ladder .tag.low { inset-inline-start: 0 !important; transform: none; }
+  [dir="rtl"] .ladder .tag:not(.low), .ladder .tag:not(.low) { inset-inline-start: auto !important; inset-inline-end: 0; transform: none; }
+  .ladder-key { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--hint); margin: 2px 4px 0; }
+  .ladder-key .dot { position: static; display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--fake); }
 
   .offers { margin-top: 10px; border-top: 1px solid var(--line); }
   .offer { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 2px 12px; padding: 10px 0;
@@ -326,9 +332,12 @@ function ladder(offers) {
     const cls = (i === 0 ? "low" : "") + (o.f ? " fake" : "");
     return `<span class="dot ${cls}" style="inset-inline-start:${pos}%" title="${esc(LABEL[o.s] || o.s)} ${fmt(o.p)}"></span>`;
   }).join("");
-  const last = offers.length > 1 ? `<span class="tag" style="inset-inline-start:100%">${esc(LABEL[offers.at(-1).s] || offers.at(-1).s)}</span>` : "";
+  // every dot is a store, placed by its price: the cheapest (gold) on one end, the dearest on the other
+  const name = o => esc(LABEL[o.s] || o.s);
+  const last = offers.length > 1 ? `<span class="tag" style="inset-inline-start:100%">أغلى: ${name(offers.at(-1))} ${fmt(offers.at(-1).p)}</span>` : "";
+  const key = offers.some(o => o.f) ? `<div class="ladder-key"><span class="dot fake"></span> متجر كاتب خصم وهمي</div>` : "";
   return `<div class="ladder" aria-hidden="true"><span class="track"></span>${dots}
-    <span class="tag low" style="inset-inline-start:0%">${esc(LABEL[offers[0].s] || offers[0].s)}</span>${last}</div>`;
+    <span class="tag low" style="inset-inline-start:0%">أرخص: ${name(offers[0])} ${fmt(offers[0].p)}</span>${last}</div>${key}`;
 }
 function spark(h) {
   if (!h || h.length < 2) return "";
