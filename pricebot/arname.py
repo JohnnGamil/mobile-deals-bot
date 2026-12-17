@@ -15,6 +15,7 @@ _NOUNS: list[tuple[str, str]] = [
     ("(?:tv[- ]remote|(?:replacement|universal|ac|air conditioner|voice) remote(?: controls?)?|remote controls? (?:replacement|for))(?: [a-z0-9]+)*", "ريموت"),
     ("remote(?: controls?)?", "~ريموت"),
     ("air coolers?|evaporative coolers?|desert coolers?", "مبرد هواء (تكييف صحراوي)"),
+    ("(?:dual mode|wireless|keyboard|mouse) combo", "كيبورد وماوس"),
     ("keyboard (?:and|&|\\+) mouse(?: set| combo| bundle)?|mouse (?:and|&) keyboard(?: set| combo)?", "كيبورد وماوس"),           # "Stand Fan With Remote Control": a fan
     ("(?:bath(?:tub|ub)?|basin|sink|kitchen|shower|wash ?basin) mixer|faucets?|water taps?", "خلاط / حنفية مية"),
     ("desktop", "~كمبيوتر مكتبي"),
@@ -67,7 +68,13 @@ _NOUNS: list[tuple[str, str]] = [
     ("makeup brush(?:es)?|lip brush|brush set|blending sponge", "فرشاة مكياج"),
     ("ropes?", "حبل"), ("umbrellas?|parasols?", "شمسية"), ("corner (?:connector|bracket)s?|brackets?", "زوايا تثبيت"),
     ("(?:braun|philips) (?:series \\d+ )?all-in-one|all-in-one style|style kit", "ماكينة حلاقة وتشذيب"),
-    ("diaper bags?|duffel bags?|travel bags?|carry bags?|tote bags?|laundry bags?", "شنطة / محفظة"),
+    ("diaper bags?|duffel bags?|duffle bags?|travel bags?|tote bags?|laundry bags?|gym bags?|lunch bags?|school bags?|"
+     "crossbody(?: bags?)?|sling bags?|shoulder bags?|weekender|pet carrier", "شنطة"),
+    ("laptop(?: [a-z]+){0,4} (?:bags?|backpacks?|sleeves?|messenger)", "شنطة"), ("tea ?bags?", "شاي"),
+    ("carry bags?|zipper bags?|storage bags?|bag", "~شنطة"),   # "Skateboard With Carry Bag": a skateboard
+    ("skateboards?|penny boards?|longboards?", "سكيت بورد"), ("breast pumps?", "شفاط لبن للرضاعة"),
+    ("rog strix|rog zephyrus|tuf gaming [af]\\d+|legion \\d|omen \\d|predator helios|loq \\d", "~لابتوب"),   # "Skateboard With Carry Bag": a skateboard
+    ("luggage locks?|tsa locks?|suitcase locks?", "قفل شنطة سفر"), ("dust bags?|vacuum bags?", "أكياس مكنسة"),
     ("candy|candies|gumm(?:y|ies)|lollipops?|marshmallows?", "حلويات"),
     ("external (?:hard )?drives?|portable (?:hard )?drives?|hard drives", "هارد خارجي"),
     ("hdmi splitter|kvm switch|hdmi switch", "موزع HDMI"),
@@ -84,7 +91,16 @@ _NOUNS: list[tuple[str, str]] = [
     ("jars?|canisters?|storage box(?:es)?|organi[sz]ers?|storage bins?|bins|storage baskets?", "برطمان / علبة تخزين"),
     ("tank top|crop top|sleeveless top", "توب / بادي"), ("top", "توب / بادي"),
     ("ring light", "رينج لايت"), ("necklace|bracelet|earrings?|anklet|pendant|jewelry|jewellery", "إكسسوار (سلسلة / حلق / انسيال)"),
-    ("bowls?|plates?|dinner set|mugs?|cups?|glasses set", "أطباق / مج"), ("scoop|spatula|ladle|spoons?|forks?|whisk", "أدوات مطبخ"),
+    ("dinner(?:ware)? sets?|plates? sets?", "طقم أطباق"), ("mugs?|coffee cups?|tea cups?|glasses set|tumblers?", "مج / كوباية"),
+    ("plates?|bowls?", "~أطباق"), ("cups?", "~كوباية"),       # "Ceramic Plates", "Dosing Cup", "World Cup": spec words
+    ("(?:hair )?straighteners?|flat irons?", "مكواة فرد شعر"),
+    ("garment steamers?|clothes steamers?|steamers?", "مكواة بخار للهدوم"), ("mouthwash|mouth rinse|fluoride rinse", "غسول فم"),
+    ("(?:pet|dog|cat) (?:food )?bowls?", "طبق أكل للحيوانات"), ("mixing bowls?", "بولة خلط"),
+    ("hot plates?", "سخان كهربا (هوت بليت)"), ("(?:cabinet|drawer|furniture) (?:cup )?(?:pulls?|knobs?|handles?)|cup pulls?", "مقابض دواليب"),
+    ("door (?:handles?|knobs?|levers?)", "أكرة / مقبض باب"),
+    ("spray guns?|paint guns?", "مسدس رش"), ("(?:cat|pet|dog) feeders?|automatic feeders?", "أكالة للقطط والكلاب"),
+    ("corner (?:plates?|brackets?)", "زوايا معدن"), ("nail files?|nail trimmers?|nail clippers?", "مبرد / قصافة ضوافر"),
+    ("patches", "لزق (باتش)"), ("spin mops?|electric mops?", "مساحة / ممسحة"), ("mops?", "~مساحة / ممسحة"), ("scoop|spatula|ladle|spoons?|forks?|whisk", "أدوات مطبخ"),
     ("action figure|vinyl figure|figurine|figure", "مجسم / فيجر"),
     # personal care
     ("multigroom|multi-groom|beard trimmer|hair trimmer|body groomer|grooming kit|trimmer|clipper", "ماكينة حلاقة وتشذيب"),
@@ -104,7 +120,7 @@ _NOUNS: list[tuple[str, str]] = [
     ("sunscreen|sunblock|spf", "واقي شمس"), ("moisturi[sz]er|moisturizing cream|face cream|body lotion|lotion", "كريم مرطب"),
     ("lipstick|lip gloss", "روج"), ("mascara", "ماسكارا"), ("foundation", "كريم أساس"), ("eyeliner", "آيلاينر"),
     ("scale|bathroom scale|weighing scale", "ميزان"),
-    ("feet pads|anti-vibration pads|furniture pads|pads?", "قواعد / وسادات"),
+    ("feet pads|anti-vibration pads|furniture pads", "قواعد للعفش والأجهزة"), ("pads?", "~قواعد / وسادات"),
     # kitchen
     ("air fryer|airfryer", "قلاية هوائية"), ("deep fryer|fryer", "قلاية"),
     ("espresso machine|coffee machine|coffee maker|espresso maker", "ماكينة قهوة"),
@@ -158,7 +174,8 @@ _NOUNS: list[tuple[str, str]] = [
     ("t-?shirt|tee|polo shirt|polo", "تيشيرت"), ("shirt|blouse", "قميص"), ("jeans|trousers|pants|joggers|sweatpants|leggings", "بنطلون"),
     ("shorts?|bottom short", "شورت"), ("dress|abaya", "فستان / عباية"), ("skirt", "جيبة"), ("pajamas?|pyjamas?|sleepwear", "بيجامة"),
     ("socks", "شرابات"), ("underwear|boxers?|briefs", "ملابس داخلية"), ("sneakers|trainers|running shoes|shoes|boots|sandals|slippers|flip flops", "جزمة / شوز"),
-    ("backpack|bag|handbag|wallet|purse|luggage|suitcase", "شنطة / محفظة"), ("sunglasses|eyeglasses", "نضارة"),
+    ("backpacks?|daypacks?|handbags?|rucksacks?", "شنطة"), ("wallets?|purses?|card holders?", "محفظة"),
+    ("luggage|suitcases?|trolley bags?|carry-on", "شنطة سفر بعجل"), ("sunglasses|eyeglasses", "نضارة"),
     ("cap|hat|beanie", "كاب / طاقية"), ("belt", "حزام"),
     # kids, sports, misc
     ("lego|building blocks|blocks", "مكعبات"), ("doll|plush|stuffed toy|teddy", "عروسة / دبدوب"),
@@ -168,7 +185,8 @@ _NOUNS: list[tuple[str, str]] = [
     ("football|soccer ball|basketball|ball", "كورة"), ("tent", "خيمة"),
     ("cat food|dog food|pet food", "أكل حيوانات"), ("cat litter|litter", "رمل قطط"),
     ("book|novel", "كتاب"), ("notebook|notepad|planner", "نوتة / أجندة"), ("pens?|pencils?|markers?", "أقلام"),
-    ("chair|office chair|gaming chair", "كرسي"), ("desk|table", "مكتب / ترابيزة"), ("sofa|couch", "كنبة"), ("wardrobe|closet|shelf|shelves", "دولاب / رف"),
+    ("chair|office chair|gaming chair", "كرسي"), ("ironing (?:table|board)s?|iron tables?", "ترابيزة مكوة"), ("dining (?:table|set)s?|dining room tables?", "ترابيزة سفرة"),
+    ("(?:work|preparation|prep|kitchen work) tables?", "ترابيزة شغل"), ("desks?", "مكتب"), ("tables?", "ترابيزة"), ("sofa|couch", "كنبة"), ("wardrobe|closet|shelf|shelves", "دولاب / رف"),
     ("drill|screwdriver|tool kit|toolset|tool set", "شنيور / عدة"),
     ("cleaning kit|cleaning set|cleaning tool|cleaner kit", "أدوات تنظيف"),
     ("coffee|nescafe", "قهوة"), ("tea", "شاي"), ("chocolate", "شوكولاتة"), ("rice", "أرز"), ("oil", "زيت"),
@@ -199,8 +217,34 @@ def _head_noun(part: str, strong_only: bool = False) -> str | None:
     return max(strong or found)[3] if (strong or found) else None   # the match that ends last: the head noun
 
 
+# "شنطة" alone says little: which bag it is, from the strongest hint anywhere in the title
+_BAG_KINDS = [
+    ("pet carrier|(?:cat|dog|pet)s? (?:carrier|backpack)|space capsule", "شنطة لنقل القطط والحيوانات"),
+    ("diaper|nappy|baby bag|mommy|mothers?|maternity|nursing", "شنطة مستلزمات البيبي"),
+    ("stroller|pram|pushchair", "شنطة لعربية الأطفال"),
+    ("lunch", "شنطة أكل (لانش بوكس)"), ("laundry", "شنطة غسيل"), ("shoe bags?", "شنطة جزم"),
+    ("laptop|notebook|macbook|15\\.6|17\\.3|business", "شنطة لابتوب"),
+    ("school|kids?|children|nursery|pre-?school|boys|girls", "شنطة مدرسة / أطفال"),
+    ("duffel|duffle|gym|weekender|swim|sports?|drawstring", "شنطة جيم / رياضة"),
+    ("cross(?:body)?|sling|shoulder|handbag|tote|clutch|crochet|evening", "شنطة إيد / كتف"),
+    ("travel|carry on|trip", "شنطة سفر"),
+    ("backpack|daypack|rucksack", "شنطة ضهر"), ("ladies|women", "شنطة إيد / كتف"),
+]
+_BAG_NAME_ONLY = {"شنطة مدرسة / أطفال", "شنطة إيد / كتف", "شنطة سفر"}
+_BAG_RX = [(re.compile(rf"(?<![a-z])(?:{w})(?![a-z])", re.I), ar) for w, ar in _BAG_KINDS]
+
+
 def arabic_name(title: str | None, category: str | None = None) -> str | None:
     """What an English-named product is, in Arabic, or None (Arabic title, a phone, or no idea)."""
+    name = _arabic_name(title, category)
+    if name == "شنطة":     # who it's for counts only in the name itself ("..., Cute Fashion Girls" is a slogan)
+        t = title or ""
+        first = re.split(r"\s[-–|]\s|,|\(", t, maxsplit=1)[0]
+        return next((ar for rx, ar in _BAG_RX if rx.search(first if ar in _BAG_NAME_ONLY else t)), "شنطة")
+    return name
+
+
+def _arabic_name(title: str | None, category: str | None = None) -> str | None:
     t = (title or "").strip()
     if not t or category == "mobiles" or len(_ARABIC.findall(t)) >= 3:
         return None

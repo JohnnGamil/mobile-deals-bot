@@ -2277,7 +2277,7 @@ def test_arabic_names_checked_by_hand():
     cases = {
         "KIMBO AROMA INTENSO 250 GM - Bag, g Pack of 1 B00J5MZSAQ": "قهوة",          # the bag is the packaging
         "AquaFlask New Sports Water Bottle, 0.65L, Vacuum Insulated": "زجاجة / قزازة",
-        "Mark Ryden MR-5045 Black Travel Duffel Bag for Men 30L": "شنطة / محفظة",
+        "Mark Ryden MR-5045 Black Travel Duffel Bag for Men 30L": "شنطة جيم / رياضة",
         "Xiaomi Pad 7": "تابلت", "Redmi Pad 2 Pro 5G - 256GB - 8GB RAM - Gravity Grey": "تابلت",
         "Braun All-in-One Series XT5, +6 Styling Tools, 4D Flex Blade": "ماكينة حلاقة وتشذيب",
         "DELL Pro Tower Pc With Core i5-14500 Processor 8GB RAM": "كمبيوتر مكتبي",
@@ -2309,6 +2309,22 @@ def test_arabic_names_checked_by_hand():
         "Funko Pop Games: LOL - Viego League of Legends Collectible Vinyl Figure Gift for Fans": "مجسم / فيجر",
         "Dell Pro KM5221W - Keyboard and Mouse Set Wireless QWERTY UK Black for Latitude": "كيبورد وماوس",
     })
+    cases.update({                                   # "شنطة / محفظة" said nothing: which bag, and things that aren't bags
+        "FANDARE Laptop Backpack Unisex Business Backpack with USB Port Backpack School Travel Work Bag": "شنطة لابتوب",
+        "Hello Baby Diaper Bag, Coral": "شنطة مستلزمات البيبي", "ADIDAS MINECRAFT KIDS BACKPACK": "شنطة مدرسة / أطفال",
+        "Chantria CB00621 Stylish Mini Backpack for Women, Small Casual Daypack, Lightweight Travel Shoulder Bag, Cute Fashion Girls": "شنطة ضهر",
+        "AHA Space Capsule Pet Carrier Backpack BLUE": "شنطة لنقل القطط والحيوانات",
+        "CUBS Pink Mermaid Letter E Pre-School Lunch Bag 6L": "شنطة أكل (لانش بوكس)",
+        "Wiwu Hali Sling Crossbody Bag Mini Size": "شنطة إيد / كتف", "Apple iPhone Leather Wallet with MagSafe": "محفظة",
+        "Generic 22\" Pany Skateboard PU Flash Wheels Fish Shape With Carry Bag & Tool": "سكيت بورد",
+        "Master Lock 4680DBLK TSA Accepted Luggage Lock, Black": "قفل شنطة سفر",
+        "Ahmed Tea Ahmad-Tea Mint-Flavored Green Tea Bags, pack of 100 bags": "شاي",
+        "Asus ROG Strix G16 G615LP-TS161W ( Ultra 9 290HX Plus, 16GB Ram, with Backpack )": "لابتوب",
+        "Sokany Digital Hair Straightener 15023-SK Ceramic Plates and Control": "مكواة فرد شعر",
+        "ADIDAS ADIDAS,FIFA World Cup 26 Trionda Club Ball": "كورة", "AHA Stainless Steel Dog Food Bowl (30cm)": "طبق أكل للحيوانات",
+        "Siag Bukra Bedroom Door Handle": "أكرة / مقبض باب", "AGM Dining Table Set 4-Piece Dining Room Table with 2 Chairs Bench": "ترابيزة سفرة",
+        "Generic Mini foldable ironing table": "ترابيزة مكوة", "BLACK+DECKER Cordless Wet Dry Vacuum Cleaner and Mop": "مكنسة كهربا",
+    })
     for title, want in cases.items():
         if want:
             assert a(title) == want, (title, a(title))
@@ -2324,9 +2340,9 @@ def test_alert_headline_is_plain():
     d = analyze(db, p)
     d.others, d.vs_others, d.others_from_listing = [("noon", 1090, None)], 43, False
     r = sc.reason_other(p, d, 10)
-    assert r == "🏷️ أرخص من باقي المتاجر" and "ملابس" not in r and "%" not in r
+    assert r == "🏷️ أرخص من باقي المتاجر بـ <b>43%</b>" and "ملابس" not in r     # the % up front, in bold
     text = deal_text(p, d, r)
-    assert "أقرب سعر ليه: Noon" in text and text.count("أرخص") == 1      # said once, with the pounds under it
+    assert "أقرب سعر ليه: Noon" in text and "هتوفر <b>464 ج.م</b>" in text and text.count("أرخص") == 1
 
 
 def test_db_copy_never_hangs():

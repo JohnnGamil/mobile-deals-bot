@@ -102,7 +102,7 @@ def deal_text(p: Product, d: DealInfo, reason: str = "", verdict: str | None = N
         name0 = STORE_LABELS.get(s0, s0)
         if p0 >= p.price * 1.03:
             if "أرخص من باقي المتاجر" in (reason or ""):
-                lines.append(f"🔎 أقرب سعر ليه: {name0} بـ {egp(p0)}")
+                lines.append(f"🔎 أقرب سعر ليه: {name0} بـ {egp(p0)}، يعني هتوفر <b>{egp(p0 - p.price)}</b>")
             else:
                 lines.append(f"✅ أرخص من {name0} ({egp(p0)}) بـ <b>{egp(p0 - p.price)}</b>")
         elif p0 <= p.price * 0.97:

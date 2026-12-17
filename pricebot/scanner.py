@@ -88,10 +88,10 @@ class Scanner:
         star = "⭐ " if (p.brand or "").lower() in self.cfg.favorite_brands else ""
         if d.is_deal(thr):
             if d.drop_with_coupon >= thr and d.drop_with_coupon > max(d.drop_vs_avg, d.drop_vs_prev):
-                return f"{star}🎟️ عرض بالكوبون"
-            return f"{star}📱 نزول حقيقي في السعر"
+                return f"{star}🎟️ بالكوبون أرخص بـ <b>{d.drop_with_coupon:.0f}%</b>"
+            return f"{star}📉 سعره نزل <b>{max(d.drop_vs_avg, d.drop_vs_prev):.0f}%</b> نزول حقيقي"
         if allow_new and d.vs_others is not None and d.vs_others >= thr + 5:
-            return f"{star}🏷️ أرخص من باقي المتاجر"          # how much, in pounds, is the line under it
+            return f"{star}🏷️ أرخص من باقي المتاجر بـ <b>{d.vs_others:.0f}%</b>"   # the pounds: the line under it
         if not d.has_history and allow_new:
             if d.claimed_discount >= max(self.cfg.new_item_min_claimed, thr) and d.claim_verified:
                 return f"{star}🆕 خصم كبير واتأكدنا منه من باقي المتاجر"
@@ -106,9 +106,9 @@ class Scanner:
             return None
         thr = max(min_drop, self.cfg.other_min_drop)
         if d.is_deal(thr):
-            return "📉 نزل نزول حقيقي"
+            return f"📉 سعره نزل <b>{max(d.drop_vs_avg, d.drop_vs_prev, d.drop_with_coupon):.0f}%</b> نزول حقيقي"
         if d.vs_others is not None and d.vs_others >= thr + 5 and d.others and not d.others_from_listing:
-            return "🏷️ أرخص من باقي المتاجر"
+            return f"🏷️ أرخص من باقي المتاجر بـ <b>{d.vs_others:.0f}%</b>"
         return None
 
     async def handle(self, p: Product, d: DealInfo, users, sent_to: dict, allow_new: bool) -> int:
