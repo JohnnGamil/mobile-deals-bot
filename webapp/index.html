@@ -413,6 +413,21 @@ function prevGen(m) {
   if (d <= 0 || d / m.o[0].p > 0.6) return "";          // dearer old model, or a different class of phone
   return `<div class="since" style="color:var(--hint)">⏮ الجيل اللي قبله (${esc(p.t.replace(/ \d+(GB|TB)$/, ""))}) بـ ${fmt(p.o[0].p)}: أرخص بـ ${fmt(d)} (${Math.round(d / m.o[0].p * 100)}%)</div>`;
 }
+// this year's model at the same storage when it costs only a little more (S25 FE -> S26 FE)
+function nextGen(m) {
+  const [b, mod, gb, ...rest] = m.k.split("|");
+  const mm = mod.match(/^([a-z]*?)(\d+)(.*)$/);
+  if (!mm || (b === "honor" && mm[1] === "x") || (b === "vivo" && /^[yv]$/.test(mm[1]))) return "";
+  const key = [b, mm[1] + (+mm[2] + 1) + mm[3], gb, ...rest].join("|");
+  const n = D.models.find(x => x.k === key);
+  if (!n) return "";
+  const d = n.o[0].p - m.o[0].p;
+  if (d / m.o[0].p > 0.15) return "";                 // only when the step up is small
+  const name = esc(n.t.replace(/ \d+(GB|TB)$/, ""));
+  return d <= 0
+    ? `<div class="since v-low">⏭ الجيل الأحدث (${name}) بنفس السعر أو أرخص: ${fmt(n.o[0].p)}</div>`
+    : `<div class="since" style="color:var(--hint)">⏭ الجيل الأحدث (${name}) بـ ${fmt(n.o[0].p)}: بس ${fmt(d)} زيادة (${Math.round(d / m.o[0].p * 100)}%)</div>`;
+}
 // the same phone sold with its tax not paid: much cheaper, but the buyer has to pay the tax or the networks block it
 function unpaidTwin(m) {
   if (m.k.endsWith("|unpaid")) return "";
@@ -454,7 +469,7 @@ function renderList() {
     return `<article class="card model" data-i="${D.models.indexOf(m)}" tabindex="0">
       <div class="top"><h3><button class="star" data-fav="${esc(m.id)}" aria-label="احفظ">${favs()[m.id] ? "⭐" : "☆"}</button>${esc(m.t)}</h3>
         <span class="price">${fmt(best.p)} <small>ج.م</small></span></div>
-      ${verdict(m)}${sinceSaved(m)}${myStoreLine(m, mine)}${ramPrices(m)}${upgrade(m)}${prevGen(m)}${unpaidTwin(m)}
+      ${verdict(m)}${sinceSaved(m)}${myStoreLine(m, mine)}${ramPrices(m)}${upgrade(m)}${prevGen(m)}${nextGen(m)}${unpaidTwin(m)}
       <div class="sub">${m.o.length > 1 ? `في ${m.o.length} متاجر · أغلاهم بـ ${fmt(m.o.at(-1).p)}` : "في متجر واحد"}${plan ? `<br>💳 ${bank ? `بكارت ${esc(bank)} ` : ""}لحد ${monthsWord(plan)} بدون فوايد${where}` : (bank && m.o.some(o => o.i) ? ` · 💳 مفيش تقسيط بدون فوايد بكارت ${esc(bank)}` : "")}</div>
       ${m.o.length > 1 ? ladder(m.o) : ""}<div class="more"></div></article>`;
   }).join("") : `<p class="empty">مفيش موبايل بالاسم ده في آخر يومين. جرّب اسم أقصر، زي A57 أو S26.</p>`;
