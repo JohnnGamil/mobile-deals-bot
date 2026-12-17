@@ -211,10 +211,24 @@ _SECTION_RES = [(label, _section_pattern(words)) for label, words in SECTIONS]
 PARTS_SECTION = "قطع غيار وحوامل"
 
 
+_WEIGHT = re.compile(r"\d\s*(?:g|gm|gms|gr|grams?|kg|ml|l|ltr|liters?|litres?|oz|جم|جرام|كجم|كيلو|مل|لتر)(?![a-z])", re.I)
+_PACK_WORD = re.compile(r"(?<![a-z])(?:bags?|pouch(?:es)?|sachets?|packs?|cans?|jars?|bottles?|tins?|boxes|box|cartons?)(?![a-z])"
+                        r"|(?<![\u0600-\u06ff])(?:كيس|أكياس|اكياس|عبوة|عبوه|علبة|علبه|برطمان|زجاجة|زجاجه)(?![\u0600-\u06ff])", re.I)
+
+
+def drop_packaging(title: str) -> str:
+    """'KIMBO Intenso 250 GM - Bag' is coffee in a bag: with a weight or volume in the title, bag / pack /
+    jar / bottle describe the packaging, not the product."""
+    m = _WEIGHT.search(title or "")
+    if not m:                    # "Water Bottle, 0.65L" / "Duffel Bag 30L": the thing itself, before its size
+        return title or ""
+    return title[:m.end()] + _PACK_WORD.sub(" ", title[m.end():])
+
+
 def section_for(title: str, store_category: str | None = None) -> str | None:
     """The section whose word comes first in the title ("فرن غاز ... 2 مروحة" is an oven, not a fan);
     the store's own category only when the title names none."""
-    label = _first_section(f" {(title or '').lower()} ")
+    label = _first_section(f" {drop_packaging(title).lower()} ")
     if label is None and store_category:
         label = _first_section(f" {store_category.lower().replace('-', ' ')} ")
     if label is None:

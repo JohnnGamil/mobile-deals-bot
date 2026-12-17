@@ -9,6 +9,40 @@ import re
 
 # (English words, Arabic). Longer phrases are listed before the words inside them.
 _NOUNS: list[tuple[str, str]] = [
+    # checked by hand on real titles: things that were named wrong (2026-12-17)
+    ("(?:xiaomi|redmi|honor|lenovo|huawei|oppo|realme|samsung|galaxy|poco|oneplus|infinix|tecno) pad(?: \\d+\\w*)?|matepad|pad \\d+\\w*", "تابلت"),
+    ("all-in-one (?:trimmer|series|styling)|style & shave|shave", "ماكينة حلاقة وتشذيب"),
+    ("hangers?|clothes (?:rack|hanger)|tie rack|drying rack", "شماعة"),
+    ("gloves?|mittens?", "جوانتي"), ("cooking gloves?|oven mitts?|kitchen gloves?", "جوانتي مطبخ"),
+    ("spinning tops?|beyblade|spinner top", "بلبل (لعبة)"),
+    ("tacks|nails|screws|bolts", "مسامير"),
+    ("key holders?|key hooks?|key racks?", "علاقة مفاتيح"), ("key (?:lock )?box|key safe", "خزنة مفاتيح"),
+    ("travel pots?|sample bottles?|travel bottles?|cosmetic jars?|pots", "علب صغيرة"),
+    ("bikini|swimsuit|swimwear|burkini|swimming trunks?", "مايوه"), ("swimming goggles|goggles", "نضارة سباحة"),
+    ("erasers?", "أستيكة"), ("radio", "راديو"),
+    ("bustier|bralette|bras?|lingerie|corset|underwear|boxers?", "ملابس داخلية"),
+    ("dental floss|floss picks?|floss", "خيط أسنان"),
+    ("barcode (?:reader|scanner)|barcode", "قارئ باركود"),
+    ("cpu (?:liquid |air )?cooler|liquid cooler|aio cooler", "مبرد بروسيسور"),
+    ("heating pad|heat pad|heated pad", "وسادة تدفئة"),
+    ("cooling pad|cooling stand|laptop cooler", "قاعدة تبريد بمروحة"),
+    ("canvas|wall art|painting|poster|tableau", "لوحة حائط"),
+    ("decals?|stickers?", "ستيكر"),
+    ("rear ?view (?:camera|monitor|mirror)|car monitor|dash ?cam", "كاميرا / شاشة عربية"),
+    ("tape player|car ?play|car stereo|car radio|car screen", "شاشة / كاسيت عربية"),
+    ("(?:network|ethernet|gigabit|desktop|rackmount|poe) switch|switch hub", "سويتش شبكة"),
+    ("mobile wi-?fi|mifi|pocket wi-?fi|4g (?:lte )?(?:router|modem)", "راوتر"),
+    ("crisper tray|baking tray|trays?", "صينية"),
+    ("makeup brush(?:es)?|lip brush|brush set|blending sponge", "فرشاة مكياج"),
+    ("ropes?", "حبل"), ("umbrellas?|parasols?", "شمسية"), ("corner (?:connector|bracket)s?|brackets?", "زوايا تثبيت"),
+    ("(?:braun|philips) (?:series \\d+ )?all-in-one|all-in-one style|style kit", "ماكينة حلاقة وتشذيب"),
+    ("diaper bags?|duffel bags?|travel bags?|carry bags?|tote bags?|laundry bags?", "شنطة / محفظة"),
+    ("candy|candies|gumm(?:y|ies)|lollipops?|marshmallows?", "حلويات"),
+    ("external (?:hard )?drives?|portable (?:hard )?drives?|hard drives", "هارد خارجي"),
+    ("hdmi splitter|kvm switch|hdmi switch", "موزع HDMI"),
+    ("perfumes?|eau de (?:parfum|toilette|cologne)|cologne|body splash|body mist", "برفان"),
+    ("(?:creatine|vitamins?|multivitamins?|collagen|biotin|melatonin|omega(?: 3)?) (?:gumm(?:y|ies)|capsules|tablets|powder)|creatine|whey|protein powder|multivitamins?", "مكمل غذائي"),
+    ("dual ?shock", "دراعة ألعاب"), ("espresso|arabica|robusta|intenso|coffee beans|ground coffee", "قهوة"),
     ("blood pressure monitor|sphygmomanometer", "جهاز ضغط"), ("thermometer", "ترمومتر"), ("glucometer|glucose meter", "جهاز سكر"),
     ("wax heater|wax warmer|depilatory wax|wax", "جهاز شمع لإزالة الشعر"),
     ("blackhead|pore (?:remover|cleaner|vacuum)|acne cleaner|facial cleanser|face cleansing brush", "جهاز تنظيف بشرة"),
@@ -65,7 +99,7 @@ _NOUNS: list[tuple[str, str]] = [
     ("detergent|washing powder|laundry", "مسحوق غسيل"), ("dishwashing liquid|dish soap", "سائل أطباق"),
     ("tissues?|napkins?", "مناديل"), ("diapers?|nappies", "بامبرز"),
     # computers & electronics
-    ("gaming laptop|laptop|notebook|macbook|chromebook", "لابتوب"), ("all-in-one|desktop pc|desktop", "كمبيوتر مكتبي"),
+    ("gaming laptop|laptop|notebook|macbook|chromebook", "لابتوب"), ("all-in-one (?:pc|desktop|computer)|desktop pc|desktop computer|desktop|tower pc|pc tower|mini pc", "كمبيوتر مكتبي"),
     ("monitor", "شاشة كمبيوتر"), ("keyboard", "كيبورد"), ("mouse pad|mousepad", "ماوس باد"), ("mouse", "ماوس"),
     ("webcam", "كاميرا ويب"), ("headset|headphones?|earphones?|earbuds|buds|airpods|in-ear|over-ear", "سماعة"),
     ("speaker|soundbar|sound bar", "سماعة / مكبر صوت"), ("microphone|mic", "مايك"),
@@ -80,7 +114,7 @@ _NOUNS: list[tuple[str, str]] = [
     ("tablet|ipad|galaxy tab", "تابلت"), ("smart ?phone|mobile phone", "موبايل"),
     ("smart tv|led tv|oled|qled|television|tv", "تلفزيون"), ("projector", "بروجيكتور"), ("receiver|satellite", "رسيفر"),
     ("camera|dslr|mirrorless|action cam", "كاميرا"), ("lens", "عدسة"), ("tripod", "حامل كاميرا (ترايبود)"),
-    ("controller|gamepad|dualsense|joystick", "دراعة ألعاب"), ("playstation|ps5|ps4|xbox|nintendo switch|console", "جهاز ألعاب"),
+    ("controller|game ?pad|dualsense|joystick", "دراعة ألعاب"), ("playstation|ps5|ps4|xbox|nintendo switch|console", "جهاز ألعاب"),
     ("psn card|gift card|network card|store card", "كارت شحن ألعاب"),
     ("drone", "درون"), ("scooter", "سكوتر"), ("e-?bike|bicycle|bike", "عجلة"),
     # car
@@ -108,7 +142,8 @@ _NOUNS: list[tuple[str, str]] = [
     ("coffee|nescafe", "قهوة"), ("tea", "شاي"), ("chocolate", "شوكولاتة"), ("rice", "أرز"), ("oil", "زيت"),
 ]
 # spec words ("16GB RAM 512GB SSD" in a laptop's title) name the thing only when nothing else does
-_WEAK = {"هارد", "رامات", "بروسيسور", "كارت شاشة", "بطارية", "كابل", "زيت", "شاي", "قهوة", "باب", "كورة", "مايك", "توب / بادي"}
+_WEAK = {"هارد", "رامات", "بروسيسور", "كارت شاشة", "بطارية", "كابل", "زيت", "شاي", "قهوة", "باب", "كورة", "مايك", "توب / بادي",
+         "جهاز ألعاب"}   # "Game Pad DualSense PlayStation 5": a controller; the console only says what it's for
 _PATTERNS = [(re.compile(rf"(?<![a-z0-9])(?:{words})(?![a-z0-9])", re.I), ar) for words, ar in _NOUNS]
 _CUT = re.compile(r"\s(?:for|with|compatible|fits|-|–|\||\+)\s|[,(\[+]", re.I)
 _FOR = re.compile(r"\s(?:for|compatible(?: with)?|fits)\s", re.I)
@@ -131,15 +166,22 @@ def arabic_name(title: str | None, category: str | None = None) -> str | None:
     t = (title or "").strip()
     if not t or category == "mobiles" or len(_ARABIC.findall(t)) >= 3:
         return None
+    from .catalog import drop_packaging
+    t = drop_packaging(t)                            # "Coffee 250 GM - Bag": the bag is the packaging
     head = _CUT.split(t, maxsplit=1)[0]
     name = _head_noun(head)
     if name:
         return name
     m = _FOR.search(t)
     if m and m.start() <= len(head) + 1:            # "Protect for Airpods 4": a thing FOR airpods, not airpods
-        target = _head_noun(_CUT.split(t[m.end():], maxsplit=1)[0], strong_only=True)
+        after = _CUT.split(t[m.end():], maxsplit=1)[0]
+        target = _head_noun(after, strong_only=True)
+        if not target and _head_noun(after) == "جهاز ألعاب":      # "Sleeping Dogs for PS4": a game
+            return "لعبة فيديو"
         return f"إكسسوار لـ {target}" if target else None
     name = _head_noun(t)
+    if name == "جهاز ألعاب":                         # "Grand Theft Auto V - PlayStation 4": the console is only where it runs
+        return "لعبة فيديو"
     if name:
         return name
     if category and category not in ("أخرى", "mobiles") and _ARABIC.search(category):

@@ -2271,6 +2271,36 @@ def test_strongest_alert_goes_first():
     assert db.outbox_count(2) == db.OUTBOX_CAP and db.outbox_pop(2)["text"] == "strong"
 
 
+def test_arabic_names_checked_by_hand():
+    from pricebot.arname import arabic_name as a
+    from pricebot.catalog import section_for
+    cases = {
+        "KIMBO AROMA INTENSO 250 GM - Bag, g Pack of 1 B00J5MZSAQ": "قهوة",          # the bag is the packaging
+        "AquaFlask New Sports Water Bottle, 0.65L, Vacuum Insulated": "زجاجة / قزازة",
+        "Mark Ryden MR-5045 Black Travel Duffel Bag for Men 30L": "شنطة / محفظة",
+        "Xiaomi Pad 7": "تابلت", "Redmi Pad 2 Pro 5G - 256GB - 8GB RAM - Gravity Grey": "تابلت",
+        "Braun All-in-One Series XT5, +6 Styling Tools, 4D Flex Blade": "ماكينة حلاقة وتشذيب",
+        "DELL Pro Tower Pc With Core i5-14500 Processor 8GB RAM": "كمبيوتر مكتبي",
+        "Belt Hanger, Tank Top Bra Hangers, 8-Hook Tie Rack": "شماعة",
+        "Decathlon Kids Football Gloves - F100 - Grip - Red/Blue": "جوانتي",
+        "Sleeping Dogs for PS4": "لعبة فيديو", "Grand Theft Auto V - Action & Shooter - PlayStation 4 PS4": "لعبة فيديو",
+        "Dual Shock 4 for PS4": "دراعة ألعاب", "Sony Original Game Pad DualSense PlayStation 5 - Cosmic Red": "دراعة ألعاب",
+        "Sony PlayStation 5 Console Slim": "جهاز ألعاب",
+        "500 PCS Upholstery Carpet Tacks Bulk, 4x13mm Black Furniture Nails": "مسامير",
+        "TopGyro X Kelberos Flame WS-B0WB Beyblade-Style Spinning Top": "بلبل (لعبة)",
+        "Atum Trendy Ruffle Orange Bikini": "مايوه", "Keep Smiling Mono Zero Pencil Eraser, Model 1001": "أستيكة",
+        "My Way - Perfume, Soul, Eau De Parfum For Men, 50ML": "برفان",
+        "Creatine Gummies - 3000mg Creatine Monohydrate per Serving": "مكمل غذائي",
+        "LC Waikiki Striped Detail Bustier with Removable Pads": "ملابس داخلية",
+        "Ugreen 10170 HDMI Monitor Cable 10m - Black": None,                      # (cable vs monitor: either is fine)
+    }
+    for title, want in cases.items():
+        if want:
+            assert a(title) == want, (title, a(title))
+    assert section_for("KIMBO AROMA INTENSO 250 GM - Bag, g Pack of 1") != "ملابس وأحذية"
+    assert section_for("Mark Ryden Black Travel Duffel Bag for Men 30L") == "ملابس وأحذية"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
