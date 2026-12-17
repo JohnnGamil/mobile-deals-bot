@@ -73,7 +73,7 @@ def compare_lines(p: Product, d: DealInfo) -> list[str]:
 def deal_text(p: Product, d: DealInfo, reason: str = "", verdict: str | None = None) -> str:
     """Short and plain: what it costs, why it's a deal (one or two lines), where else, and only the warnings
     that matter. The tax line is for phones only (it decides whether a phone works on the network)."""
-    title = html.escape(short_title(p.title, 180))
+    title = html.escape(short_title(p.title, 95))      # the name, not a paragraph of specs
     store = STORE_LABELS.get(p.store, p.store) + (f" · {html.escape(p.seller)}" if p.seller else "")
     lines = [f'{d.fire} <a href="{html.escape(p.url)}"><b>{title}</b></a>' + what_is(p.title, p.category), ""]
     if reason:
@@ -97,16 +97,20 @@ def deal_text(p: Product, d: DealInfo, reason: str = "", verdict: str | None = N
         lines.append(f"🎟️ {html.escape(text)}{code_txt}{after}")
         if not p.coupon_price:
             lines.append("   الكوبون ده ليه حد أقصى مش مكتوب (غالبًا 25-50 ج.م): جربه في السلة الأول")
-    if d.others:
-        others = " · ".join(f"{STORE_LABELS.get(s, s)} {egp(pr)}" for s, pr, _ in sorted(d.others, key=lambda o: o[1])[:3])
-        lines.append(f"🔎 في متاجر تانية: {others}")
-        said = "أرخص من باقي المتاجر" in (reason or "")
-        if d.vs_others is not None and d.vs_others >= 3 and not said:
-            lines.append(f"✅ أرخص من أي متجر تاني بـ {d.vs_others:.0f}%")
-        elif d.vs_others is not None and d.vs_others <= -3:
-            lines.append(f"⚠️ فيه متجر تاني أرخص بـ {-d.vs_others:.0f}%")
+    if d.others:                       # one line: the next cheapest store, and what you save in pounds
+        s0, p0, _ = min(d.others, key=lambda o: o[1])
+        name0 = STORE_LABELS.get(s0, s0)
+        if p0 >= p.price * 1.03:
+            if "أرخص من باقي المتاجر" in (reason or ""):
+                lines.append(f"🔎 أقرب سعر ليه: {name0} بـ {egp(p0)}")
+            else:
+                lines.append(f"✅ أرخص من {name0} ({egp(p0)}) بـ <b>{egp(p0 - p.price)}</b>")
+        elif p0 <= p.price * 0.97:
+            lines.append(f"⚠️ {name0} بيبيعه أرخص: <b>{egp(p0)}</b>")
+        else:
+            lines.append(f"🟰 نفس السعر تقريبًا في {name0} ({egp(p0)})")
     if d.fake_discount and p.list_price:
-        lines.append(f"⚠️ الخصم وهمي: المتجر كاتب إنه كان بـ {egp(p.list_price)} واحنا عمرنا ما شفناه بالسعر ده")
+        lines.append(f"🎭 خصم وهمي: عمرنا ما شفناه بـ {egp(p.list_price)}")
     elif d.claimed_discount >= 15 and d.claim_verified is False:
         lines.append(f"⚠️ خصم الـ {d.claimed_discount:.0f}% مش حقيقي: بيتباع بنفس السعر تقريبًا في مكان تاني")
     if p.category == "mobiles":

@@ -437,7 +437,8 @@ def test_wording_for_any_product_and_listing_peers():
     db.con.execute("UPDATE products SET peers=? WHERE key=?", (json.dumps([["Amazon EG", 9900]]), p.key))
     d = analyze(db, p)
     text = deal_text(p, d)
-    assert "في متاجر تانية" in text and "الموبايل" not in text and "الضريبة" not in text   # tax: phones only
+    assert "✅ أرخص من Amazon.eg (9,900 ج.م) بـ <b>3,234 ج.م</b>" in text            # what you save, in pounds
+    assert "الموبايل" not in text and "الضريبة" not in text                            # tax: phones only
     assert "Amazon.eg" in text and "Amazon EG" not in text      # one name per store
     assert d.others_from_listing
     sc = Scanner(Config(), db, {}, None)
