@@ -1150,10 +1150,29 @@ class PriceBot:
                      if tip["extra"] <= 1 else f"بفرق {tip['extra']:,.0f} ج.م بس")
             text += (f'\n\n💡 نسخة الـ {size} {extra}: <a href="{html.escape(tip["row"]["url"])}">'
                      f'{tip["row"]["last_price"]:,.0f} ج.م في {STORE_LABELS.get(tip["row"]["store"], tip["row"]["store"])}</a>')
+        older = self.older_model_line(rows[0])
+        if older:
+            text += "\n\n" + older
         if fixed:
             text = f"🤔 قصدك: <b>{html.escape(fixed)}</b>؟\n\n" + text
         await u.message.reply_text(text, parse_mode=ParseMode.HTML,
                                    reply_markup=kb, disable_web_page_preview=True)
+
+    def older_model_line(self, row) -> str | None:
+        """Last year's model at the same storage, when it is clearly cheaper: is the new one worth it?"""
+        from .verify import previous_model
+        prev = previous_model(row["model_key"] or "") if (row["model_key"] or "").count("|") >= 2 else None
+        low = self.db.model_low(prev) if prev else None
+        if not low:
+            return None
+        d = row["last_price"] - low["last_price"]
+        if d <= 0 or d / row["last_price"] > 0.6:     # dearer, or another class of phone
+            return None
+        from .webexport import display_name
+        name = display_name(prev, [low["title"]]) or low["title"][:60]
+        return (f'⏮ الجيل اللي قبله أرخص بـ {d:,.0f} ج.م ({d / row["last_price"]:.0%}): '
+                f'<a href="{html.escape(low["url"])}">{html.escape(name)}</a> '
+                f'بـ {low["last_price"]:,.0f} في {STORE_LABELS.get(low["store"], low["store"])}')
 
     async def cmd_price(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         await self.answer_price(u, " ".join(c.args))

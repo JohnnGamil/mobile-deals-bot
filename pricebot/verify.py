@@ -267,3 +267,19 @@ def _product_key(brand: str | None, title: str, category: str | None) -> str | N
         # a family code ('15irx9') covers several configurations at different prices: only a full SKU counts
         return generic_key(brand, title, min_len=8)
     return generic_key(brand, title)
+
+
+def previous_model(model_key: str) -> str | None:
+    """Last year's model at the same storage: samsung|s26fe|256 -> samsung|s25fe|256.
+
+    None where the number names a tier rather than a year (Honor X7e vs X6e, Vivo Y/V lines)."""
+    parts = (model_key or "").split("|")
+    if len(parts) < 2:
+        return None
+    m = re.match(r"^([a-z]*?)(\d+)(.*)$", parts[1])
+    if not m or int(m.group(2)) < 2:
+        return None
+    brand, pre = parts[0], m.group(1)
+    if (brand == "honor" and pre == "x") or (brand == "vivo" and pre in ("y", "v")):
+        return None
+    return "|".join([brand, f"{pre}{int(m.group(2)) - 1}{m.group(3)}", *parts[2:]])

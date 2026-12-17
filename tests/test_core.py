@@ -1987,6 +1987,16 @@ def test_xprs_feed():
         db.con.close()
 
 
+def test_previous_model():
+    from pricebot.verify import previous_model
+    assert previous_model("samsung|s26fe|256") == "samsung|s25fe|256"
+    assert previous_model("apple|iphone18promax|512") == "apple|iphone17promax|512"
+    assert previous_model("samsung|a57|256|5g") == "samsung|a56|256|5g"
+    assert previous_model("honor|x7e|128") is None and previous_model("vivo|y21|128") is None
+    assert previous_model("samsung|zfold8|512") is None or previous_model("samsung|zfold8|512") == "samsung|zfold7|512"
+    assert previous_model("apple|iphone1|64") is None and previous_model("") is None
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
