@@ -176,6 +176,7 @@
       <button data-sort="1" class="sortchip">↕️ <span id="sortname">الأشهر</span></button>
     </div>
     <label class="mycard">💳 بنك كارتك <select id="bank2"><option value="">أي بنك أو شركة</option></select></label>
+    <label class="mycard">🏪 متجرك <select id="mystore"><option value="">كل المتاجر</option></select></label>
   </div>
   <main id="list"></main>
   <main id="more"></main>
@@ -381,6 +382,16 @@ function upgrade(m) {
   if (d / m.o[0].p > 0.25) return "";
   return `<div class="since" style="color:var(--hint)">📦 نسخة ${label} بـ +${fmt(d)}${d / m.o[0].p < 0.12 ? " بس" : ""}</div>`;
 }
+// your store's price next to the market's cheapest: what buying there costs you
+function myStoreLine(m, mine) {
+  const o = mine && m.o.find(x => x.s === mine);
+  if (!o) return "";
+  // the same RAM when both say it: a 6 GB one isn't dear next to a 4 GB one
+  const base = (o.r && m.o.find(x => x.r === o.r)) || m.o[0], ram = o.r && base !== m.o[0] ? ` رام ${o.r}` : "";
+  const name = esc(LABEL[mine] || mine), d = o.p - base.p;
+  if (d <= 0) return `<div class="since v-low">🏪 ${name} هو الأرخص هنا${ram} (${fmt(o.p)})</div>`;
+  return `<div class="since" style="color:var(--hint)">🏪 في ${name} بـ ${fmt(o.p)}: أغلى من الأرخص${ram} بـ ${fmt(d)} (${Math.round(d / base.p * 100)}%)</div>`;
+}
 // one model sold with several RAM sizes: the cheapest price of each, so "4 جيجا رام" doesn't pass for "8"
 function ramPrices(m) {
   const low = {};
@@ -405,7 +416,9 @@ function renderList() {
   const fv = favs();
   const [lo, hi] = budget ? budget.split("-").map(x => +x || 0) : [0, 0];
   const inBudget = m => !budget || (m.o[0].p >= lo && (!hi || m.o[0].p < hi));
-  let items = D.models.filter(m => (!onlyFavs || fv[m.id]) && (!brand || m.b === brand) && inBudget(m) && matches(m, q));
+  const mine = localStorage.mystore || "";            // "I buy from this store": only what it sells
+  let items = D.models.filter(m => (!onlyFavs || fv[m.id]) && (!brand || m.b === brand) && inBudget(m) && matches(m, q)
+    && (!mine || m.o.some(o => o.s === mine)));
   if (sortBy === 1) items = items.slice().sort((a, b) => a.o[0].p - b.o[0].p);
   if (sortBy === 3) items = items.map(m => [m, longestPlan(m, bank)]).filter(x => x[1])
     .sort((a, b) => b[1] - a[1] || a[0].o[0].p - b[0].o[0].p).map(x => x[0]);
@@ -428,7 +441,7 @@ function renderList() {
     return `<article class="card model" data-i="${D.models.indexOf(m)}" tabindex="0">
       <div class="top"><h3><button class="star" data-fav="${esc(m.id)}" aria-label="احفظ">${favs()[m.id] ? "⭐" : "☆"}</button>${esc(m.t)}</h3>
         <span class="price">${fmt(best.p)} <small>ج.م</small></span></div>
-      ${verdict(m)}${sinceSaved(m)}${ramPrices(m)}${upgrade(m)}${unpaidTwin(m)}
+      ${verdict(m)}${sinceSaved(m)}${myStoreLine(m, mine)}${ramPrices(m)}${upgrade(m)}${unpaidTwin(m)}
       <div class="sub">${m.o.length > 1 ? `في ${m.o.length} متاجر · أغلاهم بـ ${fmt(m.o.at(-1).p)}` : "في متجر واحد"}${plan ? `<br>💳 ${bank ? `بكارت ${esc(bank)} ` : ""}لحد ${monthsWord(plan)} بدون فوايد${where}` : (bank && m.o.some(o => o.i) ? ` · 💳 مفيش تقسيط بدون فوايد بكارت ${esc(bank)}` : "")}</div>
       ${m.o.length > 1 ? ladder(m.o) : ""}<div class="more"></div></article>`;
   }).join("") : `<p class="empty">مفيش موبايل بالاسم ده في آخر يومين. جرّب اسم أقصر، زي A57 أو S26.</p>`;
@@ -818,6 +831,7 @@ document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.cl
 $("#q").addEventListener("input", renderList);
 $("#monthly").addEventListener("input", renderFits);
 $("#bank").addEventListener("change", () => { $("#bank2").value = $("#bank").value; renderFits(); renderList(); });
+$("#mystore").addEventListener("change", () => { localStorage.mystore = $("#mystore").value; renderList(); });
 $("#bank2").addEventListener("change", () => { localStorage.bank = $("#bank").value = $("#bank2").value; renderList(); });
 
 // no network (or a weak one): show the last prices this phone loaded, and say how old they are
@@ -837,6 +851,11 @@ fetch("data.json", {cache: "no-cache"}).then(r => { if (!r.ok) throw new Error(r
   $("#bank").innerHTML += BANKS.map(b => `<option>${esc(b)}</option>`).join("");
   $("#bank2").innerHTML += BANKS.map(b => `<option>${esc(b)}</option>`).join("");
   $("#bank").value = $("#bank2").value = localStorage.bank || "";
+  const sold = {};
+  for (const m of D.models) for (const o of m.o) sold[o.s] = (sold[o.s] || 0) + 1;
+  $("#mystore").innerHTML += Object.entries(sold).sort((a, b) => b[1] - a[1])
+    .map(([s, n]) => `<option value="${esc(s)}">${esc(LABEL[s] || s)} (${n})</option>`).join("");
+  $("#mystore").value = sold[localStorage.mystore] ? localStorage.mystore : "";
   const start = new URLSearchParams(location.search).get("q") || (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || "";
   if (start) $("#q").value = start;
   renderList(); cmpBar();
