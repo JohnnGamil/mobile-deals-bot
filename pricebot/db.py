@@ -135,6 +135,13 @@ class DB:
                          "'amazon,jumia,noon,btech,dream2000,vodafone,alsheikh,mobilaty,twob,orange,raya,tradeline', "
                          "'amazon,jumia,noon,btech,dream2000,vodafone,alsheikh,mobilaty,twob,orange,raya,tradeline,kimo')",
                          (ALL_STORES,))
+        if self.meta_get("direct_links") != "1":           # old Pricena links -> the store's own page
+            from .links import direct_url
+            rows = self.con.execute("SELECT key, store, url, title FROM products "
+                                    "WHERE store IN ('amazon','noon') AND url LIKE '%pricena.com%'").fetchall()
+            self.con.executemany("UPDATE products SET url=? WHERE key=?",
+                                 [(direct_url(r[1], r[2], r[3]), r[0]) for r in rows])
+            self.meta_set("direct_links", "1")
         if self.meta_get("keys_version") != KEYS_VERSION:
             self._rekey()
             self.meta_set("keys_version", KEYS_VERSION)
@@ -174,6 +181,8 @@ class DB:
         from .verify import product_key, tax_status
         now = now or int(time.time())
         p.title = html.unescape(p.title or "").strip()   # some stores send '&quot;' in titles
+        from .links import direct_url
+        p.url = direct_url(p.store, p.url, p.title)       # the store's own page, not Pricena's
         p.brand = normalize_brand(p.brand, p.title)
         from .catalog import is_accessory_title, is_tablet_title
         if p.category == "mobiles" and is_accessory_title(p.title):

@@ -90,6 +90,9 @@ class Amazon(Store):
         return f"{BASE}/dp/{asin}"
 
     def affiliate_url(self, product: Product) -> str:
+        if product.sku.startswith("pz-"):          # a price Pricena listed: its link was made from the title
+            url = product.url
+            return f"{url}?tag={self.tag}" if self.tag and "/dp/" in url else url
         url = self.product_url(product.sku)
         return f"{url}?tag={self.tag}" if self.tag else url
 

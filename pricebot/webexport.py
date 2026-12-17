@@ -40,7 +40,7 @@ def build(db, now: int | None = None) -> dict:
                 "s": r["store"], "p": round(r["last_price"]), "u": r["url"],
                 "w": round(r["last_list_price"]) if r["last_list_price"] and r["last_list_price"] > r["last_price"] else None,
                 "i": installments.encode(plan) if plan else None,
-                "f": False, "x": unpaid, "_k": r["key"], "_r": ram_gb(r["title"]),
+                "f": False, "x": unpaid, "_k": r["key"], "z": 1 if r["key"].startswith("amazon:pz-") else None, "_r": ram_gb(r["title"]),
                 "a": round((now - r["last_seen"]) / 3600) if now - r["last_seen"] >= 3 * 3600 else 0,   # hours old
             }
             if len(r["title"]) < len(m["t"]) and not unpaid:

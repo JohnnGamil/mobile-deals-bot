@@ -508,6 +508,16 @@ class Scanner:
         store = self.store_for_url(url)
         if store is None:
             return None, None
+        from .links import is_made_link
+        if is_made_link(url):                    # a store search / noon link we made: what we know, no request
+            row = self.db.con.execute("SELECT * FROM products WHERE url=? ORDER BY oos_at IS NOT NULL, last_price "
+                                      "LIMIT 1", (url,)).fetchone()
+            if row is None:
+                return None, None
+            p = Product(store=row["store"], sku=row["key"].split(":", 1)[1], title=row["title"],
+                        price=row["last_price"], url=row["url"], list_price=row["last_list_price"],
+                        image=row["image"], brand=row["brand"], category=row["category"], in_stock=row["oos_at"] is None)
+            return p, (analyze(self.db, p) if p.in_stock else None)
         if store.name in self.FEED_ONLY:         # nothing new to record: the feed already did
             p = self.from_feed(store, url)
             return (p, analyze(self.db, p) if p is not None and p.in_stock else None)

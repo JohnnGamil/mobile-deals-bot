@@ -2087,6 +2087,21 @@ def test_stores_word():
     assert [stores_word(n) for n in (1, 2, 3, 10, 11, 14)] == ["متجر واحد", "متجرين", "3 متاجر", "10 متاجر", "11 متجر", "14 متجر"]
 
 
+def test_direct_store_links():
+    from pricebot.links import direct_url, is_made_link
+    pz = "https://eg.pricena.com/en/product/elvive-oil-price-in-egypt-38044879"
+    assert direct_url("amazon", pz, "L'OREAL Elvive Oil 100ml B0CZ38KQQH") == "https://www.amazon.eg/dp/B0CZ38KQQH"
+    assert direct_url("amazon", pz, "Samsung Galaxy A57 - 8GB").startswith("https://www.amazon.eg/s?k=Samsung+Galaxy+A57")
+    assert direct_url("noon", pz, "Samsung Galaxy S26").startswith("https://www.noon.com/egypt-ar/search/?q=Samsung")
+    assert direct_url("jumia", "https://www.jumia.com.eg/x.html", "t") == "https://www.jumia.com.eg/x.html"
+    assert is_made_link("https://www.noon.com/egypt-ar/search/?q=a") and not is_made_link("https://www.amazon.eg/dp/B0CZ38KQQH")
+    from pricebot.stores.amazon import Amazon
+    from pricebot.stores.base import Product
+    a = Amazon.__new__(Amazon); a.tag = ""
+    p = Product(store="amazon", sku="pz-38044879", title="x", price=453, url="https://www.amazon.eg/dp/B0CZ38KQQH")
+    assert a.affiliate_url(p) == "https://www.amazon.eg/dp/B0CZ38KQQH"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
