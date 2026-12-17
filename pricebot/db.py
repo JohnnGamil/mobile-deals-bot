@@ -867,6 +867,7 @@ class DB:
     def mark_out_of_stock(self, p: Product, now: int | None = None) -> None:
         """The store lists it as out of stock: not a current offer anywhere (deals, prices, search, the app) until
         it's back. Its last price stays as history; no new price point."""
+        self.stock_version = getattr(self, "stock_version", 0) + 1     # remembered /top lists are stale now
         now = now or int(time.time())
         if self.product(p.key) is None:
             self.record_sold_out(p)
@@ -877,6 +878,7 @@ class DB:
     def record_sold_out(self, p: Product) -> None:
         """A product you can't buy now: keep its name and link (for a watch) but add no price,
         so it never shows as a current offer."""
+        self.stock_version = getattr(self, "stock_version", 0) + 1
         if self.product(p.key) is not None:
             return
         now = int(time.time())

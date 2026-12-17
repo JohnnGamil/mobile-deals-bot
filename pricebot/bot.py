@@ -139,6 +139,7 @@ class PriceBot:
         a.add_handler(InlineQueryHandler(self.on_inline))
         a.add_handler(MessageHandler(filters.TEXT & filters.Regex(URL_RE) & ~filters.COMMAND, self.on_link))
         a.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self.on_text))
+        a.add_handler(MessageHandler(filters.COMMAND & filters.ChatType.PRIVATE, self.on_unknown_command))
         jq = a.job_queue
         jq.run_repeating(self.heartbeat, 300, first=5, name="heartbeat")
         jq.run_daily(self.morning_digest, dtime(8, 0, tzinfo=ZoneInfo("Africa/Cairo")), name="morning")
@@ -652,6 +653,13 @@ class PriceBot:
             if s is None:
                 await u.message.reply_text(f"مش لاقي <b>{html.escape(p)}</b> في المتاجر دلوقتي 🤔", parse_mode=ParseMode.HTML)
                 return
+        if sides[0]["row"]["key"] == sides[1]["row"]["key"]:
+            r = sides[0]["row"]
+            await u.message.reply_text(
+                f"😄 الاتنين طلعوا نفس الحاجة: <b>{html.escape(short_title(r['title'], 80))}</b>\n"
+                f"أرخص سعر: <b>{egp(r['last_price'])}</b> في {STORE_LABELS.get(r['store'], r['store'])}\n"
+                "اكتب موديلين مختلفين، زي: <code>قارن S26 و A57</code>", parse_mode=ParseMode.HTML)
+            return
         lines = ["⚖️ <b>مقارنة</b>", ""]
         for icon, s in zip(("🅰️", "🅱️"), sides):
             r = s["row"]
@@ -811,7 +819,7 @@ class PriceBot:
             try:
                 sections = ["mobiles"] + ([None] if (u["scope"] or "all") == "all" else [])
                 for n, section in enumerate(sections):
-                    text, kb = self.top_message(None, section)
+                    text, kb = await asyncio.to_thread(self.top_message, None, section)
                     if kb:
                         await self.app.bot.send_message(u["chat_id"], ("🌙 ملخص النهارده\n\n" if n == 0 else "") + text,
                                                         parse_mode=ParseMode.HTML, reply_markup=kb,
@@ -843,6 +851,9 @@ class PriceBot:
         if not deals:
             if not self.scanner.last_run and not self.db.stats()["points"]:
                 return "⏳ البوت بيعمل أول لفة على المتاجر دلوقتي. جرب /top كمان شوية.", None
+            if brand:                                # "/top xyz": say what wasn't found, not "no phone deals"
+                return (f"مفيش عروض قوية لـ <b>{html.escape(brand)}</b> دلوقتي.\n"
+                        "جرب <code>/top</code> لكل العروض، أو <code>/top سامسونج</code> أو <code>/top لابتوب</code>"), None
             return f"مفيش عروض قوية في {what} دلوقتي. أول ما يظهر عرض هبعتلك 🔔", None
         lines = [f"🏆 <b>أحسن عروض {what} دلوقتي</b>" + (f" — {html.escape(brand)}" if brand else ""), ""]
         rows = []
@@ -885,7 +896,7 @@ class PriceBot:
             section = find_section(words) or "mobiles"
             if find_section(words) is None:
                 brand = normalize_brand(None, words) or words.lower()
-        text, kb = self.top_message(brand, section)
+        text, kb = await asyncio.to_thread(self.top_message, brand, section)   # never freezes the other chats
         await u.message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=kb,
                                    disable_web_page_preview=True)
 
@@ -1075,8 +1086,19 @@ class PriceBot:
             await u.message.reply_text("اكتب اسم الحاجة اللي عايز تعرف سعرها، زي: <code>ثلاجة توشيبا</code>",
                                        parse_mode=ParseMode.HTML)
             return
+        from .query import names_something, parse_budget, parse_monthly, small_talk, strip_question
+        talk = small_talk(query)
+        if talk == "help":
+            await u.message.reply_text(HELP, parse_mode=ParseMode.HTML,
+                                       reply_markup=Kb([[Btn("📋 كل الأوامر", callback_data="help:all")]]))
+            return
+        if talk:                                     # "اهلا" / "شكرا": not a product to search for
+            await u.message.reply_text(
+                ("أهلاً بيك 👋 " if talk == "hi" else "العفو 🙏 ")
+                + "اكتب اسم أي حاجة وأقولك أرخص سعر، زي: <code>A57</code> أو <code>ثلاجة توشيبا</code>\n"
+                "أو ميزانيتك: <code>موبايل تحت 15 الف</code>", parse_mode=ParseMode.HTML)
+            return
         user = self.db.ensure_user(u.effective_chat.id)
-        from .query import parse_budget, parse_monthly
         monthly, monthly_words = parse_monthly(query)
         if monthly:          # "موبايل قسطه 2000 في الشهر"
             await self.answer_monthly(u, user, monthly, monthly_words, query)
@@ -1111,9 +1133,27 @@ class PriceBot:
                     parse_mode=ParseMode.HTML)
                 return
             query = budget.words                     # not a section: search the words, filtered by price below
-        elif budget.any:
+        elif budget.any or re.search(r"(?:^|\s)(?:تحت|اقل من|أقل من|في حدود|حوالي|ميزانيتي|معايا|عندي)\s*-?[\d٠-٩]", query):
             await u.message.reply_text("قولي نوع الحاجة مع الميزانية، زي: <code>موبايل تحت 15000</code> أو "
                                        "<code>لابتوب من 20 لـ 30 ألف</code>", parse_mode=ParseMode.HTML)
+            return
+        if not budget.any:
+            query = strip_question(query)            # "بكام A57؟" -> "A57"
+        if not names_something(query):               # "بكام؟", "-1", "قسط 0": no product named
+            await u.message.reply_text(
+                ("اكتب الموبايل اللي عايز تقسطه، زي: <code>A57 تقسيط</code>، أو قسطك في الشهر: "
+                 "<code>موبايل قسطه 1500 في الشهر</code>") if inst_only else
+                "اكتب اسم الحاجة اللي عايز تعرف سعرها، زي: <code>A57</code> أو <code>ثلاجة توشيبا</code>",
+                parse_mode=ParseMode.HTML)
+            return
+        if re.fullmatch(r"(?:موبايل|موبايلات|تليفون|تلفون|هاتف|فون|mobile|phone|smart ?phone|لابتوب|لاب توب|laptop)s?",
+                        query, re.I):                # one word for a whole section: the cheapest is a cable
+            section = "لابتوب وكمبيوتر" if re.search(r"لاب|laptop", query, re.I) else "mobiles"
+            await u.message.reply_text(
+                f"قولي ميزانيتك وأرشحلك أقوى حاجة بيها، زي: <code>{html.escape(query)} تحت 15 الف</code>\n"
+                f"أو اكتب الموديل، زي: <code>{'A57' if section == 'mobiles' else 'لابتوب i7'}</code>",
+                parse_mode=ParseMode.HTML,
+                reply_markup=Kb([[Btn("🏆 أحسن العروض دلوقتي", callback_data=f"tp:{section}")]]))
             return
         rows = [r for r in self.db.search(query) if r["store"] in user["stores"].split(",")
                 and (budget.low is None or r["last_price"] >= budget.low)
@@ -1231,8 +1271,17 @@ class PriceBot:
         via = getattr(u.message, "via_bot", None)
         return via is not None and via.id == self.app.bot.id
 
+    async def on_unknown_command(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
+        """'/notacommand' (a typo, or an old command): say so instead of staying quiet."""
+        await u.message.reply_text("🤔 مش عارف الأمر ده. اكتب /help تشوف اللي أقدر أعمله، أو اكتب اسم أي حاجة "
+                                   "وأقولك سعرها.")
+
     async def on_text(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         if self._from_own_search(u):
+            return
+        if len(u.message.text or "") > 300:              # a pasted article, not a product name
+            await u.message.reply_text("📏 الرسالة طويلة أوي. اكتب اسم الحاجة بس، زي: <code>A57</code> أو "
+                                       "<code>ثلاجة توشيبا</code>", parse_mode=ParseMode.HTML)
             return
         m = re.match(r"\s*(?:قارن|قارنلي|compare)\s+(?:بين\s+)?(.+)", u.message.text or "", re.I)
         if m:
@@ -1253,7 +1302,7 @@ class PriceBot:
         r = side["row"]
         store = STORE_LABELS.get(r["store"], r["store"])
         text = offer_text(short_title(r["title"], 80), offered, r["last_price"], store, side["stores"],
-                          side["low30"], tax_unpaid=r["tax"] == "unpaid")
+                          side["low30"], tax_unpaid=r["tax"] == "unpaid", phone=r["category"] == "mobiles")
         kb = Kb([[Btn(f"🛒 افتح على {store}", url=r["url"])],
                  [Btn("📈 تاريخ السعر", callback_data=f"hist:{r['key']}")]])
         await u.message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=kb, disable_web_page_preview=True)
@@ -1352,6 +1401,9 @@ class PriceBot:
             self.db.remove_watch(chat, arg)
             await q.answer("اتشال ✅")
         elif action == "rmk":
+            if not arg.isdigit():
+                await q.answer()
+                return
             self.db.remove_keyword_id(chat, int(arg))
             await q.answer("اتشالت ✅")
         elif action == "mt":                       # a model watch told only at a deeper drop
@@ -1378,7 +1430,7 @@ class PriceBot:
         elif action == "tp":
             await q.answer()
             section = None if arg == "all" else ("mobiles" if arg == "mobiles" else find_section(arg))
-            text, kb = self.top_message(None, section)
+            text, kb = await asyncio.to_thread(self.top_message, None, section)
             await c.bot.send_message(chat, text, parse_mode=ParseMode.HTML, reply_markup=kb,
                                      disable_web_page_preview=True)
         elif action == "km":
@@ -1416,16 +1468,25 @@ class PriceBot:
             await q.edit_message_reply_markup(self.bank_kb(chat))
         elif action == "nt":
             self.db.ensure_user(chat)
+            if arg not in ("0", "1"):
+                await q.answer()
+                return
             self.db.set_user(chat, night=int(arg))
             await q.answer("تمام ✅")
             await q.edit_message_reply_markup(self.night_kb(chat))
         elif action == "sc":
             self.db.ensure_user(chat)
+            if arg not in ("all", "mobiles"):
+                await q.answer()
+                return
             self.db.set_user(chat, scope=arg)
             await q.answer("تمام ✅")
             await q.edit_message_reply_markup(self.scope_kb(chat))
         elif action == "dr":
             self.db.ensure_user(chat)
+            if not arg.isdigit() or not 1 <= int(arg) <= 90:
+                await q.answer()
+                return
             self.db.set_user(chat, min_drop=int(arg))
             await q.answer(f"تمام: {arg}% أو أكتر")
             await q.edit_message_reply_markup(self.drop_kb(chat))

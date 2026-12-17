@@ -645,8 +645,22 @@ class Scanner:
         return {"phones": [row(p, d) for p, d in self.top_deals(limit=30, section="mobiles")],
                 "all": [row(p, d) for p, d in self.top_deals(limit=60, section=None)]}
 
+    TOP_TTL = 10 * 60          # prices change once a crawl (every 30 minutes); stock changes reset it at once
+
     def top_deals(self, brand: str | None = None, limit: int = 10,
                   section: str | None = "mobiles") -> list[tuple[Product, DealInfo]]:
+        """Remembered for 10 minutes, or until something sells out: 'everything' analyzes ~40,000 products (15 s).
+        The app export after each crawl fills it, so /top usually answers at once."""
+        cache = self.__dict__.setdefault("_top_cache", {})
+        hit = cache.get((brand, section))
+        stock = getattr(self.db, "stock_version", 0)
+        if hit and time.time() - hit[0] < self.TOP_TTL and hit[1] >= limit and hit[3] == stock:
+            return hit[2][:limit]
+        result = self._top_deals(brand, max(limit, 60), section)
+        cache[(brand, section)] = (time.time(), max(limit, 60), result, stock)
+        return result[:limit]
+
+    def _top_deals(self, brand: str | None, limit: int, section: str | None) -> list[tuple[Product, DealInfo]]:
         out = []
         hours = 6 if section == "mobiles" else 30   # other sections are refreshed by rotation, less often
         for p in self._current_phones(brand, section, hours, only_possible_deals=section is None):

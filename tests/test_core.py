@@ -2163,6 +2163,24 @@ def test_arabic_name_under_english_titles():
     assert deal_text(p, d).split("\n")[1] == "↳ <i>كيبورد</i>"
 
 
+def test_small_talk_and_question_words():
+    from pricebot.query import small_talk, strip_question, names_something
+    assert [small_talk(x) for x in ("اهلا", "السلام عليكم", "شكرا يا باشا", "مساعدة", "A57", "اهلي")] == \
+        ["hi", "hi", "thanks", "help", None, None]
+    assert strip_question("بكام A57؟") == "A57" and strip_question("عايز اعرف سعر S26 لو سمحت") == "S26"
+    assert strip_question("بكام") == "" and strip_question("كاميرا كانون") == "كاميرا كانون"   # not inside words
+    assert [names_something(x) for x in ("A57", "ps5", "ثلاجة", "-1", "١٢٣", "x", "...")] == \
+        [True, True, True, False, False, False, False]
+
+
+def test_offer_far_from_online_is_another_product():
+    from pricebot.messages import offer_text
+    t = offer_text("زيت جير 75w-90", 5000, 290, "Jumia", 1, None, phone=False)
+    assert "منتج تاني" in t and "الرام" not in t
+    assert "الرام" not in offer_text("قلاية هوائية", 2100, 2000, "Jumia", 2, None, phone=False)
+    assert "الرام" in offer_text("Galaxy A57", 17500, 17000, "Raya", 5, None)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

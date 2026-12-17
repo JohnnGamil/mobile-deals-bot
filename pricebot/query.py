@@ -191,3 +191,40 @@ def parse_offer(text: str) -> tuple[float, str] | None:
     rest = _OFFER_FILLER.sub(" ", rest)
     words = re.sub(r"\s+", " ", rest).strip()
     return (v, words) if len(words) >= 2 else None
+
+
+# ---------- what people type that isn't a product ----------
+_HI = re.compile(r"^(?:ا?هلا|أهلا|اهلين|هاي|هالو|هلو|hi+|hello|hey|السلام عليكم(?: ورحمة الله(?: وبركاته)?)?|سلام(?: عليكم)?|"
+                 r"صباح الخير|صباح النور|مساء الخير|مساء النور|ازيك|إزيك|ازيكم|عامل ايه|يا بوت|بوت)"
+                 r"(?:\s+(?:يا\s*)?(?:بوت|باشا|معلم|برنس|صاحبي))?\s*[!.؟?😀-🙏]*$", re.I)
+_THANKS = re.compile(r"^(?:شكرا|شكراً|شكرًا|متشكر|متشكرين|تسلم|تسلم ايدك|ميرسي|ميرسى|thanks?|thank you|thx|ty|"
+                     r"حبيبي|جامد|حلو|تمام|اوك|أوك|ok|okay)(?:\s+(?:يا\s*)?(?:بوت|باشا|معلم|برنس|جدا|اوي|أوي|خالص))*"
+                     r"\s*[!.؟?😀-🙏❤️♥]*$", re.I)
+_HELP_WORDS = re.compile(r"^(?:help|مساعدة|مساعده|ساعدني|مش فاهم|بتعمل ايه|بتعمل إيه|انت مين|إنت مين|ازاي|إزاي|"
+                         r"اعمل ايه|أعمل إيه|الاوامر|الأوامر|اوامر|start)\s*[!.؟?]*$", re.I)
+_ASK = re.compile(r"(?:^|\s)(?:بكام|بكم|بكاام|كام|سعر|سعره|سعرها|اسعار|أسعار|السعر|الاسعار|الأسعار|عايز|عاوز|"
+                  r"محتاج|ابغى|أبغى|ابغي|نفسي في|هات|هاتلي|وريني|ورّيني|اعرف|أعرف|قولي|قوللي|لو سمحت|من فضلك|"
+                  r"please|price of|price|how much(?: is)?)(?=\s|$)", re.I)
+
+
+def small_talk(text: str) -> str | None:
+    """'اهلا' / 'شكرا' / 'مساعدة': 'hi', 'thanks' or 'help'; None when it may be a product."""
+    t = (text or "").strip()
+    for kind, rx in (("hi", _HI), ("thanks", _THANKS), ("help", _HELP_WORDS)):
+        if rx.match(t):
+            return kind
+    return None
+
+
+def strip_question(text: str) -> str:
+    """'بكام A57؟' -> 'A57', 'عايز سعر ثلاجة توشيبا' -> 'ثلاجة توشيبا'. Empty when nothing is left."""
+    t = re.sub(r"[؟?!]+", " ", text or "")
+    t = _ASK.sub(" ", " " + t + " ")
+    t = _ASK.sub(" ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def names_something(text: str) -> bool:
+    """A name has letters: 'A57', 'S26', 'ثلاجة' do; '-1', '١٢٣', '5000', '...' and 'x' don't."""
+    letters = re.findall(r"[^\W\d_]", text or "")
+    return len(letters) >= 2 or (len(letters) == 1 and bool(re.search(r"\d", text)))

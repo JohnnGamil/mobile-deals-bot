@@ -626,10 +626,15 @@ def drops_digest_text(drops: list[dict], limit: int = 6) -> str | None:
 
 
 def offer_text(title: str, offered: float, best: float, store: str, n_stores: int, low30: float | None,
-               tax_unpaid: bool = False) -> str:
+               tax_unpaid: bool = False, phone: bool = True) -> str:
     """'S26 بـ 45000 كويس؟': a price someone offered you, next to the cheapest price online."""
     d = offered - best
     pct = d / best * 100 if best else 0
+    if offered > best * 2.5 or offered < best * 0.25:   # a whole different thing ("زيت بـ 5000" found gear oil)
+        return "\n".join([f"🏷️ عارضين عليك: <b>{egp(offered)}</b>", "",
+                          f"🤔 أقرب حاجة لقيتها: {html.escape(title)} بـ <b>{egp(best)}</b> في {html.escape(store)}",
+                          "الفرق كبير أوي، فغالبًا ده منتج تاني. اكتب الاسم والموديل بالظبط، زي: "
+                          "<code>S26 Ultra 512 بـ 60000 كويس؟</code>"])
     if offered < best * 0.7:
         head = (f"⚠️ <b>أرخص من السوق بكتير</b> ({abs(pct):.0f}% تحت أرخص سعر أونلاين)\n"
                 "اتأكد قبل ما تدفع: مش مستعمل ولا متجدد؟ نسخة رسمية بضمان؟ الرام والمساحة نفس اللي فاكره؟ الضريبة مدفوعة؟")
@@ -643,7 +648,7 @@ def offer_text(title: str, offered: float, best: float, store: str, n_stores: in
         head = f"🟡 <b>مقبول</b>، بس أغلى من أونلاين بـ {egp(d)} ({pct:.0f}%)"
     else:
         head = f"🔴 <b>غالي</b>: أغلى من أونلاين بـ {egp(d)} ({pct:.0f}%)"
-    lines = [f"🏷️ عارضين عليك: <b>{egp(offered)}</b>", f"📱 {html.escape(title)}", "", head, "",
+    lines = [f"🏷️ عارضين عليك: <b>{egp(offered)}</b>", f"{'📱' if phone else '📦'} {html.escape(title)}", "", head, "",
              f"💰 أرخص سعر أونلاين: <b>{egp(best)}</b> في {html.escape(store)} (من {stores_word(n_stores)})"]
     if low30 and low30 < best - 1:
         lines.append(f"📉 أقل سعر في آخر 30 يوم: {egp(low30)}")
@@ -651,7 +656,8 @@ def offer_text(title: str, offered: float, best: float, store: str, n_stores: in
         lines.append("🧾 أرخص سعر أونلاين ده لنسخة مش مدفوعة الضريبة، فقارنه بحذر")
     if d > 0 and pct > 3:
         lines.append(f"💬 قول للبياع إن {html.escape(store)} بيبيعه بـ {egp(best)}، يمكن ينزل")
-    lines.append("ℹ️ اتأكد إن الرام والمساحة نفس اللي بتقارن بيه")
+    if phone:
+        lines.append("ℹ️ اتأكد إن الرام والمساحة نفس اللي بتقارن بيه")
     return "\n".join(lines)
 
 
