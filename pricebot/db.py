@@ -111,6 +111,8 @@ class DB:
         from .catalog import normalize_text
         for r in self.con.execute("SELECT key, title FROM products WHERE norm IS NULL").fetchall():
             self.con.execute("UPDATE products SET norm=? WHERE key=?", (normalize_text(r["title"]), r["key"]))
+        if "prio" not in {r["name"] for r in self.con.execute("PRAGMA table_info(outbox)")}:
+            self.con.execute("ALTER TABLE outbox ADD COLUMN prio REAL DEFAULT 0")
         kcols = {r["name"] for r in self.con.execute("PRAGMA table_info(keywords)")}
         if "target" not in kcols:
             self.con.execute("ALTER TABLE keywords ADD COLUMN target REAL")
@@ -261,13 +263,20 @@ class DB:
     OUTBOX_CAP = 20            # waiting alerts per chat; more than that in one crawl is noise
     OUTBOX_MAX_AGE = 6 * 3600  # a price from 6 hours ago is not news
 
+    PRIO_ASKED = 1000          # a price the user is watching: before any deal they didn't ask about
+
     def outbox_add(self, chat_id, text: str, kb: str | None = None, photo: str | None = None,
-                   now: int | None = None) -> bool:
+                   now: int | None = None, prio: float = 0) -> bool:
+        """Queue an alert. When the chat's queue is full, a stronger alert pushes out the weakest one."""
         n = self.con.execute("SELECT COUNT(*) FROM outbox WHERE chat_id=?", (str(chat_id),)).fetchone()[0]
         if n >= self.OUTBOX_CAP:
-            return False
-        self.con.execute("INSERT INTO outbox(chat_id, text, kb, photo, created) VALUES(?,?,?,?,?)",
-                         (str(chat_id), text, kb, photo, now or int(time.time())))
+            weakest = self.con.execute("SELECT id, prio FROM outbox WHERE chat_id=? ORDER BY prio, id DESC LIMIT 1",
+                                       (str(chat_id),)).fetchone()
+            if weakest["prio"] >= prio:
+                return False
+            self.con.execute("DELETE FROM outbox WHERE id=?", (weakest["id"],))
+        self.con.execute("INSERT INTO outbox(chat_id, text, kb, photo, created, prio) VALUES(?,?,?,?,?,?)",
+                         (str(chat_id), text, kb, photo, now or int(time.time()), prio))
         self.con.commit()
         return True
 
@@ -277,8 +286,9 @@ class DB:
         return [r[0] for r in self.con.execute("SELECT DISTINCT chat_id FROM outbox ORDER BY chat_id")]
 
     def outbox_pop(self, chat_id) -> sqlite3.Row | None:
-        """The oldest waiting alert for this chat, taken out (sent at most once, even if sending fails)."""
-        row = self.con.execute("SELECT * FROM outbox WHERE chat_id=? ORDER BY id LIMIT 1", (str(chat_id),)).fetchone()
+        """The strongest waiting alert for this chat (the oldest of equals), taken out (sent at most once)."""
+        row = self.con.execute("SELECT * FROM outbox WHERE chat_id=? ORDER BY prio DESC, id LIMIT 1",
+                               (str(chat_id),)).fetchone()
         if row is not None:
             self.con.execute("DELETE FROM outbox WHERE id=?", (row["id"],))
             self.con.commit()

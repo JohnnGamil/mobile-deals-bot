@@ -94,19 +94,20 @@ class PriceBot:
         row = self.db.con.execute("SELECT key, model_key FROM products WHERE key=?", (p.key,)).fetchone()
         verdict = self.db.price_verdict(self.db.model_keys(row), p.price) if row else None
         text = deal_text(p, d, reason, verdict)
-        await self.deliver(chat_id, text, self.deal_keyboard(p), photo=p.image if len(text) <= 1000 else None)
+        await self.deliver(chat_id, text, self.deal_keyboard(p), photo=p.image if len(text) <= 1000 else None,
+                           prio=Scanner.saving_pct(p, d))               # the biggest saving goes out first
 
     # ---------- alerts go out one at a time: a minute or two apart, never ten at once ----------
     PACE = (60, 120)          # seconds between two alerts to the same chat (random, so it feels natural)
 
     async def deliver(self, chat_id, text: str, kb: Kb | None = None, photo: str | None = None,
-                      paced: bool = True) -> None:
+                      paced: bool = True, prio: float = 0) -> None:
         """An alert nobody asked for right now. Kept in the outbox (it survives a restart) and sent when this
         chat's turn comes; paced=False sends at once (an answer to something the user just did)."""
         if not paced:
             await self._send_now(chat_id, text, kb, photo)
             return
-        if not self.db.outbox_add(chat_id, text, kb.to_json() if kb else None, photo):
+        if not self.db.outbox_add(chat_id, text, kb.to_json() if kb else None, photo, prio=prio):
             log.info("outbox full for %s: alert dropped", chat_id)
         await self.drain_outbox()
 
@@ -534,7 +535,7 @@ class PriceBot:
                 mine = [c for c in self.scanner.new_codes if c["store"] in u["stores"].split(",")]
                 if mine:
                     try:
-                        await self.deliver(u["chat_id"], codes_text(mine, "🆕🎟️ <b>كود خصم جديد ظهر!</b>"))
+                        await self.deliver(u["chat_id"], codes_text(mine, "🆕🎟️ <b>كود خصم جديد ظهر!</b>"), prio=50)
                     except Exception:
                         log.exception("code alert failed")
         await self.scanner.send_coupon_digests(lambda *a: self.send_coupons(*a, paced=True))
@@ -558,7 +559,7 @@ class PriceBot:
                          [Btn("🎯 تابع سعره", callback_data=f"tw:{r['key']}"),
                           Btn("📈 الأسعار", callback_data=f"hist:{r['key']}")]])
                 try:
-                    await self.deliver(u["chat_id"], text, kb)
+                    await self.deliver(u["chat_id"], text, kb, prio=40)
                     sent += 1
                 except Exception:
                     log.exception("launch alert failed for %s", u["chat_id"])
@@ -889,7 +890,7 @@ class PriceBot:
         text = coupon_digest_text(STORE_LABELS.get(store, store), coupon, phones, self.cfg.favorite_brands)
         rows = [[Btn(f"{n}. 🛒 {short_title(p.title, 30)}", url=self.stores[store].affiliate_url(p))]
                 for n, p in enumerate(phones[:5], 1)]
-        await self.deliver(chat_id, text, Kb(rows), paced=paced)
+        await self.deliver(chat_id, text, Kb(rows), paced=paced, prio=30)
 
     def top_message(self, brand: str | None, section: str | None = "mobiles") -> tuple[str, Kb | None]:
         deals = self.scanner.top_deals(brand, limit=10, section=section)
@@ -1112,7 +1113,7 @@ class PriceBot:
         kb = Kb([[Btn(f"🛒 افتح على {store}", url=row["url"])],
                  [Btn("📈 تاريخ السعر", callback_data=f"hist:{row['key']}"),
                   Btn("🔕 بطّل تتابعه", callback_data=f"rmm:{mid}")]])
-        await self.deliver(chat_id, "\n".join(lines), kb)
+        await self.deliver(chat_id, "\n".join(lines), kb, prio=self.db.PRIO_ASKED)
 
     async def send_monthly_alert(self, chat_id, k, monthly: float, row, months: int) -> None:
         store = STORE_LABELS.get(row["store"], row["store"])
@@ -1122,7 +1123,7 @@ class PriceBot:
                  f" = {egp(row['last_price'])} (نفس الكاش) في {store}"]
         kb = Kb([[Btn(f"🛒 افتح على {store}", url=row["url"])],
                  [Btn("📈 تاريخ السعر", callback_data=f"hist:{row['key']}")]])
-        await self.deliver(chat_id, "\n".join(lines), kb)
+        await self.deliver(chat_id, "\n".join(lines), kb, prio=self.db.PRIO_ASKED)
 
     async def answer_price(self, u: Update, query: str) -> None:
         query = query.strip()
@@ -1408,12 +1409,12 @@ class PriceBot:
             lines.append(verdict)
         kb = Kb([[Btn(f"🛒 افتح على {store}", url=row["url"])],
                  [Btn("📈 تاريخ السعر", callback_data=f"hist:{row['key']}")]])
-        await self.deliver(chat_id, "\n".join(lines), kb)
+        await self.deliver(chat_id, "\n".join(lines), kb, prio=self.db.PRIO_ASKED)
 
     async def send_keyword_alert(self, chat_id, k, rows, previous) -> None:
         text = keyword_alert_text(k["keyword"], rows, previous, k["target"])
         kb = Kb([[Btn(f"🛒 افتح على {STORE_LABELS.get(rows[0]['store'], rows[0]['store'])}", url=rows[0]["url"])]])
-        await self.deliver(chat_id, text, kb)
+        await self.deliver(chat_id, text, kb, prio=self.db.PRIO_ASKED)
 
     def scope_kb(self, chat: int) -> Kb:
         cur = self.db.ensure_user(chat)["scope"] or "all"

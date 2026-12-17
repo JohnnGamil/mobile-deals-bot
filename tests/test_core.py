@@ -2257,6 +2257,20 @@ def test_alerts_are_paced_one_at_a_time():
     asyncio.run(run())
 
 
+def test_strongest_alert_goes_first():
+    db = DB(":memory:")
+    db.outbox_add(1, "drop 5%", prio=5)
+    db.outbox_add(1, "drop 40%", prio=40)
+    db.outbox_add(1, "your watch", prio=db.PRIO_ASKED)
+    db.outbox_add(1, "drop 40% later", prio=40)
+    assert [db.outbox_pop(1)["text"] for _ in range(4)] == ["your watch", "drop 40%", "drop 40% later", "drop 5%"]
+    for n in range(db.OUTBOX_CAP):
+        db.outbox_add(2, f"weak {n}", prio=3)
+    assert db.outbox_add(2, "strong", prio=35)                  # a full queue drops its weakest for a stronger one
+    assert not db.outbox_add(2, "weaker still", prio=1)
+    assert db.outbox_count(2) == db.OUTBOX_CAP and db.outbox_pop(2)["text"] == "strong"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
