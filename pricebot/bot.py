@@ -26,7 +26,7 @@ from .db import ALL_STORES, DB
 from .deals import DAY, DealInfo
 from .catalog import short_title, SECTION_NAMES, find_section, normalize_brand
 from .words import count
-from .messages import (offer_text, stores_word, seen_ago, trending_text, weekly_market_text, fake_text, ranking_text, installment_digest_text, market_text, monthly_text, installment_map_text, HELP, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text,
+from .messages import (offer_text, stores_word, seen_ago, trending_text, weekly_market_text, fake_text, ranking_text, installment_digest_text, market_text, monthly_text, installment_map_text, HELP, HELP_ALL, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text,
                        keyword_alert_text, price_text, budget_text)
 from .scanner import Scanner
 from .stores.couponsites import CouponSites
@@ -156,7 +156,8 @@ class PriceBot:
             mid, _, pct = arg[2:].partition("_")
             await self.watch_model(u.effective_chat.id, mid, int(pct) if pct in ("5", "10", "15") else None)
             return
-        await u.message.reply_text(HELP, parse_mode=ParseMode.HTML)
+        await u.message.reply_text(HELP, parse_mode=ParseMode.HTML,
+                                   reply_markup=Kb([[Btn("📋 كل الأوامر", callback_data="help:all")]]))
         await self.scanner.send_coupon_digests(self.send_coupons, users=[user])
 
     async def _track(self, u: Update, url: str, target: float | None) -> None:
@@ -1337,7 +1338,10 @@ class PriceBot:
         q = u.callback_query
         chat = q.message.chat.id
         action, _, arg = q.data.partition(":")
-        if action == "tw":
+        if action == "help":
+            await q.answer()
+            await c.bot.send_message(chat, HELP_ALL, parse_mode=ParseMode.HTML)
+        elif action == "tw":
             self.db.ensure_user(chat)
             self.db.add_watch(chat, arg, None)
             await q.answer("✅ هبعتلك لما سعره ينزل")

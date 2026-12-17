@@ -2135,6 +2135,14 @@ def test_egyptian_counting():
     assert [ago(s) for s in (30, 120, 540, 7200, 36000, 172800)] == ["دقيقة", "دقيقتين", "9 دقايق", "ساعتين", "10 ساعات", "يومين"]
 
 
+def test_help_is_short():
+    from pricebot.messages import HELP, HELP_ALL
+    from pricebot.stores import STORE_LABELS
+    assert len(HELP.split("\n")) <= 12 and "/watch" in HELP and "كويس؟" in HELP
+    assert f"{len(STORE_LABELS)} متجر" in HELP                 # the count stays true when a store is added
+    assert "/taqseet" in HELP_ALL and "XPRS" in HELP_ALL
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
