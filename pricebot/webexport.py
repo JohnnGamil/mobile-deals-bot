@@ -257,6 +257,25 @@ def todays_drops(models: list[dict]) -> list[dict]:
     return sorted(out, key=lambda x: -x["pct"])
 
 
+def upgrade_pairs(models: list[dict], margin: float = 0.03) -> list[dict]:
+    """Phones whose newer generation (same storage) costs at most `margin` more than the older one, or less:
+    buying the old one is money for nothing. Cheapest newer-vs-older first."""
+    from .verify import next_model
+    by_key = {m["k"]: m for m in models}
+    out = []
+    for m in models:
+        nk = next_model(m["k"])
+        n = by_key.get(nk) if nk else None
+        if not n:
+            continue
+        old, new = m["o"][0], n["o"][0]
+        d = new["p"] - old["p"]
+        if d <= old["p"] * margin and new["p"] >= old["p"] * 0.6:    # far cheaper is another class of phone
+            out.append({"old": m["t"], "new": n["t"], "op": old["p"], "np": new["p"], "s": new["s"], "u": new["u"],
+                        "d": d})
+    return sorted(out, key=lambda x: x["d"] / x["op"])
+
+
 _SUFFIX_WORD = r"(?=plus|pro|lite|max|ultra)"
 _NAME_TOKENS = re.compile(rf"[a-z]\d+[a-z]{_SUFFIX_WORD}|\d+[a-z]{_SUFFIX_WORD}|"      # x7e+plus, 16s+pro
                           r"promax|proplus|pro|plus|max|ultra|lite|fe|mini|edge|note|play|go|slim|spark|camon|pova|pop|"

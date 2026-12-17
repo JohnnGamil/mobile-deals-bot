@@ -2020,6 +2020,22 @@ def test_model_watch_target():
     assert asyncio.run(sc.scan_model_watches()) == 1                                             # every new low again
 
 
+def test_upgrade_pairs():
+    from pricebot.webexport import upgrade_pairs
+    from pricebot.messages import upgrade_text
+    o = lambda p: [{"s": "jumia", "p": p, "u": "https://x/" + str(p)}]
+    ms = [{"k": "samsung|s25fe|256", "t": "Galaxy S25 FE 256GB", "o": o(39000)},
+          {"k": "samsung|s26fe|256", "t": "Galaxy S26 FE 256GB", "o": o(38999)},
+          {"k": "samsung|a17|128", "t": "Galaxy A17 128GB", "o": o(10000)},
+          {"k": "samsung|a18|128", "t": "Galaxy A18 128GB", "o": o(13000)},          # 30% more: not listed
+          {"k": "honor|x6e|128", "t": "Honor X6e", "o": o(10000)},
+          {"k": "honor|x7e|128", "t": "Honor X7e", "o": o(9000)}]                   # a tier, not a year
+    ps = upgrade_pairs(ms)
+    assert [(p["old"], p["new"]) for p in ps] == [("Galaxy S25 FE 256GB", "Galaxy S26 FE 256GB")]
+    assert "S26 FE" in upgrade_text(ps) and "أرخص بـ 1" in upgrade_text(ps)
+    assert "مفيش" in upgrade_text([])
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

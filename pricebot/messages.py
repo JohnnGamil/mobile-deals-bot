@@ -551,6 +551,21 @@ HELP = """أهلاً بيك في بوت العروض 🛒
 🌙 كل يوم الساعة 8 بالليل: ملخص أحسن العروض."""
 
 
+def upgrade_text(pairs: list[dict], limit: int = 10) -> str:
+    """⏭ "don't buy the old one": the newer phone for the same money."""
+    if not pairs:
+        return "⏭ دلوقتي مفيش موبايل الجيل الجديد منه بنفس سعر القديم. هبص تاني بعدين."
+    lines = ["⏭ <b>متشتريش القديم!</b> الجيل الجديد بنفس السعر أو أرخص أو بفرق صغير:", ""]
+    for x in pairs[:limit]:
+        store = STORE_LABELS.get(x["s"], x["s"])
+        how = (f"أرخص بـ {-x['d']:,.0f}" if x["d"] < 0 else "بنفس السعر" if x["d"] == 0
+               else f"بـ {x['d']:,.0f} زيادة بس")
+        lines.append(f"• بدل {html.escape(short_title(x['old'], 40))} ({x['op']:,.0f})\n"
+                     f"  ← <a href=\"{html.escape(x['u'], quote=True)}\">{html.escape(short_title(x['new'], 40))}</a> "
+                     f"{x['np']:,.0f} في {html.escape(store)} <i>({how})</i>")
+    return "\n".join(lines)
+
+
 def drops_digest_text(drops: list[dict], limit: int = 6) -> str | None:
     """📉 the day's real price cuts, for the evening message."""
     if not drops:

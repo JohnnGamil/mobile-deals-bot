@@ -110,6 +110,7 @@ class PriceBot:
         a.add_handler(CommandHandler("top", self.cmd_top))
         a.add_handler(CommandHandler("week", self.cmd_week))
         a.add_handler(CommandHandler("drops", self.cmd_drops))
+        a.add_handler(CommandHandler("upgrade", self.cmd_upgrade))
         a.add_handler(CommandHandler("new", self.cmd_new))
         a.add_handler(CommandHandler("night", self.cmd_night))
         a.add_handler(CommandHandler("bank", self.cmd_bank))
@@ -239,6 +240,7 @@ class PriceBot:
             BotCommand("top", "أحسن العروض دلوقتي (اكتب بعدها قسم: لابتوب، تلفزيونات...)"),
             BotCommand("price", "اعرف سعر أي حاجة (أو اكتب اسمها على طول)"),
             BotCommand("drops", "موبايلات سعرها نزل النهارده بجد (نفس المتجر عن امبارح)"),
+            BotCommand("upgrade", "الجيل الجديد بنفس سعر القديم: متشتريش القديم"),
             BotCommand("week", "ملخص الأسبوع: أكبر تخفيضات حقيقية واللي غلي"),
             BotCommand("new", "موبايلات جديدة نزلت السوق"),
             BotCommand("night", "التنبيهات بالليل: تستنى للصبح ولا فورًا"),
@@ -777,6 +779,15 @@ class PriceBot:
         await u.effective_message.reply_text(
             text or "📉 لسه مفيش موبايل سعره نزل النهارده في المتجر الأرخص (2% أو أكتر). جرب كمان شوية.",
             parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+
+    async def cmd_upgrade(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
+        """/upgrade: phones whose newer generation costs the same or less: don't buy the old one."""
+        import asyncio
+        from . import webexport
+        from .messages import upgrade_text
+        data = await asyncio.to_thread(webexport.build, self.db)
+        await u.effective_message.reply_text(upgrade_text(webexport.upgrade_pairs(data["models"])),
+                                             parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
     async def cmd_week(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         await self.weekly_report(force_chat=u.effective_chat.id)
