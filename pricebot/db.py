@@ -10,7 +10,7 @@ import time
 from .stores import Product
 
 ALL_STORES = "amazon,jumia,noon,btech,dream2000,vodafone,alsheikh,mobilaty,twob,orange,raya,tradeline,kimo"
-KEYS_VERSION = "18"
+KEYS_VERSION = "19"
 KEEP_DAYS = 120    # price history kept
 GONE_DAYS = 21     # a non-phone product not seen this long is gone from the store (full rotation takes ~3 days)   # bump when brand / section / model-key rules change: stored products get recomputed
 
@@ -138,7 +138,8 @@ class DB:
 
     def _rekey(self) -> None:
         """Recompute brand, section and model key of stored products after the matching rules improved."""
-        from .catalog import is_accessory_title, looks_like_brand_phone, normalize_brand, normalize_text, section_for
+        from .catalog import (is_accessory_title, is_tablet_title, looks_like_brand_phone, normalize_brand,
+                              normalize_text, section_for)
         from .verify import product_key
         rows = self.con.execute("SELECT key, title, brand, category, last_price FROM products").fetchall()
         for r in rows:
@@ -149,12 +150,17 @@ class DB:
                 r = {**dict(r), "title": title}
             brand = normalize_brand(r["brand"], r["title"])
             cat = r["category"]
-            if cat == "mobiles" and is_accessory_title(r["title"]):
+            if cat == "mobiles" and is_tablet_title(r["title"]):
+                cat = "تابلت"
+            elif cat == "mobiles" and is_accessory_title(r["title"]):
                 cat = section_for(r["title"], None) or "أخرى"
-            elif cat != "mobiles" and looks_like_brand_phone(brand, r["title"], r["last_price"] or 0):
+            elif cat != "mobiles" and not is_tablet_title(r["title"]) and looks_like_brand_phone(brand, r["title"],
+                                                                                              r["last_price"] or 0):
                 cat = "mobiles"
             elif cat != "mobiles":
-                cat = section_for(r["title"], None if cat == "أخرى" else cat) or "أخرى"
+                # the title's own words decide; else the section it already has (it came from the store's category
+                # page, which isn't stored: passing our label as the store's category lost 5,000 sections per rekey)
+                cat = section_for(r["title"], None) or cat or "أخرى"
             self.con.execute("UPDATE products SET brand=?, category=?, model_key=? WHERE key=?",
                              (brand, cat, product_key(brand, r["title"], cat), r["key"]))
 
@@ -165,10 +171,12 @@ class DB:
         now = now or int(time.time())
         p.title = html.unescape(p.title or "").strip()   # some stores send '&quot;' in titles
         p.brand = normalize_brand(p.brand, p.title)
-        from .catalog import is_accessory_title
+        from .catalog import is_accessory_title, is_tablet_title
         if p.category == "mobiles" and is_accessory_title(p.title):
             p.category = None                     # filed with phones, but it's a microphone / charger / case
-        if p.category != "mobiles" and looks_like_brand_phone(p.brand, p.title, p.price):
+        if p.category == "mobiles" and is_tablet_title(p.title):
+            p.category = "تابلت"                 # "Galaxy Tab S10 FE" is not the phone "S10 FE"
+        elif p.category != "mobiles" and not is_tablet_title(p.title) and looks_like_brand_phone(p.brand, p.title, p.price):
             p.category = "mobiles"
         if p.category != "mobiles":
             p.category = section_for(p.title, p.category) or "أخرى"

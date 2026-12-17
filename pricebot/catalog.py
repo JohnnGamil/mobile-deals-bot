@@ -388,3 +388,13 @@ def short_title(title: str, limit: int = 80) -> str:
         return t
     cut = t[:limit].rsplit(" ", 1)[0].rstrip(" -–|/،,")
     return (cut if len(cut) >= limit * 0.6 else t[:limit]) + "…"
+
+
+_TABLET = re.compile(r"(?<![a-z])(tab|ipad|matepad|tablet|pad)(?![a-z])|(?<![\u0600-\u06ff])(تاب|تابلت|ايباد|آيباد|"
+                     r"باد|ماتباد)(?![\u0600-\u06ff])|ميت ?باد|جهاز لوحي|اللوحي", re.I)
+
+
+def is_tablet_title(title: str) -> bool:
+    """"Galaxy Tab S10 FE", "ريدمي باد 2", "شاومي اللوحي": a tablet, even when the store files it with phones."""
+    head = re.split(r"متوافق|compatible|يناسب|for ", title or "", maxsplit=1, flags=re.I)[0][:45]
+    return bool(_TABLET.search(head))           # the product's own name, not "works with a tablet"

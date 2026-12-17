@@ -1942,6 +1942,20 @@ def test_clean_model_names():
     assert n("sary|s101|32", []) is None                                   # unknown brand: the store's title
 
 
+def test_tablets_filed_with_phones():
+    from pricebot.catalog import is_tablet_title
+    assert is_tablet_title("جهاز لوحي سامسونج جالاكسي تاب S10 FE بلس، أندرويد 5G")
+    assert is_tablet_title("شاومي ريدمي باد 2 واي فاي فقط") and is_tablet_title("Lenovo Tab One 4G - 4GB RAM - 128GB")
+    assert not is_tablet_title("هارد ديسك خارجي من هيك فيجن 512 جيجابايت متوافق مع لابتوب وجهاز لوحي")
+    assert not is_tablet_title("Samsung Galaxy S26 FE 256GB") and not is_tablet_title("لابتوب لينوفو")
+    db = DB(":memory:")
+    db.record(_prod("amazon", "t1", "سامسونج جالاكسي تاب S10 FE 5G 128GB", 40642, category="mobiles"))
+    row = db.product("amazon:t1")
+    assert row["category"] == "تابلت" and not (row["model_key"] or "").startswith("samsung|s10fe")
+    db.record(_prod("amazon", "t2", "Samsung Galaxy Tab S10 FE 5G 128GB", 40642, category="تابلت"))
+    assert db.product("amazon:t2")["category"] == "تابلت"                    # never pulled back to phones
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
