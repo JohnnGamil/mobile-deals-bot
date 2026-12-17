@@ -109,6 +109,8 @@ class DB:
                 self.con.execute(f"ALTER TABLE products ADD COLUMN {col} {typ}")
         self.con.execute("CREATE INDEX IF NOT EXISTS idx_products_model ON products(model_key)")
         self.con.execute("CREATE INDEX IF NOT EXISTS idx_products_seen ON products(last_seen)")
+        # search reads only this (date, name) index, not the wide rows with their peer lists
+        self.con.execute("CREATE INDEX IF NOT EXISTS idx_products_seen_norm ON products(last_seen, norm)")
         from .catalog import normalize_text
         for r in self.con.execute("SELECT key, title FROM products WHERE norm IS NULL").fetchall():
             self.con.execute("UPDATE products SET norm=? WHERE key=?", (normalize_text(r["title"]), r["key"]))
@@ -325,13 +327,18 @@ class DB:
         # narrow down in SQL with the most specific word, then check every word in Python
         anchor = max(terms, key=lambda g: max(len(x) for x in g))
         likes = " OR ".join("norm LIKE ?" for _ in anchor)
-        rows = self.con.execute(
-            f"SELECT * FROM products WHERE last_seen>=? AND ({likes})",
-            [int(time.time()) - max_age, *[f"%{a}%" for a in anchor]]).fetchall()
-        out = same_model_only([r for r in rows if matches(r["title"], terms)], query)
+        ids = [r[0] for r in self.con.execute(
+            f"SELECT rowid FROM products INDEXED BY idx_products_seen_norm WHERE last_seen>=? AND ({likes})",
+            [int(time.time()) - max_age, *[f"%{a}%" for a in anchor]])]
+        rows = []
+        for i in range(0, len(ids), 500):              # then the whole rows, for the matches only
+            chunk = ids[i:i + 500]
+            rows += self.con.execute(f"SELECT * FROM products WHERE rowid IN ({','.join('?' * len(chunk))})",
+                                     chunk).fetchall()
+        out = same_model_only([r for r in rows if matches(r["title"], terms, r["norm"])], query)
         # unless parts are what was asked for, a fridge shelf is not "the cheapest fridge"
         if not is_part(query):
-            whole = [r for r in out if not is_part(r["title"])]
+            whole = [r for r in out if not is_part(r["title"], r["norm"])]
             out = whole or out
         # "كيبورد": keyboards, not a cleaning kit "for laptop - headphones - keyboard" (when there are keyboards)
         from .arname import is_main_item
@@ -339,7 +346,7 @@ class DB:
             main = [r for r in out if is_main_item(r["title"], query)]
             if len(main) >= 3:
                 out = main
-        out.sort(key=lambda r: r["last_price"])
+        out.sort(key=lambda r: (r["last_price"], r["key"]))     # ties in a fixed order
         if len(out) >= 6:   # and nothing at a sixth of the typical price is the same kind of product
             mid = out[len(out) // 2]["last_price"]
             out = [r for r in out if r["last_price"] >= mid * 0.15]

@@ -344,8 +344,9 @@ def _has(t: str, alt: str) -> bool:
     return alt in t
 
 
-def matches(title: str, terms: list[set[str]]) -> bool:
-    t = normalize_text(title)
+def matches(title: str, terms: list[set[str]], norm: str | None = None) -> bool:
+    """norm: the title already normalized (the products table keeps it), to skip doing it again."""
+    t = norm if norm is not None else normalize_text(title)
     return all(any(_has(t, alt) for alt in group) for group in terms)
 
 
@@ -356,8 +357,8 @@ PARTS = re.compile(r"^\W*(?:[a-z]+\s+){0,2}(?:طقم\s+)?(رف|رفوف|طقم �
                    re.I)
 
 
-def is_part(title: str) -> bool:
-    return PARTS.search(normalize_text(title)) is not None
+def is_part(title: str, norm: str | None = None) -> bool:
+    return PARTS.search(norm if norm is not None else normalize_text(title)) is not None
 
 
 PHONE_BRANDS = {"samsung", "apple", "xiaomi", "oppo", "realme", "vivo", "honor", "huawei", "infinix", "tecno",
