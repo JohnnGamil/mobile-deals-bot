@@ -1548,6 +1548,9 @@ class PriceBot:
         from telegram.error import Conflict, NetworkError, TimedOut
         from . import handoff
         app = self.app
+        from .watchdog import Watchdog, keep_beating
+        self._dog = Watchdog().start()                  # a frozen bot restarts itself (see watchdog.py)
+        self._beats = asyncio.create_task(keep_beating(self._dog))
         await app.initialize()
         if app.post_init:
             await app.post_init(app)

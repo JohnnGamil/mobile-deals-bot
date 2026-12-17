@@ -2340,6 +2340,38 @@ def test_db_copy_never_hangs():
     assert "to_thread(sync.snapshot" in inspect.getsource(PriceBot.sync_job)
 
 
+def test_watchdog_restarts_a_frozen_bot():
+    import asyncio, time as _t
+    from pricebot.watchdog import Watchdog, keep_beating
+    fired = []
+    dog = Watchdog(limit=1.0, check=0.1, on_freeze=lambda: fired.append(1)).start()
+
+    async def healthy_then_frozen():
+        beats = asyncio.create_task(keep_beating(dog, every=0.1))
+        await asyncio.sleep(2.0)                    # beating: nothing happens
+        assert not fired
+        _t.sleep(2.0)                               # the loop stands still, like the blocked database copy
+        beats.cancel()
+    asyncio.run(healthy_then_frozen())
+    assert fired == [1] and dog.fired
+    dog2 = Watchdog(limit=1.0, check=0.1, on_freeze=lambda: fired.append(2))
+    dog2.last -= 50                                 # the laptop slept 50 s: the checker sees a big gap first
+    dog2._watch_once = None
+    import threading
+    th = threading.Thread(target=dog2._watch, daemon=True)
+    prev = _t.monotonic
+    jump = [0.0]
+    import pricebot.watchdog as w
+    w.time.monotonic = lambda: prev() + jump[0]
+    try:
+        th.start(); _t.sleep(0.05); jump[0] = 60   # wake up: the clock jumped
+        _t.sleep(0.5)
+        assert 2 not in fired                       # a sleeping laptop is not a frozen bot
+    finally:
+        w.time.monotonic = prev
+        dog2.stop()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
