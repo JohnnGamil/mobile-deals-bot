@@ -306,7 +306,7 @@ def test_other_products_alert_rules():
         db.record(p)
         await sc.handle(p, analyze(db, p), db.users(), {}, True)
     asyncio.run(run2())
-    assert len(sent) == 1 and "ثلاجات" in sent[0][1]
+    assert len(sent) == 1 and "ثلاجات" not in sent[0][1]          # no category in the headline
     db.set_user(1, scope="mobiles")
     db.con.execute("DELETE FROM alerts")
 
@@ -2299,6 +2299,19 @@ def test_arabic_names_checked_by_hand():
             assert a(title) == want, (title, a(title))
     assert section_for("KIMBO AROMA INTENSO 250 GM - Bag, g Pack of 1") != "ملابس وأحذية"
     assert section_for("Mark Ryden Black Travel Duffel Bag for Men 30L") == "ملابس وأحذية"
+
+
+def test_alert_headline_is_plain():
+    db = DB(":memory:")
+    sc = Scanner(Config(), db, {}, None)
+    p = _prod("jumia", "k1", "KIMBO AROMA INTENSO 250 GM - Bag", 626, category="ملابس وأحذية")
+    db.record(p)
+    d = analyze(db, p)
+    d.others, d.vs_others, d.others_from_listing = [("noon", 1090, None)], 43, False
+    r = sc.reason_other(p, d, 10)
+    assert r == "🏷️ أرخص من باقي المتاجر" and "ملابس" not in r and "%" not in r
+    text = deal_text(p, d, r)
+    assert "أقرب سعر ليه: Noon" in text and text.count("أرخص") == 1      # said once, with the pounds under it
 
 
 if __name__ == "__main__":
