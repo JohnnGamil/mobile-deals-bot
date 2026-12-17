@@ -503,6 +503,27 @@ class Scanner:
                        image=row["image"], brand=row["brand"], category=row["category"],
                        in_stock=row["oos_at"] is None)
 
+    FRESH_LINK = 2 * 3600    # a price we read this recently is still the price: no need to ask the store
+
+    @staticmethod
+    def _from_row(row) -> Product:
+        return Product(store=row["store"], sku=row["key"].split(":", 1)[1], title=row["title"],
+                       price=row["last_price"], url=row["url"], list_price=row["last_list_price"],
+                       image=row["image"], brand=row["brand"], category=row["category"], in_stock=row["oos_at"] is None)
+
+    def recently_seen(self, store, url: str):
+        """The product behind a pasted link, if a crawl read its price within FRESH_LINK."""
+        from .stores.amazon import asin_from_url
+        clean = url.split("?", 1)[0].split("#", 1)[0].rstrip("/")
+        row = None
+        if store.name == "amazon" and (asin := asin_from_url(url)):
+            row = self.db.product(f"amazon:{asin}")
+        if row is None:
+            row = self.db.con.execute("SELECT * FROM products WHERE url IN (?, ?) LIMIT 1", (url, clean)).fetchone()
+        if row is None or not row["last_price"] or row["last_seen"] < time.time() - self.FRESH_LINK:
+            return None
+        return row
+
     async def check_product(self, url: str) -> tuple[Product | None, DealInfo | None]:
         store = self.store_for_url(url)
         if store is None:
@@ -513,9 +534,11 @@ class Scanner:
                                       "LIMIT 1", (url,)).fetchone()
             if row is None:
                 return None, None
-            p = Product(store=row["store"], sku=row["key"].split(":", 1)[1], title=row["title"],
-                        price=row["last_price"], url=row["url"], list_price=row["last_list_price"],
-                        image=row["image"], brand=row["brand"], category=row["category"], in_stock=row["oos_at"] is None)
+            p = self._from_row(row)
+            return p, (analyze(self.db, p) if p.in_stock else None)
+        row = self.recently_seen(store, url)
+        if row is not None:                      # crawled a moment ago: answer now, don't ask the store again
+            p = self._from_row(row)
             return p, (analyze(self.db, p) if p.in_stock else None)
         if store.name in self.FEED_ONLY:         # nothing new to record: the feed already did
             p = self.from_feed(store, url)

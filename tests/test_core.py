@@ -2491,6 +2491,26 @@ def test_codes_are_one_plain_line_each():
     assert t.count("Amazon") == 1 and "سارع" not in t and "50.00" not in t and "off" not in t
     assert t.index("AAIB25") < t.index("SAVE10") < t.index("X1")
 
+def test_pasted_link_of_a_fresh_price_needs_no_store_request():
+    import time as _t
+    from pricebot.stores.amazon import Amazon
+    db = DB(":memory:")
+    amz = Amazon(None)
+    asked = []
+    async def fetch(url):
+        asked.append(url)
+        return None
+    amz.fetch = fetch
+    sc = Scanner(Config(), db, {"amazon": amz}, None)
+    p = _prod("amazon", "B0FLDJKZ9J", "Samsung Galaxy A57 256GB", 15000, category="mobiles")
+    p.url = "https://www.amazon.eg/dp/B0FLDJKZ9J"
+    db.record(p)
+    got, _ = asyncio.run(sc.check_product("https://www.amazon.eg/-/en/Samsung-Galaxy/dp/B0FLDJKZ9J?th=1&tag=x"))
+    assert got is not None and got.price == 15000 and asked == []      # crawled a moment ago: no 20 s wait
+    db.con.execute("UPDATE products SET last_seen=?", (_t.time() - 3 * 3600,))
+    asyncio.run(sc.check_product("https://www.amazon.eg/dp/B0FLDJKZ9J"))
+    assert len(asked) == 1                                              # old price: ask the store again
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

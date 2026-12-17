@@ -111,6 +111,7 @@ class DB:
         self.con.execute("CREATE INDEX IF NOT EXISTS idx_products_seen ON products(last_seen)")
         # search reads only this (date, name) index, not the wide rows with their peer lists
         self.con.execute("CREATE INDEX IF NOT EXISTS idx_products_seen_norm ON products(last_seen, norm)")
+        self.con.execute("CREATE INDEX IF NOT EXISTS idx_products_url ON products(url)")      # pasted links
         from .catalog import normalize_text
         for r in self.con.execute("SELECT key, title FROM products WHERE norm IS NULL").fetchall():
             self.con.execute("UPDATE products SET norm=? WHERE key=?", (normalize_text(r["title"]), r["key"]))
