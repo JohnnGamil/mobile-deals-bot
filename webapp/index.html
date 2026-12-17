@@ -273,7 +273,19 @@ function queryWords(q) {
     else out.push(ws[i]);
   return out;
 }
+// "سامسونج تحت 15 ألف", "فوق 20000", "under 10k": a price bound in the search box, taken out of the words
+function priceQuery(q) {
+  let lo = 0, hi = 0;
+  const digits = s => s.replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
+  const amount = (n, unit) => { let v = +digits(n).replace(/[,،]/g, ""); if (unit || v < 1000) v *= 1000; return v; };
+  q = q.replace(/(تحت|اقل من|أقل من|under|below|<)\s*([\d٠-٩][\d٠-٩,،.]*)\s*(الف|ألف|آلاف|الاف|k)?/gi, (_, w, n, u) => { hi = amount(n, u); return " "; })
+       .replace(/(فوق|اكتر من|أكتر من|اكثر من|أكثر من|over|above|>)\s*([\d٠-٩][\d٠-٩,،.]*)\s*(الف|ألف|آلاف|الاف|k)?/gi, (_, w, n, u) => { lo = amount(n, u); return " "; });
+  return {q: q.replace(/\s+/g, " ").trim(), lo, hi};
+}
 function matches(m, q) {
+  const pq = priceQuery(q || "");
+  if ((pq.hi && m.o[0].p > pq.hi) || (pq.lo && m.o[0].p < pq.lo)) return false;
+  q = pq.q;
   if (!q) return true;
   const hay = norm(m.t + " " + (m.n || "") + " " + m.b + " " + m.k.replace(/\|/g, " "));
   const all = hay + " " + hay.replace(/[\s\-]+/g, "");     // "S26 Ultra" also as "s26ultra" (the model key's spelling)
@@ -463,7 +475,7 @@ function renderList() {
     $("#list").innerHTML = `<p class="empty">لسه ماحفظتش موبايلات. دوس ☆ جنب اسم أي موبايل، وهيفضل هنا وتشوف سعره نزل ولا زاد.</p>`;
     $("#more").innerHTML = ""; return;
   }
-  searchProducts(q);
+  searchProducts(priceQuery(q).q);
   if (!items.length && q.trim().length >= 2) { $("#list").innerHTML = ""; return; }
   $("#list").innerHTML = items.length ? items.map((m, i) => {
     const best = m.o[0];
