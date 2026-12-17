@@ -582,10 +582,11 @@ class PriceBot:
         sent = 0
         users = self.db.users() if force_chat is None else [self.db.ensure_user(force_chat)]
         from . import market
-        try:                                     # the same for everyone: computed once
-            rank = market.store_ranking(self.db)
-            fakes = market.fake_by_store(self.db)
-            extra = weekly_market_text(rank, fakes, market.index(self.db))
+        import asyncio
+        try:                                     # the same for everyone: computed once, off the event loop
+            rank, fakes, idx = await asyncio.to_thread(
+                lambda: (market.store_ranking(self.db), market.fake_by_store(self.db), market.index(self.db)))
+            extra = weekly_market_text(rank, fakes, idx)
         except Exception:
             log.exception("weekly market part failed")
             extra = ""
@@ -593,7 +594,7 @@ class PriceBot:
             if force_chat is None and u["paused"]:
                 continue
             try:
-                ch = self.db.weekly_changes(7, u["stores"].split(","))
+                ch = await asyncio.to_thread(self.db.weekly_changes, 7, u["stores"].split(","))
                 text = weekly_text(ch, phones_only=(u["scope"] or "all") != "all")
                 if text and extra:
                     text += "\n\n" + extra

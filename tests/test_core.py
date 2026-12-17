@@ -2181,6 +2181,28 @@ def test_offer_far_from_online_is_another_product():
     assert "الرام" in offer_text("Galaxy A57", 17500, 17000, "Raya", 5, None)
 
 
+def test_type_search_finds_the_thing_not_its_accessories():
+    from pricebot.arname import is_main_item as m
+    assert m("مجموعة ادوات تنظيف الاكترونيات لاجهزة (اللاب توب - سماعة الاذن - الكيبورد", "كيبورد") is False
+    assert m("كيبورد لاسلكي لوجيتك K230", "كيبورد") and m("Logitech K120 Wired Keyboard", "كيبورد")
+    assert m("Rapoo Keyboard Cleaning Kit", "كيبورد") is False
+    assert m("حقيبة لحفظ جهاز البلايستيشن 5", "بلايستيشن") is False
+    assert m("انكر جراب ايفون 15 برو ماكس", "ايفون") is False and m("ابل ايفون 17 برو ماكس", "ايفون")
+    assert m("Stackable Food Fridge Organizers with Cutout Handles", "ثلاجة") is False
+    assert m("شاشة LCD بديلة لأجهزة Huawei mate 10", "شاشة") is False
+    assert m("طقم مكنسة بلاستيكية على شكل بطة للأطفال", "مكنسة") is False
+    assert m("جراب ايفون 15", "جراب")                              # asking for the accessory itself
+    assert m("ريموت لتلفزيون توشيبا", "توشيبا") is None              # brands and models are left alone
+    assert m("جراب A57", "A57") is None and m("ثلاجة توشيبا 338", "ثلاجة توشيبا 18 قدم") is None
+    db = DB(":memory:")
+    for sku, t, pr in (("k1", "مجموعة تنظيف لوحة المفاتيح - منظف كيبورد 11 في 1", 150),
+                       ("k2", "كيبورد سلكي ميني للمكتب", 250), ("k3", "كيبورد لاسلكي بلوتوث", 300),
+                       ("k4", "Logitech K120 Wired Keyboard", 350), ("k5", "كيبورد جيمنج مضيء", 400)):
+        db.record(_prod("jumia", sku, t, pr))
+    found = [r["sku"] for r in db.search("كيبورد")]
+    assert found[:3] == ["k2", "k3", "k5"] and "k1" not in found
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

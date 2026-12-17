@@ -281,6 +281,12 @@ class DB:
         if not is_part(query):
             whole = [r for r in out if not is_part(r["title"])]
             out = whole or out
+        # "كيبورد": keyboards, not a cleaning kit "for laptop - headphones - keyboard" (when there are keyboards)
+        from .arname import is_main_item
+        if out and is_main_item(out[0]["title"], query) is not None:
+            main = [r for r in out if is_main_item(r["title"], query)]
+            if len(main) >= 3:
+                out = main
         out.sort(key=lambda r: r["last_price"])
         if len(out) >= 6:   # and nothing at a sixth of the typical price is the same kind of product
             mid = out[len(out) // 2]["last_price"]

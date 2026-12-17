@@ -167,6 +167,7 @@ def check_markup(markup) -> list[str]:
 
 
 SENT: list[tuple[str, dict]] = []
+TIMES: list[tuple[float, str]] = []
 PROBLEMS: list[str] = []
 CURRENT = {"input": ""}
 _msg_id = [1000]
@@ -372,6 +373,7 @@ async def main():
         except Exception as e:  # noqa: BLE001
             errors.append((label, e))
         took = time.time() - t0
+        TIMES.append((took, label))
         if took > 8:
             PROBLEMS.append(f"[{label[:80]!r}] slow: {took:.1f}s")
         return SENT[n:]
@@ -415,6 +417,7 @@ async def main():
         print(f"\n💥 {label[:100]!r}: {type(e).__name__}: {e}\n{tb}")
     for p in dict.fromkeys(PROBLEMS):
         print("⚠️", p[:300])
+    print("slowest:", " · ".join(f"{lbl[:30]} {t:.1f}s" for t, lbl in sorted(TIMES, reverse=True)[:8]))
     print(f"\nRESULT: {len(errors)} crashes, {len(set(PROBLEMS))} problems")
     await pb.app.shutdown()
     return 1 if errors or PROBLEMS else 0

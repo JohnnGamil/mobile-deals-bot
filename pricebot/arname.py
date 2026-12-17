@@ -16,7 +16,7 @@ _NOUNS: list[tuple[str, str]] = [
     ("laptop (?:stand|holder)|phone (?:stand|holder)|stand|holder|mount", "حامل"),
     ("coffee filter|filter paper|drip coffee bags?", "فلتر قهوة"),
     ("table ?cover|tablecloth|table cloth", "مفرش ترابيزة"), ("key ?fob(?: cover)?|key cover|key case", "جراب مفتاح عربية"),
-    ("jar|canister|storage box|organizer", "برطمان / علبة تخزين"),
+    ("jars?|canisters?|storage box(?:es)?|organi[sz]ers?|storage bins?|bins|storage baskets?", "برطمان / علبة تخزين"),
     ("tank top|crop top|sleeveless top", "توب / بادي"), ("top", "توب / بادي"),
     ("ring light", "رينج لايت"), ("necklace|bracelet|earrings?|anklet|pendant|jewelry|jewellery", "إكسسوار (سلسلة / حلق / انسيال)"),
     ("bowls?|plates?|dinner set|mugs?|cups?|glasses set", "أطباق / مج"), ("scoop|spatula|ladle|spoons?|forks?|whisk", "أدوات مطبخ"),
@@ -104,6 +104,7 @@ _NOUNS: list[tuple[str, str]] = [
     ("book|novel", "كتاب"), ("notebook|notepad|planner", "نوتة / أجندة"), ("pens?|pencils?|markers?", "أقلام"),
     ("chair|office chair|gaming chair", "كرسي"), ("desk|table", "مكتب / ترابيزة"), ("sofa|couch", "كنبة"), ("wardrobe|closet|shelf|shelves", "دولاب / رف"),
     ("drill|screwdriver|tool kit|toolset|tool set", "شنيور / عدة"),
+    ("cleaning kit|cleaning set|cleaning tool|cleaner kit", "أدوات تنظيف"),
     ("coffee|nescafe", "قهوة"), ("tea", "شاي"), ("chocolate", "شوكولاتة"), ("rice", "أرز"), ("oil", "زيت"),
 ]
 # spec words ("16GB RAM 512GB SSD" in a laptop's title) name the thing only when nothing else does
@@ -144,3 +145,67 @@ def arabic_name(title: str | None, category: str | None = None) -> str | None:
     if category and category not in ("أخرى", "mobiles") and _ARABIC.search(category):
         return category                              # the store's section, when the title names nothing
     return None
+
+
+# ---------- "كيبورد" should find keyboards, not a cleaning kit "for laptop - headphones - keyboard" ----------
+_ACCESSORY_WORDS = {"جراب", "كفر", "غطاء", "اسكرينه", "اسكرينة", "لاصق", "لاصقه", "لاصقة", "حامل", "ستاند", "شاحن",
+                    "كابل", "كيبل", "وصله", "وصلة", "مجموعه", "مجموعة", "طقم", "ادوات", "أدوات", "منظف", "فرشاه",
+                    "فرشاة", "فرشة", "حقيبه", "حقيبة", "شنطه", "شنطة", "حافظه", "حافظة", "قطعه", "قطعة", "قطع",
+                    "بطاريه", "بطارية", "حمايه", "حماية", "واقي", "ستيكر", "ملصق", "مفرش", "منظم", "ريموت",
+                    "سير", "فلتر", "خرطوم", "رف", "قاعده", "قاعدة", "مسند", "علبه", "علبة", "بديل", "غيار",
+                    "وحده", "وحدة", "محول", "طاوله", "طاولة", "ترابيزه", "ترابيزة", "باسكيت"}
+_TOY = re.compile(r"للأطفال|للاطفال|لعبه|لعبة|العاب|ألعاب|toy|kids", re.I)
+_SPARE = re.compile(r"بديله|بديلة|بديل ل|replacement|spare part|قطع غيار|قطعة غيار", re.I)
+_AR_WORD = re.compile(r"[\u0621-\u064A]+")
+
+
+def _bare(w: str) -> str:
+    w = w.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ى", "ي")
+    for pre in ("وال", "ال", "و"):
+        if w.startswith(pre) and len(w) - len(pre) >= 3:
+            return w[len(pre):]
+    return w
+
+
+# every Arabic word that names a kind of product (from the list above and the sections)
+def _type_words() -> set[str]:
+    from .catalog import SECTIONS
+    words = set()
+    for _, ar in _NOUNS:
+        words.update(_bare(w) for w in _AR_WORD.findall(ar))
+    for _, kws in SECTIONS:
+        for k in kws:
+            ws = _AR_WORD.findall(k)
+            if len(ws) == 1:
+                words.add(_bare(ws[0]))
+    words |= {"ايفون", "ايباد", "بلايستيشن", "بلاي", "ايربودز", "ماك", "ماكبوك", "جالاكسي"}
+    return words - {"كهربا", "اطفال", "عربيه", "عربية", "ذكي", "ذكية", "ذكيه", "تنظيف", "ادوات"}
+
+
+_TYPES: set[str] | None = None
+
+
+def is_main_item(title: str, query: str) -> bool | None:
+    """Is this product the thing asked for, or something FOR it? None when the query isn't a product type
+    ('A57', 'توشيبا', 'samsung': names and models are left alone)."""
+    global _TYPES
+    if _TYPES is None:
+        _TYPES = _type_words()
+    if re.search(r"\d", query or ""):
+        return None
+    q = [_bare(w) for w in _AR_WORD.findall(query or "")]
+    if not q or len(q) > 3 or q[0] not in _TYPES:
+        return None
+    if _TOY.search(title or "") and not _TOY.search(query):
+        return False                                  # a toy vacuum is not a vacuum
+    if _SPARE.search(title or "") and not _SPARE.search(query):
+        return False                                  # "شاشة LCD بديلة لأجهزة Huawei" is a spare part
+    words = [_bare(w) for w in _AR_WORD.findall(title or "")]
+    if len(words) < 2:                                # an English title: what it is, in Arabic
+        name = arabic_name(title)
+        return bool(name) and q[0] in {_bare(w) for w in _AR_WORD.findall(name)}
+    head = words[:3]                                  # the kind of thing comes first in an Arabic title
+    if q[0] not in head:
+        return False
+    pos = head.index(q[0])
+    return not any(w in _ACCESSORY_WORDS or _bare(w) in {_bare(a) for a in _ACCESSORY_WORDS} for w in head[:pos])
