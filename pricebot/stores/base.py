@@ -118,11 +118,16 @@ class Store:
         if self.blocked:
             raise StoreBlocked(self.label)
         async with self._lock:
+            # the polite pause between two requests to the same store comes BEFORE the next request, so the
+            # store sees exactly the same spacing but whoever pasted a link doesn't wait 10-20 s for nothing
+            wait = getattr(self, "_next_ok", 0.0) - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
             try:
                 r = await self.client.get(url, headers={**self.headers(), **(extra_headers or {})},
                                           follow_redirects=True, timeout=30)
             finally:
-                await asyncio.sleep(random.uniform(self.min_delay, self.max_delay))
+                self._next_ok = time.monotonic() + random.uniform(self.min_delay, self.max_delay)
         if r.status_code in (403, 429, 503) or self.is_challenge(r):
             if self.blocked:                   # another request in flight already got the refusal
                 raise StoreBlocked(self.label)

@@ -2410,6 +2410,34 @@ def test_top_is_ready_from_memory_and_drops_sold_out():
     assert sc.warm_top() == 3                                  # and what people asked for is kept ready too
 
 
+def test_polite_pause_is_kept_but_nobody_waits_for_it():
+    import asyncio, time as _t, httpx
+    from pricebot.stores.base import Store
+    hits = []
+
+    def reply(request):
+        hits.append(_t.monotonic())
+        return httpx.Response(200, text="<html>ok</html>")
+
+    class Slow(Store):
+        name, label, min_delay, max_delay = "t", "T", 0.6, 0.6
+
+    async def main():
+        st = Slow.__new__(Slow)
+        st.client = httpx.AsyncClient(transport=httpx.MockTransport(reply))
+        st._lock, st.blocked_until, st.block_streak, st.on_block = asyncio.Lock(), 0, 0, None
+        st.user_agent, st.block_cooldown = "x", 60
+        t0 = _t.monotonic()
+        await st._get("https://t.example/a")
+        first = _t.monotonic() - t0
+        await st._get("https://t.example/b")
+        await st.client.aclose()
+        return first
+    first = asyncio.run(main())
+    assert first < 0.3                                  # the answer comes back at once
+    assert hits[1] - hits[0] >= 0.55                    # the store still sees the same polite spacing
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
