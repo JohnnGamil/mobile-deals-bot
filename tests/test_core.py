@@ -1032,8 +1032,8 @@ def test_interest_free_installments():
     plans = {r["store"]: db.installment(r) for r in rows}
     assert plans == {"jumia": None, "twob": ("فرصة", 6, (6,), ()), "mobilaty": ("بنك مصر", 12, (6, 12), ())}
     text = price_text("A57", rows, {}, {}, plan_of=db.installment)
-    assert "لحد <b>12 شهر</b> في Mobilaty (بنك مصر): <b>2,500 ج.م</b>" in text   # the lowest monthly payment first
-    assert "6 شهور = 5,000" in text
+    assert "💳 12 شهر بدون فوايد (بنك مصر): <b>2,500 ج.م</b> في الشهر" in text   # the lowest monthly payment first
+    assert ">Mobilaty</a>" in text and len(text.split("\n")) <= 12
 
 
 def test_vodafone_phones_first():
@@ -1903,10 +1903,10 @@ def test_price_text_names_ram_when_stores_differ():
     st = {"min": 9299, "avg": 10700, "max": 12100, "n": 2}
     text = price_text("هوت 70", [row("jumia", "Infinix Hot 70 4/128 GB", 9299),
                                  row("amazon", "Infinix Hot 70 6/128 GB", 12100)], st, st)
-    assert "(رام 4)" in text and "(رام 6)" in text
+    assert "· رام 4" in text and "· رام 6" in text
     same = price_text("هوت 70", [row("jumia", "Infinix Hot 70 4/128 GB", 9299),
                                  row("amazon", "Infinix Hot 70 4/128 GB", 9999)], st, st)
-    assert "رام 4)" not in same
+    assert "رام 4" not in same
 
 
 def test_jumia_sold_out_redirect():

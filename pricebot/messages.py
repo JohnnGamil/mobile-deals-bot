@@ -206,75 +206,84 @@ def stores_word(n: int) -> str:
     return "متجر واحد" if n == 1 else "متجرين" if n == 2 else f"{n} متاجر" if n <= 10 else f"{n} متجر"
 
 
-def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 8, verdict: str | None = None,
+def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 6, verdict: str | None = None,
                plan_of=None, installments_only: bool = False, bank: str | None = None) -> str:
-    """Answer to "how much is X": cheapest now, average, lowest ever, per store, the cheapest offers."""
-    prices = [r["last_price"] for r in rows]
+    """Answer to "how much is X", short and plain: the cheapest price, one line on whether it's a good time,
+    one installment line, then one line per store (or per product when the search found different things)."""
+    from . import installments
+    from .verify import ram_gb
+    plan_of = plan_of or (lambda r: None)
     stores = {}
     for r in rows:
         stores.setdefault(r["store"], r)          # rows are sorted cheapest first
-    from . import installments
-    plan_of = plan_of or (lambda r: None)
-    head = "💳 بالتقسيط بدون فوايد: " if installments_only else "🔎 "
-    lines = [f"{head}<b>{html.escape(query)}</b> — لقيت {len(rows):,} منتج في {stores_word(len(stores))}", ""]
+    base = lambda r: "|".join((r["model_key"] or r["key"]).split("|")[:2])
+    one_model = len({base(r) for r in rows[:8]}) == 1
     best = rows[0]
-    lines.append(f'💰 أرخص سعر دلوقتي: <b>{egp(best["last_price"])}</b> في {STORE_LABELS.get(best["store"], best["store"])}'
-                 + (" (🧾❌ مش مدفوع الضريبة)" if best["tax"] == "unpaid" else "")
-                 + seen_ago(best))
+    head = "💳 بالتقسيط بدون فوايد: " if installments_only else "🔎 "
+    lines = [f"{head}<b>{html.escape(query)}</b> — في {stores_word(len(stores))}", ""]
+    lines.append(f'💰 أرخص سعر: <b>{egp(best["last_price"])}</b> في {STORE_LABELS.get(best["store"], best["store"])}'
+                 + (" (🧾 الضريبة مش مدفوعة)" if best["tax"] == "unpaid" else "") + seen_ago(best))
     lines.append(f'    <a href="{html.escape(best["url"])}">{html.escape(short_title(best["title"], 80))}</a>')
     if verdict:
-        lines.append(f"    {verdict}")
-    if len(prices) > 1:
-        lines.append(f"📊 متوسط السعر دلوقتي: <b>{egp(sum(prices) / len(prices))}</b> "
-                     f"(نص المنتجات أرخص من {egp(_median(prices))})")
-    if stats30.get("avg"):
-        lines.append(f"📅 متوسط آخر 30 يوم: {egp(stats30['avg'])}")
-    if stats.get("all_time_low"):
-        when = time.strftime("%d/%m", time.localtime(stats["low_ts"]))
-        lines.append(f"📉 أقل سعر شفناه في أي وقت: <b>{egp(stats['all_time_low'])}</b> (يوم {when})")
-    if len(stores) > 1:
-        from .verify import ram_gb
-        rams = {s: ram_gb(r["title"] or "") for s, r in stores.items()}
-        mixed = len({x for x in rams.values() if x}) > 1        # 4 GB here, 6 GB there: say which is which
-        per = " · ".join(f"{STORE_LABELS.get(s, s)} {egp(r['last_price'])}" + (f" (رام {rams[s]})" if mixed and rams[s] else "")
-                         for s, r in sorted(stores.items(), key=lambda x: x[1]["last_price"]))
-        lines.append(f"🏪 أرخص في كل متجر: {per}")
+        lines.append(verdict)
+    elif one_model:                                  # averages of different products mean nothing
+        low, avg = stats.get("all_time_low"), stats30.get("avg")
+        if low and best["last_price"] <= low * 1.005:
+            lines.append("🟢 ده أقل سعر شفناه ليه")
+        elif avg and best["last_price"] > avg * 1.02:
+            lines.append(f"🔴 أغلى من العادي بـ {(best['last_price'] / avg - 1) * 100:.0f}%: لو مش مستعجل استنى")
+        elif low:
+            lines.append(f"📉 أقل سعر شفناه: {egp(low)} (يوم {time.strftime('%d/%m', time.localtime(stats['low_ts']))})")
     planned = [(r, plan_of(r)) for r in rows[:300]]
     planned = [(r, p) for r, p in planned if p]
     if planned:
-        r, p = min(planned, key=lambda x: (x[0]["last_price"] / (installments.bank_months(x[1], bank) or x[1][1]),
-                                           x[0]["last_price"]))
-        first, _, more = installments.line(p, r["last_price"], where=STORE_LABELS.get(r["store"], r["store"]),
-                                           bank=bank).partition("\n")
-        lines.append(f'{first} — <a href="{html.escape(r["url"])}">{egp(r["last_price"])} إجمالي</a>، يعني نفس سعر الكاش')
-        if more:
-            lines.append(more)
-    lines += ["", "<b>أرخص العروض:</b>"]
-    shown, seen = [], set()
-    for r in rows:                       # one line per offer, not one per colour of it
-        same = (r["store"], r["last_price"], r["model_key"] or r["title"][:45])
-        if same not in seen:
-            seen.add(same)
-            shown.append(r)
-        if len(shown) == limit:
-            break
+        months = lambda p: installments.bank_months(p, bank) or p[1]
+        r, p = min(planned, key=lambda x: (x[0]["last_price"] / months(x[1]), x[0]["last_price"]))
+        mine = " بكارتك" if bank and installments.bank_months(p, bank) else f" ({html.escape(p[0])})"
+        lines.append(f'💳 {months(p)} شهر بدون فوايد{mine}: <b>{egp(r["last_price"] / months(p))}</b> في الشهر في '
+                     f'<a href="{html.escape(r["url"])}">{STORE_LABELS.get(r["store"], r["store"])}</a>')
     cheapest_by_model: dict[str, list] = {}          # [(price, store)] per model, tax-paid offers only
     for r in rows[:300]:
         if r["model_key"] and not re.search(r"\|0(\||$)", r["model_key"]) and (r["tax"] or "") != "unpaid":
             cheapest_by_model.setdefault(r["model_key"], []).append((r["last_price"], r["store"]))
+    if one_model:
+        shown = sorted(stores.values(), key=lambda r: r["last_price"])[:limit]
+        rams = {r["store"]: ram_gb(r["title"] or "") for r in shown}
+        mixed = len({x for x in rams.values() if x}) > 1
+    else:
+        shown, seen = [], set()
+        for r in rows:                   # one line per product, not one per colour of it
+            same = (r["store"], r["last_price"], r["model_key"] or r["title"][:45])
+            if same not in seen:
+                seen.add(same)
+                shown.append(r)
+            if len(shown) == limit:
+                break
+    lines += ["", "<b>أرخص المتاجر:</b>" if one_model else "<b>أرخص العروض:</b>"]
     for n, r in enumerate(shown, 1):
-        was = f" <s>{egp(r['last_list_price'])}</s>" if r["last_list_price"] and r["last_list_price"] > r["last_price"] else ""
-        if was and (r["last_list_price"] - r["last_price"]) / r["last_list_price"] >= 0.15 and any(
+        label = STORE_LABELS.get(r["store"], r["store"])
+        notes = []
+        if one_model and mixed and rams.get(r["store"]):
+            notes.append(f"رام {rams[r['store']]}")
+        lp, was = r["last_list_price"], ""
+        if lp and lp > r["last_price"] and (lp - r["last_price"]) / lp >= 0.15 and any(
                 st != r["store"] and r["last_price"] * 0.55 <= pr <= r["last_price"]
                 for pr, st in cheapest_by_model.get(r["model_key"] or "", [])):
-            was = " · 🎭 الخصم المكتوب وهمي (في متجر تاني بنفس السعر أو أقل)"
-        tax = {"unpaid": " · 🧾❌ مش مدفوع الضريبة", "paid": " · 🧾✅ مدفوع الضريبة"}.get(r["tax"] or "", "")
-        p = plan_of(r)
-        inst = f" · {installments.line(p, r['last_price'], short=True, bank=bank)}" if p else ""
-        lines.append(f'{n}. <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 70))}</a>\n'
-                     f'    <b>{egp(r["last_price"])}</b>{was} · {STORE_LABELS.get(r["store"], r["store"])}{tax}{inst}')
-    if len(rows) > 60:
-        lines.append("\n💡 النتايج كتير: زوّد كلمة عشان تضيّق البحث (الماركة، الموديل، السعة، المقاس).")
+            notes.append("🎭 خصم وهمي")
+        elif lp and lp >= r["last_price"] * 1.05:
+            was = f" <s>{egp(lp)}</s>"
+        if r["tax"] == "unpaid":
+            notes.append("🧾 ضريبة مش مدفوعة")
+        if installments_only and plan_of(r):
+            notes.append(installments.line(plan_of(r), r["last_price"], short=True, bank=bank))
+        tail = f" · {' · '.join(notes)}" if notes else ""
+        if one_model:
+            lines.append(f'{n}. <a href="{html.escape(r["url"])}">{label}</a> — <b>{egp(r["last_price"])}</b>{was}{tail}')
+        else:
+            lines.append(f'{n}. <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 45))}</a>'
+                         f' — <b>{egp(r["last_price"])}</b>{was} · {label}{tail}')
+    if len(rows) > 60 and not one_model:
+        lines.append("\n💡 زوّد كلمة عشان تضيّق البحث (الموديل، السعة، المقاس)")
     return "\n".join(lines)
 
 
