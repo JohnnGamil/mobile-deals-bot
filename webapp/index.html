@@ -280,11 +280,25 @@ function priceQuery(q) {
   const amount = (n, unit) => { let v = +digits(n).replace(/[,،]/g, ""); if (unit || v < 1000) v *= 1000; return v; };
   q = q.replace(/(تحت|اقل من|أقل من|under|below|<)\s*([\d٠-٩][\d٠-٩,،.]*)\s*(الف|ألف|آلاف|الاف|k)?/gi, (_, w, n, u) => { hi = amount(n, u); return " "; })
        .replace(/(فوق|اكتر من|أكتر من|اكثر من|أكثر من|over|above|>)\s*([\d٠-٩][\d٠-٩,،.]*)\s*(الف|ألف|آلاف|الاف|k)?/gi, (_, w, n, u) => { lo = amount(n, u); return " "; });
-  return {q: q.replace(/\s+/g, " ").trim(), lo, hi};
+  // "قسط 1000", "1500 في الشهر": 0% installments of at most that much a month (with your card)
+  let monthly = 0;
+  q = q.replace(/(?:قسط|بقسط|القسط)\s*([\d٠-٩][\d٠-٩,،]*)\s*(?:في الشهر|شهريا|شهري)?|([\d٠-٩][\d٠-٩,،]*)\s*(?:في الشهر|شهريا|شهري)/g,
+    (_, a, b) => { monthly = +digits(a || b).replace(/[,،]/g, ""); return " "; });
+  return {q: q.replace(/\s+/g, " ").trim(), lo, hi, monthly};
+}
+// the smallest 0% monthly payment for this phone with the user's card: [monthly, offer, months] or null
+function bestMonthly(m, bank) {
+  let best = null;
+  for (const o of m.o) {
+    const mo = cardMonths(decode(o.i), bank);
+    if (mo && (!best || o.p / mo < best[0])) best = [o.p / mo, o, mo];
+  }
+  return best;
 }
 function matches(m, q) {
   const pq = priceQuery(q || "");
   if ((pq.hi && m.o[0].p > pq.hi) || (pq.lo && m.o[0].p < pq.lo)) return false;
+  if (pq.monthly) { const b = bestMonthly(m, localStorage.bank || ""); if (!b || b[0] > pq.monthly) return false; }
   q = pq.q;
   if (!q) return true;
   const hay = norm(m.t + " " + (m.n || "") + " " + m.b + " " + m.k.replace(/\|/g, " "));
