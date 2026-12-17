@@ -501,7 +501,7 @@ class PriceBot:
             merged_at = float(self.db.meta_get("merged_remote_at", "0") or 0)
             sync.apply(self.db, await asyncio.to_thread(sync.fetch, merged_at))
             if sync.push_due(self.db):
-                snap, at = sync.snapshot(self.db)
+                snap, at = await asyncio.to_thread(sync.snapshot, self.db)   # never on the main thread
                 if await asyncio.to_thread(sync.upload, snap, at, "laptop"):
                     sync.mark_pushed(self.db, at)
         except Exception:

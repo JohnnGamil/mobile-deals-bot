@@ -2314,6 +2314,32 @@ def test_alert_headline_is_plain():
     assert "أقرب سعر ليه: Noon" in text and text.count("أرخص") == 1      # said once, with the pounds under it
 
 
+def test_db_copy_never_hangs():
+    import tempfile, sqlite3, time as _t
+    from pricebot import sync
+    d = tempfile.mkdtemp(dir=os.environ.get("TEMP"))
+    db = DB(os.path.join(d, "x.db"))
+    db.record(_prod("jumia", "s1", "Thing", 100))
+    db.con.commit()
+    snap, _ = sync.snapshot(db)
+    assert os.path.dirname(snap) == os.path.join(d, "tmp")              # next to the db, not on C:
+    assert sqlite3.connect(snap).execute("SELECT COUNT(*) FROM products").fetchone()[0] == 1
+    other = sqlite3.connect(os.path.join(d, "x.db"), timeout=0)
+    other.execute("BEGIN EXCLUSIVE")                                   # another process locks the file
+    t0 = _t.monotonic()
+    try:
+        sync.snapshot(DB(os.path.join(d, "x.db")), limit=1)
+        assert False, "copied a locked database?"
+    except (TimeoutError, sqlite3.OperationalError):
+        pass
+    assert _t.monotonic() - t0 < 10                                    # gave up instead of waiting forever
+    other.rollback()
+    assert len(os.listdir(os.path.join(d, "tmp"))) == 1                # the failed copy was removed
+    import inspect
+    from pricebot.bot import PriceBot
+    assert "to_thread(sync.snapshot" in inspect.getsource(PriceBot.sync_job)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

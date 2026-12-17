@@ -97,6 +97,7 @@ def same_model_only(rows, query: str):
 
 class DB:
     def __init__(self, path: str):
+        self.path = path
         self.con = sqlite3.connect(path, check_same_thread=False)
         self.con.row_factory = sqlite3.Row
         self.con.executescript(SCHEMA)

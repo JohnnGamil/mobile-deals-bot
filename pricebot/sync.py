@@ -246,12 +246,31 @@ def pull_merge(db) -> bool:
     return apply(db, fetch(float(db.meta_get("merged_remote_at", "0") or 0)))
 
 
-def snapshot(db) -> tuple[str, float]:
-    """Consistent copy of the database in a temp file (fast; call where the bot uses the db)."""
-    fd, snap = tempfile.mkstemp(suffix=".db")
+SNAPSHOT_LIMIT = 60     # seconds; on 2026-12-17 a backup waited on a lock for 20+ minutes and froze the bot
+
+
+def snapshot(db, limit: float = SNAPSHOT_LIMIT) -> tuple[str, float]:
+    """Consistent copy of the database in a temp file next to it (D:, not the C: temp folder).
+    Copies in steps and gives up after `limit` seconds (sqlite's backup retries a busy lock forever)."""
+    path = getattr(db, "path", "") or ""
+    folder = (os.path.join(os.path.dirname(os.path.abspath(path)), "tmp")
+              if path and not path.startswith((":memory:", "file:")) else tempfile.gettempdir())
+    os.makedirs(folder, exist_ok=True)
+    fd, snap = tempfile.mkstemp(suffix=".db", dir=folder)
     os.close(fd)
+    deadline = time.monotonic() + limit
+
+    def progress(status, remaining, total):
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"database copy took over {limit:.0f} s")
+
     out = sqlite3.connect(snap)
-    db.con.backup(out)
+    try:
+        db.con.backup(out, pages=2000, progress=progress)
+    except BaseException:
+        out.close()
+        os.remove(snap)
+        raise
     out.close()
     return snap, time.time()
 
