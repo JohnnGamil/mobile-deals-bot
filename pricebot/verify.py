@@ -269,17 +269,22 @@ def _product_key(brand: str | None, title: str, category: str | None) -> str | N
     return generic_key(brand, title)
 
 
-def previous_model(model_key: str) -> str | None:
-    """Last year's model at the same storage: samsung|s26fe|256 -> samsung|s25fe|256.
+def previous_model(model_key: str, step: int = -1) -> str | None:
+    """Last year's model at the same storage: samsung|s26fe|256 -> samsung|s25fe|256 (step=+1: next year's).
 
     None where the number names a tier rather than a year (Honor X7e vs X6e, Vivo Y/V lines)."""
     parts = (model_key or "").split("|")
     if len(parts) < 2:
         return None
     m = re.match(r"^([a-z]*?)(\d+)(.*)$", parts[1])
-    if not m or int(m.group(2)) < 2:
+    if not m or int(m.group(2)) + step < 1:
         return None
     brand, pre = parts[0], m.group(1)
     if (brand == "honor" and pre == "x") or (brand == "vivo" and pre in ("y", "v")):
         return None
-    return "|".join([brand, f"{pre}{int(m.group(2)) - 1}{m.group(3)}", *parts[2:]])
+    return "|".join([brand, f"{pre}{int(m.group(2)) + step}{m.group(3)}", *parts[2:]])
+
+
+def next_model(model_key: str) -> str | None:
+    """Next year's model at the same storage: samsung|s25fe|256 -> samsung|s26fe|256."""
+    return previous_model(model_key, +1)

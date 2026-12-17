@@ -1155,7 +1155,7 @@ class PriceBot:
                      if tip["extra"] <= 1 else f"بفرق {tip['extra']:,.0f} ج.م بس")
             text += (f'\n\n💡 نسخة الـ {size} {extra}: <a href="{html.escape(tip["row"]["url"])}">'
                      f'{tip["row"]["last_price"]:,.0f} ج.م في {STORE_LABELS.get(tip["row"]["store"], tip["row"]["store"])}</a>')
-        older = self.older_model_line(rows[0])
+        older = self.older_model_line(rows[0]) or self.newer_model_line(rows[0])
         if older:
             text += "\n\n" + older
         if fixed:
@@ -1177,6 +1177,22 @@ class PriceBot:
         name = display_name(prev, [low["title"]]) or low["title"][:60]
         return (f'⏮ الجيل اللي قبله أرخص بـ {d:,.0f} ج.م ({d / row["last_price"]:.0%}): '
                 f'<a href="{html.escape(low["url"])}">{html.escape(name)}</a> '
+                f'بـ {low["last_price"]:,.0f} في {STORE_LABELS.get(low["store"], low["store"])}')
+
+    def newer_model_line(self, row) -> str | None:
+        """Next year's model at the same storage when it costs at most 15% more: often worth the step up."""
+        from .verify import next_model
+        from .webexport import display_name
+        nxt = next_model(row["model_key"] or "") if (row["model_key"] or "").count("|") >= 2 else None
+        low = self.db.model_low(nxt) if nxt else None
+        if not low:
+            return None
+        d = low["last_price"] - row["last_price"]
+        if d / row["last_price"] > 0.15:
+            return None
+        name = html.escape(display_name(nxt, [low["title"]]) or low["title"][:60])
+        how = "بنفس السعر أو أرخص" if d <= 0 else f"بـ {d:,.0f} ج.م زيادة بس ({d / row['last_price']:.0%})"
+        return (f'⏭ الجيل الأحدث {how}: <a href="{html.escape(low["url"])}">{name}</a> '
                 f'بـ {low["last_price"]:,.0f} في {STORE_LABELS.get(low["store"], low["store"])}')
 
     async def cmd_price(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:

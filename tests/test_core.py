@@ -1995,6 +1995,8 @@ def test_previous_model():
     assert previous_model("honor|x7e|128") is None and previous_model("vivo|y21|128") is None
     assert previous_model("samsung|zfold8|512") is None or previous_model("samsung|zfold8|512") == "samsung|zfold7|512"
     assert previous_model("apple|iphone1|64") is None and previous_model("") is None
+    from pricebot.verify import next_model
+    assert next_model("samsung|s25fe|256") == "samsung|s26fe|256" and next_model("honor|x7e|128") is None
 
 
 def test_model_watch_target():
