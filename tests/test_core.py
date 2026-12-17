@@ -1927,6 +1927,21 @@ def test_amazon_page_without_a_buy_box_is_sold_out():
     assert ok.in_stock and ok.price == 29000
 
 
+def test_clean_model_names():
+    from pricebot.webexport import display_name as n
+    assert n("oppo|reno16f5g|256", []) == "Oppo Reno 16F 5G 256GB"
+    assert n("samsung|s26fe|256", []) == "Samsung Galaxy S26 FE 256GB"
+    assert n("samsung|fold8ultra|1024", []) == "Samsung Galaxy Z Fold 8 Ultra 1TB"
+    assert n("apple|iphone17promax|256", []) == "iPhone 17 Pro Max 256GB"
+    assert n("honor|x7eplus5g|128", []) == "Honor X7e Plus 5G 128GB"
+    assert n("honor|honor6005g|256", []) == "Honor 600 5G 256GB"
+    assert n("xiaomi|redminote15proplus5g|256", []) == "Redmi Note 15 Pro+ 5G 256GB"
+    assert n("xiaomi|c85|256", ["بوكو C85 – اسود, 8 GB, 256 GB"]) == "Poco C85 256GB"
+    assert n("xiaomi|xiaomi17t5g|512", []) == "Xiaomi 17T 5G 512GB"
+    assert n("infinix|hot60i|128", []) == "Infinix Hot 60i 128GB"
+    assert n("sary|s101|32", []) is None                                   # unknown brand: the store's title
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

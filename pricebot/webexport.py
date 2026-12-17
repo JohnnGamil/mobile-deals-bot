@@ -79,7 +79,9 @@ def build(db, now: int | None = None) -> dict:
             o["f"] = bool(o["w"] and (o["w"] - o["p"]) / o["w"] >= 0.2 and any(
                 x is not o and not x["x"] and o["p"] * 0.55 <= x["p"] <= o["p"] for x in offers))
         hist = sorted(days.get(mk, {}).items())
-        out_models.append({"k": mk, "id": db.model_id(mk), "t": m["t"], "b": m["b"], "o": offers,
+        clean = display_name(mk, [m["t"]])          # "Oppo Reno 16F 5G 256GB", not a store's marketing line
+        out_models.append({"k": mk, "id": db.model_id(mk), "t": clean or m["t"], "b": m["b"], "o": offers,
+                           **({"n": m["t"]} if clean else {}),                 # the store's words, for search
                            "h": [[d * 86400, round(p)] for d, p in hist]})
     out_models.sort(key=lambda m: (-len(m["o"]), m["o"][0]["p"]))
     idx = market.index(db, now=now)
@@ -253,3 +255,56 @@ def todays_drops(models: list[dict]) -> list[dict]:
         if d >= 100 and 0.02 <= d / before < 0.5:
             out.append({"t": m["t"], "s": o["s"], "u": o["u"], "now": o["p"], "before": before, "pct": d / before * 100})
     return sorted(out, key=lambda x: -x["pct"])
+
+
+_SUFFIX_WORD = r"(?=plus|pro|lite|max|ultra)"
+_NAME_TOKENS = re.compile(rf"[a-z]\d+[a-z]{_SUFFIX_WORD}|\d+[a-z]{_SUFFIX_WORD}|"      # x7e+plus, 16s+pro
+                          r"promax|proplus|pro|plus|max|ultra|lite|fe|mini|edge|note|play|go|slim|spark|camon|pova|pop|"
+                          r"hot|smart|reno|iphone|air|fold|flip|gt|nova|pura|mate|narzo|find|magic|5g|4g|"
+                          r"[a-z]\d+(?:[a-z](?![a-z]))?|\d+(?:[a-z](?![a-z]))?|[a-z]+")
+_NAME_WORDS = {"promax": "Pro Max", "proplus": "Pro+", "fe": "FE", "gt": "GT", "5g": "5G", "4g": "4G", "iphone": "iPhone"}
+_BRAND_NAMES = {"samsung": "Samsung Galaxy", "apple": "", "honor": "Honor", "oppo": "Oppo", "vivo": "Vivo",
+                "realme": "Realme", "tecno": "Tecno", "infinix": "Infinix", "huawei": "Huawei", "nokia": "Nokia",
+                "motorola": "Motorola", "hmd": "HMD", "itel": "itel", "nothing": "Nothing", "google": "Google Pixel"}
+
+
+def display_name(key: str, titles: list[str]) -> str | None:
+    """'oppo|reno16f5g|256' -> 'Oppo Reno 16F 5G 256GB': one clean name per model, whatever each store wrote."""
+    parts = key.split("|")
+    if len(parts) < 3:
+        return None
+    b, mod, gb = parts[0], parts[1], parts[2]
+    if b == "xiaomi":       # the key says Xiaomi; the phone is a Redmi or a Poco: the key or the titles say which
+        head = re.match(r"xiaomi|redmi|poco", mod)
+        if head:
+            brand, mod = head.group(0).title(), mod[head.end():]
+        else:
+            low = " ".join(titles).lower()
+            votes = {"Redmi": low.count("redmi") + low.count("ريدمي"), "Poco": low.count("poco") + low.count("بوكو")}
+            brand = max(votes, key=votes.get) if max(votes.values()) else "Xiaomi"
+    elif b in _BRAND_NAMES:
+        brand = _BRAND_NAMES[b]
+        mod = re.sub(rf"^{b}", "", mod)
+    else:
+        return None
+    net = re.search(r"[45]g$", mod)          # "6005g" is Honor 600 5G, "a175g" Galaxy A17 5G
+    if net:
+        mod = mod[:net.start()]
+    toks = _NAME_TOKENS.findall(mod) + ([net.group(0)] if net else [])
+    if not toks or "".join(toks) != mod + (net.group(0) if net else ""):
+        return None
+    words = []
+    for t in toks:
+        if t in _NAME_WORDS:
+            words.append(_NAME_WORDS[t])
+        elif re.fullmatch(r"[a-z]\d+[a-z]?", t):                 # a07, x7e, s26, c100i
+            words.append(t[0].upper() + t[1:])
+        elif re.fullmatch(r"\d+[a-z]", t):                       # 16f, 15c, 17t, 60i
+            words.append(t[:-1] + (t[-1] if t[-1] in "ie" else t[-1].upper()))
+        elif t in ("fold", "flip") and b == "samsung":
+            words.append("Z " + t.title())
+        else:
+            words.append(t.title() if not t.isdigit() else t)
+    size = int(gb) if gb.isdigit() else 0
+    storage = "" if not size else (f"{size // 1024}TB" if size >= 1024 else f"{size}GB")
+    return " ".join(w for w in [brand, *words, storage] if w)
