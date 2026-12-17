@@ -2474,6 +2474,23 @@ def test_week_answers_from_memory():
     assert len(calls) == 3
 
 
+def test_codes_are_one_plain_line_each():
+    from pricebot.messages import codes_text, code_line
+    assert code_line("AAIB25", '25% off with Arab African International Bank "AAIB25". Max discount EGP 750') == \
+        "خصم 25% لحد <b>750 ج.م</b> · بكارت البنك العربي الأفريقي بس"
+    assert code_line("NBEDEC300", '"NBEDEC300" for 20% off with Amazon using NBE Platinum Credit Cards. Max discount EGP 300') == \
+        "خصم 20% لحد <b>300 ج.م</b> · بكارت البنك الأهلي بس"
+    ad = "سارع الآن بتفعيل كوبون خصم امازون التالي (WELCOME10) للاستفادة من خصم 10% حتى 150 جنيه مصري للطلبات التي تتجاوز 700 جنيه"
+    assert code_line("WELCOME10", ad) == "خصم 10% لحد <b>150 ج.م</b> · للطلبات فوق 700 ج.م · للعملاء الجداد"
+    # the coupon site's headline "كود خصم نون 1000 جنيه" is bait: the real cap is the 50
+    assert code_line("BK127", "كود خصم نون 1000 جنيه مصر | BK127 خصم 10% حتى 50 جنيه (codezmart.net)") == "خصم 10% لحد <b>50 ج.م</b>"
+    codes = [{"store": "amazon", "code": "AAIB25", "details": "25% off. Max discount EGP 750"},
+             {"store": "noon", "code": "X1", "details": "خصم 10% حتى 50 جنيه"},
+             {"store": "amazon", "code": "SAVE10", "details": "Use SAVE10 for 10% off, max discount EGP 150"}]
+    t = codes_text(codes)
+    assert t.count("Amazon") == 1 and "سارع" not in t and "50.00" not in t and "off" not in t
+    assert t.index("AAIB25") < t.index("SAVE10") < t.index("X1")
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

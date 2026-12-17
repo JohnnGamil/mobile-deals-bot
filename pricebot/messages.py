@@ -164,27 +164,66 @@ def _code_rank(c) -> tuple:
 
 
 # what a code really took off when tried in a real cart (Dec 2026)
-TRIED = {"OM30": "اتجرب على موبايل بـ 9,199: خصم 25 ج.م بس 👎"}
+TRIED = {"OM30": "🧪 اتجرب على موبايل بـ 9,199: شال 25 ج.م بس 👎"}
+
+_PCT = re.compile(r"(\d{1,2})\s*%|(\d{1,2})\s*(?:percent|بالمية|في المية)", re.I)
+_MIN = re.compile(r"(?:orders?\s+(?:over|above|of|more than)|min(?:imum)?\s+(?:order|spend)(?:\s+of)?|"
+                  r"تتجاوز|اللي فوق|فوق|أكثر من|اكثر من|بحد أدنى|حد أدنى)\s*(?:EGP|LE)?\s*([\d,]{3,})", re.I)
+_BANKS = [("aaib|arab african", "البنك العربي الأفريقي"), ("nbe|national bank|الأهلي|الاهلي", "البنك الأهلي"),
+          ("cib|commercial international|التجاري الدولي", "CIB"), ("banque misr|bm card|بنك مصر", "بنك مصر"),
+          ("qnb", "QNB"), ("hsbc", "HSBC"), ("adib|abu dhabi islamic", "مصرف أبوظبي الإسلامي"),
+          ("valu|فاليو", "ValU"), ("emirates nbd|enbd", "الإمارات دبي الوطني"), ("banque du caire|بنك القاهرة", "بنك القاهرة")]
+_NEW = re.compile(r"new (?:users?|customers?)|first order|أول طلب|العملاء الجدد|للعملاء الجداد|welcome", re.I)
+_GROCERY = re.compile(r"supermarket|grocery|سوبر ?ماركت|بقالة", re.I)
+
+
+def code_line(code: str, details: str) -> str:
+    """One plain line instead of the coupon site's ad copy: how much off, up to what, and the catch."""
+    d = f"{code} {details or ''}"
+    parts = []
+    m = _PCT.search(details or "")
+    pct = int(m.group(1) or m.group(2)) if m else None
+    cap = code_cap(details)
+    if pct and cap:
+        parts.append(f"خصم {pct}% لحد <b>{int(cap):,} ج.م</b>")
+    elif pct:
+        parts.append(f"خصم {pct}%")
+    elif cap:
+        parts.append(f"خصم لحد <b>{int(cap):,} ج.م</b>")
+    m = _MIN.search(details or "")
+    if m and (v := int(m.group(1).replace(",", ""))) >= 100:
+        parts.append(f"للطلبات فوق {v:,} ج.م")
+    banks = {ar for rx, ar in _BANKS if re.search(rf"(?<![a-z])(?:{rx})(?![a-z])", d, re.I)}
+    if banks:
+        parts.append("بكارت " + " أو ".join(sorted(banks)) + " بس")
+    if _NEW.search(d):
+        parts.append("للعملاء الجداد")
+    if _GROCERY.search(details or ""):
+        parts.append("على السوبر ماركت")
+    if code in TRIED:
+        parts.append(TRIED[code])
+    elif not cap:
+        parts.append("الحد الأقصى مش مكتوب، جربه في السلة")
+    return " · ".join(parts)
+
+
+def _code_rank(c) -> tuple:
+    cap = code_cap(c["details"])
+    return (c["code"] in TRIED, cap is None, -(cap or 0))
 
 
 def codes_text(codes, title: str = "🎟️ <b>أكواد الخصم الشغالة دلوقتي</b>") -> str:
-    lines = [title, "(دوس على الكود عشان تنسخه — مترتبين من أكبر خصم حقيقي)", ""]
+    lines = [title, "(دوس على الكود تنسخه · الأكبر توفير الأول)"]
+    by_store: dict[str, list] = {}
     for c in sorted(codes, key=_code_rank):
-        home = STORE_HOME.get(c["store"], "")
-        name = STORE_LABELS.get(c["store"], c["store"])
-        store = f'<a href="{home}">{name}</a>' if home else name
-        lines.append(f"🏪 <b>{store}</b> — الكود: <code>{html.escape(c['code'])}</code>")
-        if c["details"]:
-            lines.append(f"    {html.escape(c['details'][:200])}")
-        cap = code_cap(c["details"])
-        if c["code"] in TRIED:
-            lines.append(f"    🧪 {TRIED[c['code']]}")
-        elif cap:
-            lines.append(f"    💰 أقصى توفير: <b>{egp(int(cap))}</b>")
-        else:
-            lines.append("    ⚠️ الحد الأقصى للخصم مش مكتوب، جربه في السلة قبل ما تعتمد عليه.")
-        lines.append("")
-    lines.append("\n⚠️ الأكواد دي جاية من مواقع كوبونات (Pricena وcodezmart وcode-khasem). اتأكد من الخصم في صفحة الدفع قبل ما تكمّل. أكواد البنوك محتاجة كارت البنك ده.")
+        by_store.setdefault(c["store"], []).append(c)
+    for st, cs in by_store.items():
+        home = STORE_HOME.get(st, "")
+        name = STORE_LABELS.get(st, st)
+        lines += ["", f'🏪 <b><a href="{home}">{name}</a></b>' if home else f"🏪 <b>{name}</b>"]
+        for c in cs:
+            lines.append(f"• <code>{html.escape(c['code'])}</code> — {code_line(c['code'], c['details'])}")
+    lines.append("\n⚠️ من مواقع كوبونات، فاتأكد من الخصم في صفحة الدفع قبل ما تدفع.")
     return "\n".join(lines)
 
 
