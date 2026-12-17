@@ -481,10 +481,36 @@ class Scanner:
         return out
 
     # ---------- products a user tracks by link (optional) ----------
+    # Shopify stores read only through their catalog feed (/products.json), never a product page or file:
+    # a pasted link or a watched product is answered from what the last feed pass saw
+    FEED_ONLY = frozenset({"kimo", "tradeline", "xprs"})
+
+    def from_feed(self, store, url: str) -> Product | None:
+        import re as _re
+        m = _re.search(r"/products/([^/?#]+)", url)
+        if not m:
+            return None
+        variant = _re.search(r"variant=(\d+)", url)
+        row = self.db.product(f"{store.name}:{variant.group(1)}") if variant else None
+        if row is None:                          # no variant in the link: the cheapest version the feed listed
+            row = self.db.con.execute(
+                "SELECT * FROM products WHERE store=? AND (url LIKE ? OR url LIKE ?) "
+                "ORDER BY oos_at IS NOT NULL, last_price LIMIT 1",
+                (store.name, f"%/products/{m.group(1)}?%", f"%/products/{m.group(1)}")).fetchone()
+        if row is None:
+            return None
+        return Product(store=row["store"], sku=row["key"].split(":", 1)[1], title=row["title"],
+                       price=row["last_price"], url=row["url"], list_price=row["last_list_price"],
+                       image=row["image"], brand=row["brand"], category=row["category"],
+                       in_stock=row["oos_at"] is None)
+
     async def check_product(self, url: str) -> tuple[Product | None, DealInfo | None]:
         store = self.store_for_url(url)
         if store is None:
             return None, None
+        if store.name in self.FEED_ONLY:         # nothing new to record: the feed already did
+            p = self.from_feed(store, url)
+            return (p, analyze(self.db, p) if p is not None and p.in_stock else None)
         p = await store.fetch(url)
         if p is None:
             return None, None

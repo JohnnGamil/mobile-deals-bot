@@ -162,7 +162,7 @@ class PriceBot:
         self.db.ensure_user(chat)
         store = self.scanner.store_for_url(url)
         if store is None:
-            await u.message.reply_text("اللينك ده مش من المتاجر اللي البوت بيتابعها (أمازون، نون، جوميا، بي تك، فودافون، أورنج، الشيخ، دريم 2000، موبايلاتي، 2B، راية، تريد لاين، كيمو) 🤔")
+            await u.message.reply_text("اللينك ده مش من المتاجر اللي البوت بيتابعها (أمازون، نون، جوميا، بي تك، فودافون، أورنج، الشيخ، دريم 2000، موبايلاتي، 2B، راية، تريد لاين، كيمو، XPRS) 🤔")
             return
         wait = await u.message.reply_text("⏳ بجيب السعر...")
         try:

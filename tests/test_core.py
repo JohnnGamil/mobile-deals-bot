@@ -2045,6 +2045,25 @@ def test_vivobook_is_asus():
     assert normalize_brand(None, "فيفو V50 لايت") == "vivo"
 
 
+def test_shopify_links_answered_from_feed():
+    from pricebot.stores.kimo import Kimo
+    db = DB(":memory:")
+    db.record(_prod("kimo", "4455", "Samsung Galaxy A17 128GB - Black", 12000, category="mobiles"))
+    db.con.execute("UPDATE products SET url='https://www.kimostore.net/products/galaxy-a17?variant=4455' WHERE key='kimo:4455'")
+    db.con.commit()
+    k = Kimo(None, "test")
+    async def no_page(url):
+        raise AssertionError("a Shopify product page was opened")
+    k.fetch = no_page
+    sc = Scanner(Config(), db, {"kimo": k}, None)
+    p, d = asyncio.run(sc.check_product("https://www.kimostore.net/products/galaxy-a17?variant=4455"))
+    assert p is not None and p.price == 12000 and p.key == "kimo:4455" and p.in_stock
+    p, _ = asyncio.run(sc.check_product("https://www.kimostore.net/products/galaxy-a17"))   # no variant: by handle
+    assert p is not None and p.key == "kimo:4455"
+    p, d = asyncio.run(sc.check_product("https://www.kimostore.net/products/not-in-feed"))
+    assert p is None and d is None
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
