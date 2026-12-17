@@ -119,12 +119,8 @@ def report(db, labels: dict[str, str]) -> str:
 
 
 def _ago(seconds: float) -> str:
-    s = int(max(0, seconds))
-    if s < 3600:
-        return f"{max(1, s // 60)} دقيقة"
-    if s < 86400:
-        return f"{s // 3600} ساعة"
-    return f"{s // 86400} يوم"
+    from .words import ago
+    return ago(seconds)
 
 
 def _esc(t: str) -> str:

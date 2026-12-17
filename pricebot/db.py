@@ -8,6 +8,7 @@ import html
 import time
 
 from .stores import Product
+from .words import count
 
 ALL_STORES = "amazon,jumia,noon,btech,dream2000,vodafone,alsheikh,mobilaty,twob,orange,raya,tradeline,kimo,xprs"
 KEYS_VERSION = "20"
@@ -689,12 +690,12 @@ class DB:
         n = len(daily)
         cheaper_days = sum(1 for p in daily if p < price - 0.5)
         if price <= low * 1.005:
-            return f"🟢 ده أقل سعر في آخر {n} يوم"
+            return f"🟢 ده أقل سعر في آخر {count(n, 'd')}"
         if high > low * 1.03 and cheaper_days / n <= 0.25:
-            return f"🟢 سعر كويس: أرخص من معظم آخر {n} يوم (أقل سعر كان {low:,.0f})"
+            return f"🟢 سعر كويس: أرخص من معظم آخر {count(n, 'd')} (أقل سعر كان {low:,.0f})"
         if high > low * 1.03 and cheaper_days / n >= 0.75:
-            return f"🔴 أغلى من المعتاد: في آخر {n} يوم كان بيوصل لـ {low:,.0f}، لو مش مستعجل استنى"
-        return f"🟡 سعر عادي: في آخر {n} يوم كان بين {low:,.0f} و {high:,.0f}"
+            return f"🔴 أغلى من العادي: في آخر {count(n, 'd')} كان بيوصل لـ {low:,.0f}، لو مش مستعجل استنى"
+        return f"🟡 سعره عادي: في آخر {count(n, 'd')} كان بين {low:,.0f} و {high:,.0f}"
 
     def daily_lows(self, keys: list[str], days: int) -> list[float]:
         """The cheapest price of these listings on each day of the last `days` that any of them was known,

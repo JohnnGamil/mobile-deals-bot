@@ -25,6 +25,7 @@ from . import installments
 from .db import ALL_STORES, DB
 from .deals import DAY, DealInfo
 from .catalog import short_title, SECTION_NAMES, find_section, normalize_brand
+from .words import count
 from .messages import (offer_text, stores_word, seen_ago, trending_text, weekly_market_text, fake_text, ranking_text, installment_digest_text, market_text, monthly_text, installment_map_text, HELP, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text,
                        keyword_alert_text, price_text, budget_text)
 from .scanner import Scanner
@@ -366,7 +367,7 @@ class PriceBot:
             span = (max(t for t, _, _ in allpts) - min(t for t, _, _ in allpts)) / 86400
             lines += ["", f"📉 أقل سعر اتسجل: <b>{egp(low[1])}</b> في {low[2]} ({day(low[0])})",
                       f"📈 أعلى سعر اتسجل: {egp(high[1])} في {high[2]} ({day(high[0])})",
-                      f"🕒 بنتابعه من {round(span)} يوم" if span >= 1 else f"🕒 بنتابعه من {max(1, round(span * 24))} ساعة"]
+                      f"🕒 بنتابعه من {count(span, 'd')}" if span >= 1 else f"🕒 بنتابعه من {count(max(1, span * 24), 'h')}"]
             lines[-1] += f" ({len(allpts)} قراءة)"
         verdict = self.db.price_verdict(self.db.model_keys(prod), prod["last_price"])
         if verdict:
@@ -688,7 +689,7 @@ class PriceBot:
         if left > 0:
             await u.effective_message.reply_text(
                 f"🆕 لسه بنتعرف على كل الموبايلات اللي في المتاجر، عشان مانقولش على موبايل قديم إنه جديد.\n"
-                f"القايمة دي هتشتغل بعد {left} يوم، وساعتها هبعتلك أول ما موبايل جديد ينزل في متجرين أو أكتر.")
+                f"القايمة دي هتشتغل بعد {count(left, 'd')}، وساعتها هبعتلك أول ما موبايل جديد ينزل في متجرين أو أكتر.")
             return
         launches = self.db.new_models(days=30)[:15]
         if not launches:
@@ -700,7 +701,7 @@ class PriceBot:
             days = int((time.time() - m["first"]) // DAY)
             lines.append(f"📱 <a href=\"{html.escape(r['url'])}\">{html.escape(short_title(r['title'], 70))}</a>\n"
                          f"   من {r['last_price']:,.0f} ج.م · {stores_word(len(m['stores']))} · "
-                         + ("النهارده" if days == 0 else f"من {days} يوم"))
+                         + ("النهارده" if days == 0 else f"من {count(days, 'd')}"))
         await u.effective_message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML,
                                              disable_web_page_preview=True)
 
@@ -912,7 +913,7 @@ class PriceBot:
                  f"🧾 قراءات أسعار محفوظة: {st['points']:,}"]
         if lr:
             mins = round((time.time() - lr["at"]) / 60)
-            lines.append(f"🔄 آخر لفة: من {mins} دقيقة ({lr['products']:,} منتج في {lr['seconds']} ثانية، "
+            lines.append(f"🔄 آخر لفة: من {count(mins, 'm')} ({lr['products']:,} منتج في {lr['seconds']} ثانية، "
                          f"{lr['alerts']} تنبيه)")
             if lr.get("blocked"):
                 lines.append("⏳ متوقف مؤقتاً: " + "، ".join(lr["blocked"]))

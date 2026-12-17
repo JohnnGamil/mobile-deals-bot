@@ -7,6 +7,7 @@ import time
 
 from . import installments
 from .catalog import short_title
+from .words import count
 from .deals import DAY, DealInfo
 from .stores import STORE_LABELS, Product
 
@@ -114,7 +115,7 @@ def history_text(title: str, rows, now: int | None = None) -> str:
         f"أعلى سعر: {egp(max(prices))}",
         f"المتوسط: {egp(sum(prices) / len(prices))}",
         f"دلوقتي: {egp(prices[-1])}",
-        f"({len(prices)} قراءة على مدار {days} يوم)",
+        f"({len(prices)} قراءة على مدار {count(days, 'd')})",
     ])
 
 
@@ -197,8 +198,8 @@ def seen_ago(row, now: float | None = None) -> str:
         return ""
     if age < 3 * 3600 or age > 30 * 86400:
         return ""
-    h = round(age / 3600)
-    return f" (🕒 السعر ده من {'يوم' if h >= 24 and h < 48 else f'{h // 24} أيام' if h >= 48 else f'{h} {"ساعات" if h <= 10 else "ساعة"}'})"
+    from .words import ago
+    return f" (🕒 السعر ده من {ago(age)})"
 
 
 def stores_word(n: int) -> str:

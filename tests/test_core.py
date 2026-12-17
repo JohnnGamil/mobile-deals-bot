@@ -2129,6 +2129,12 @@ def test_deal_text_is_short():
     assert len(text.split("\n")) <= 6
 
 
+def test_egyptian_counting():
+    from pricebot.words import count, ago
+    assert [count(n, "d") for n in (1, 2, 5, 11)] == ["يوم", "يومين", "5 أيام", "11 يوم"]
+    assert [ago(s) for s in (30, 120, 540, 7200, 36000, 172800)] == ["دقيقة", "دقيقتين", "9 دقايق", "ساعتين", "10 ساعات", "يومين"]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
