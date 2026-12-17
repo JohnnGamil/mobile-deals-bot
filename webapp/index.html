@@ -111,6 +111,12 @@
   .cmp .win { color: var(--real); font-weight: 600; }
   .cmp .num { font-family: var(--num); }
   .acts .cmp-add[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .details { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+  .shop { display: block; margin-top: 12px; font-size: 14px; color: var(--hint); }
+  .shop input { display: block; width: 100%; margin-top: 6px; padding: 10px 12px; border-radius: 10px;
+    border: 1px solid var(--line); background: transparent; color: inherit; font: inherit; }
+  .shopv { margin-top: 8px; line-height: 1.6; }
+  .shopv small { color: var(--hint); }
   .acts .watch { background: var(--brass); border-color: var(--brass); color: #1b1f3b; font-weight: 600; }
 
   .slider-card h2, .section-title { font: 700 18px var(--display); margin: 0 0 6px; }
@@ -227,6 +233,7 @@ const fmt = n => Math.round(n).toLocaleString("en-US");
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 const monthsWord = m => (m >= 3 && m <= 10) ? `${m} شهور` : `${m} شهر`;
 let D, LABEL = {}, BANKS = [];
+const digits = s => s.replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
 
 function openLink(u) { if (tg && tg.openLink) tg.openLink(u); else window.open(u, "_blank", "noopener"); }
 
@@ -276,7 +283,6 @@ function queryWords(q) {
 // "سامسونج تحت 15 ألف", "فوق 20000", "under 10k": a price bound in the search box, taken out of the words
 function priceQuery(q) {
   let lo = 0, hi = 0;
-  const digits = s => s.replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
   const amount = (n, unit) => { let v = +digits(n).replace(/[,،]/g, ""); if (unit || v < 1000) v *= 1000; return v; };
   q = q.replace(/(تحت|اقل من|أقل من|under|below|<)\s*([\d٠-٩][\d٠-٩,،.]*)\s*(الف|ألف|آلاف|الاف|k)?/gi, (_, w, n, u) => { hi = amount(n, u); return " "; })
        .replace(/(فوق|اكتر من|أكتر من|اكثر من|أكثر من|over|above|>)\s*([\d٠-٩][\d٠-٩,،.]*)\s*(الف|ألف|آلاف|الاف|k)?/gi, (_, w, n, u) => { lo = amount(n, u); return " "; });
@@ -377,10 +383,10 @@ function verdict(m) {
   const past = (m.h || []).slice(0, -1).map(p => p[1]);        // the days before today
   if (past.length < 2) return "";
   const now = m.o[0].p, low = Math.min(...past), avg = past.reduce((a, b) => a + b, 0) / past.length;
-  const days = `آخر ${past.length + 1} أيام`;
-  if (now < low * 0.995) return `<div class="verdict v-low">🟢 أرخص سعر شافه البوت في ${days} (كان ${fmt(low)})</div>`;
-  if (now > avg * 1.02) return `<div class="verdict v-high">🔴 أغلى من متوسط ${days} بـ ${((now / avg - 1) * 100).toFixed(0)}% — لو مش مستعجل استنى</div>`;
-  return `<div class="verdict v-mid">🟡 سعره العادي في ${days}</div>`;
+  const n = past.length + 1;
+  if (now < low * 0.995) return `<div class="verdict v-low">🟢 نزل: أرخص سعر من ${n} أيام. وقت كويس تشتري</div>`;
+  if (now > avg * 1.02) return `<div class="verdict v-high">🔴 غالي دلوقتي: أغلى من العادي بـ ${((now / avg - 1) * 100).toFixed(0)}%. لو مش مستعجل استنى</div>`;
+  return `<div class="verdict v-mid">🟡 سعره ثابت من ${n} أيام، مانزلش ولا زاد</div>`;
 }
 // saved phones: kept on this phone only (no account), with the price when you saved it
 const favs = () => { try { return JSON.parse(localStorage.favs || "{}"); } catch (e) { return {}; } };
@@ -503,13 +509,12 @@ function renderList() {
     const inst = m.o.map(o => ({o, mo: cardMonths(decode(o.i), bank)})).filter(x => x.mo)
       .sort((a, b) => b.mo - a.mo || a.o.p - b.o.p)[0];
     const plan = inst ? inst.mo : 0;
-    const where = inst ? (inst.o === best ? " (في نفس المتجر الأرخص)"
-      : ` في <bdi>${esc(LABEL[inst.o.s] || inst.o.s)}</bdi> بـ ${fmt(inst.o.p)} (${fmt(inst.o.p / inst.mo)} في الشهر)`) : "";
+    const where = inst ? `: <b>${fmt(inst.o.p / inst.mo)}</b> في الشهر (<bdi>${esc(LABEL[inst.o.s] || inst.o.s)}</bdi>)` : "";
     return `<article class="card model" data-i="${D.models.indexOf(m)}" tabindex="0">
       <div class="top"><h3><button class="star" data-fav="${esc(m.id)}" aria-label="احفظ">${favs()[m.id] ? "⭐" : "☆"}</button>${esc(m.t)}</h3>
         <span class="price">${fmt(best.p)} <small>ج.م</small></span></div>
-      ${verdict(m)}${sinceSaved(m)}${myStoreLine(m, mine)}${ramPrices(m)}${upgrade(m)}${prevGen(m)}${nextGen(m)}${unpaidTwin(m)}
-      <div class="sub">${m.o.length > 1 ? `في ${storesWord(m.o.length)} · أغلاهم بـ ${fmt(m.o.at(-1).p)}` : "في متجر واحد"}${plan ? `<br>💳 ${bank ? `بكارت ${esc(bank)} ` : ""}لحد ${monthsWord(plan)} بدون فوايد${where}` : (bank && m.o.some(o => o.i) ? ` · 💳 مفيش تقسيط بدون فوايد بكارت ${esc(bank)}` : "")}</div>
+      ${verdict(m)}${sinceSaved(m)}${myStoreLine(m, mine)}
+      <div class="sub">${plan ? `💳 ${monthsWord(plan)} بدون فوايد${where}` : (bank && m.o.some(o => o.i) ? `💳 مفيش تقسيط بدون فوايد بكارت ${esc(bank)}` : "")}</div>
       ${m.o.length > 1 ? ladder(m.o) : ""}<div class="more"></div></article>`;
   }).join("") : `<p class="empty">مفيش موبايل بالاسم ده في آخر يومين. جرّب اسم أقصر، زي A57 أو S26.</p>`;
 }
@@ -517,12 +522,35 @@ function expand(card) {
   const box = card.querySelector(".more");
   if (box.innerHTML) { box.innerHTML = ""; return; }
   const m = D.models[+card.dataset.i], bank = localStorage.bank || "";
-  box.innerHTML = `<div class="offers">${m.o.map(o => offerRow(o, bank)).join("")}</div>${spark(m.h)}
+  const extra = ramPrices(m) + upgrade(m) + prevGen(m) + nextGen(m) + unpaidTwin(m);
+  const spread = m.o.length > 1 ? `<div class="sub">🏪 في ${storesWord(m.o.length)} · الفرق بين أرخص وأغلى متجر ${fmt(m.o.at(-1).p - m.o[0].p)}</div>` : "";
+  box.innerHTML = `${extra || spread ? `<div class="details">${extra}${spread}</div>` : ""}<div class="offers">${m.o.map(o => offerRow(o, bank)).join("")}</div>${spark(m.h)}
     <div class="acts"><button class="watch" data-m="${esc(m.id)}">🔔 نبهني لو نزل عن ${fmt(m.o[0].p)}</button>
       <button class="watch" data-m="${esc(m.id)}" data-pct="10" title="هبعتلك بس لما ينزل 10%">🎯 لو وصل ${fmt(m.o[0].p * 0.9)}</button>
     <button class="share" data-t="${esc(m.t)}">↗️ ابعته لحد</button>
-    <button class="cmp-add" data-c="${esc(m.id)}" aria-pressed="${cmp.includes(m.id)}">⚖️ ${cmp.includes(m.id) ? "في المقارنة" : "قارن"}</button></div>`;
+    <button class="cmp-add" data-c="${esc(m.id)}" aria-pressed="${cmp.includes(m.id)}">⚖️ ${cmp.includes(m.id) ? "في المقارنة" : "قارن"}</button></div>
+    <label class="shop">🏷️ في محل وعارضين عليك سعر؟
+      <input type="text" inputmode="numeric" data-shop="${card.dataset.i}" placeholder="اكتب السعر، مثلًا ${fmt(Math.round(m.o[0].p * 1.05 / 100) * 100)}"></label>
+    <div class="shopv" aria-live="polite"></div>`;
 }
+// a shop's price next to the cheapest online one (same thresholds as the bot's "S26 بـ 45000 كويس؟")
+function shopVerdict(offered, m) {
+  const best = m.o[0].p, d = offered - best, pct = d / best * 100, where = LABEL[m.o[0].s] || m.o[0].s;
+  if (!offered || offered < 500) return "";
+  let head;
+  if (offered < best * 0.7) head = `⚠️ <b>أرخص من السوق بكتير</b> (${Math.round(-pct)}%). اتأكد إنه جديد بضمان الوكيل ونفس الرام والمساحة والضريبة مدفوعة`;
+  else if (d <= 0) head = `🔥 <b>لقطة!</b> أرخص من أونلاين بـ ${fmt(-d)}` + (pct < -5 ? ". بس اتأكد إنه جديد بضمان الوكيل" : "");
+  else if (pct <= 3) head = `✅ <b>سعر كويس</b>: الفرق عن أونلاين ${fmt(d)} بس`;
+  else if (pct <= 8) head = `🟡 <b>مقبول</b>، أغلى من أونلاين بـ ${fmt(d)} (${Math.round(pct)}%)`;
+  else head = `🔴 <b>غالي</b>: أغلى من أونلاين بـ ${fmt(d)} (${Math.round(pct)}%)`;
+  return head + `<br><small>أرخص سعر أونلاين ${fmt(best)} في ${esc(where)}${d > 0 && pct > 3 ? ": قوله للبياع، يمكن ينزل" : ""}</small>`;
+}
+document.addEventListener("input", e => {
+  const inp = e.target.closest("[data-shop]");
+  if (!inp) return;
+  const v = +digits(inp.value).replace(/[^\d.]/g, "");
+  inp.closest(".more").querySelector(".shopv").innerHTML = shopVerdict(v < 1000 && v >= 1 && /الف|ألف|k/i.test(inp.value) ? v * 1000 : v, D.models[+inp.dataset.shop]);
+});
 
 // compare up to 3 phones side by side (kept on this phone only)
 let cmp = (() => { try { return JSON.parse(localStorage.cmp || "[]"); } catch (e) { return []; } })();
