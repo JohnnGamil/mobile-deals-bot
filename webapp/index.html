@@ -897,6 +897,16 @@ document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.cl
 $("#q").addEventListener("input", renderList);
 $("#monthly").addEventListener("input", renderFits);
 $("#bank").addEventListener("change", () => { $("#bank2").value = $("#bank").value; renderFits(); renderList(); });
+// the search box's hint walks through what it understands (S26, a budget, a monthly installment...)
+const HINTS = ["ابحث عن موبايل أو أي منتج: S26، ثلاجة، لابتوب…", "جرّب: سامسونج تحت 15 ألف", "جرّب: قسط 1000 في الشهر",
+  "جرّب: ايفون فوق 60 الف", "جرّب: رينو 16 اف", "جرّب: ريدمي نوت 15 برو"];
+let hintAt = 0;
+setInterval(() => {
+  const q = $("#q");
+  if (q.value || document.activeElement === q || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  hintAt = (hintAt + 1) % HINTS.length;
+  q.placeholder = HINTS[hintAt];
+}, 3500);
 $("#mystore").addEventListener("change", () => { localStorage.mystore = $("#mystore").value; renderList(); });
 $("#bank2").addEventListener("change", () => { localStorage.bank = $("#bank").value = $("#bank2").value; renderList(); });
 
