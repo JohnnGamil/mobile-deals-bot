@@ -2294,6 +2294,21 @@ def test_arabic_names_checked_by_hand():
         "LC Waikiki Striped Detail Bustier with Removable Pads": "ملابس داخلية",
         "Ugreen 10170 HDMI Monitor Cable 10m - Black": None,                      # (cable vs monitor: either is fine)
     }
+    cases.update({                                   # second hand check
+        "Xigmatek Heaven ARGB Gaming Mid Tower Case": "كيسة كمبيوتر",
+        "ELTERAZONE Universal Samsung Tv Remote All Led Qled": "ريموت",
+        "Mienta - Stand Fan 18\" With Remote Control NeoAir": "مروحة",
+        "LG 65 inch OLED AI B5 4K 120Hz Smart TV Magic Remote WebOS25": "تلفزيون",
+        "Lutz Marx Bathub Mixer Chrome - E11032104": "خلاط / حنفية مية",
+        "TP-LINK 8 Port Fast Ethernet 10 100Mbps PoE Switch 4 Ports 57W Desktop Plug & Play": "سويتش شبكة",
+        "Hp MONITOR S5 527DA 27\" FHD Display Dual speaker + Height adjustable": "شاشة كمبيوتر",
+        "Cantu Care For Kids Nourishing Conditioner - 237 Ml": "بلسم",
+        "Arda Ruler Scale 30 cm": "مسطرة", "Scenti Slim Short Diffuser - Black": "معطر جو / فواحة",
+        "HQ Laptop Power Cable 1.8m - Black": "سلك / كابل", "EPSON EcoTank Pigment Ink Bottle 110 Black": "حبر طابعة",
+        "Dell Inspiron 7490": "لابتوب", "HP Desktop PC 290 G9": "كمبيوتر مكتبي",
+        "Funko Pop Games: LOL - Viego League of Legends Collectible Vinyl Figure Gift for Fans": "مجسم / فيجر",
+        "Dell Pro KM5221W - Keyboard and Mouse Set Wireless QWERTY UK Black for Latitude": "كيبورد وماوس",
+    })
     for title, want in cases.items():
         if want:
             assert a(title) == want, (title, a(title))

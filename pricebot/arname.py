@@ -9,6 +9,37 @@ import re
 
 # (English words, Arabic). Longer phrases are listed before the words inside them.
 _NOUNS: list[tuple[str, str]] = [
+    # second hand check (2026-12-17). "~" = a spec word: names the thing only when nothing else does
+    ("(?:pc|computer|gaming|mid|full|mini|micro)[- ]tower case|pc case|computer case|tower case", "كيسة كمبيوتر"),
+    # a remote's title then lists the TVs it works with ("Tv Remote All Led Qled"): those words are its own
+    ("(?:tv[- ]remote|(?:replacement|universal|ac|air conditioner|voice) remote(?: controls?)?|remote controls? (?:replacement|for))(?: [a-z0-9]+)*", "ريموت"),
+    ("remote(?: controls?)?", "~ريموت"),
+    ("air coolers?|evaporative coolers?|desert coolers?", "مبرد هواء (تكييف صحراوي)"),
+    ("keyboard (?:and|&|\\+) mouse(?: set| combo| bundle)?|mouse (?:and|&) keyboard(?: set| combo)?", "كيبورد وماوس"),           # "Stand Fan With Remote Control": a fan
+    ("(?:bath(?:tub|ub)?|basin|sink|kitchen|shower|wash ?basin) mixer|faucets?|water taps?", "خلاط / حنفية مية"),
+    ("desktop", "~كمبيوتر مكتبي"),
+    ("(?:dual|built-in|stereo|integrated) speakers?", "~سماعة / مكبر صوت"),
+    ("ruler scale|rulers?", "مسطرة"), ("(?:reed |aroma |scent |oil )?diffusers?", "معطر جو / فواحة"),
+    ("(?:power|charging|charger|usb|hdmi|network|ethernet|data|aux|audio|extension|printer|sata) cables?|patch cord",
+     "سلك / كابل"),
+    ("ink bottles?|ink cartridges?|printer ink|toner(?: cartridge)?", "حبر طابعة"),
+    ("ear wax|ear (?:cleaning|pick)|earwax", "أداة تنظيف ودن"),
+    ("intercom|door station|video doorbell|doorbell", "انتركم / جرس باب"),
+    ("dashboard (?:pad|cover|mat)", "فرش طابلوه عربية"),
+    ("electric planer|planer|drill(?: driver)?|angle grinder|grinder|jigsaw|circular saw|saw|screwdriver set|heat gun|glue gun", "عدة كهربا"),
+    ("(?:ssd|hdd|nvme|m\\.2|hard drive) enclosure|enclosure", "علبة هارد"),
+    ("panty|panties|boyshorts?|thongs?|briefs", "ملابس داخلية"),
+    ("inspiron|ideapad|thinkpad|vivobook|zenbook|pavilion|aspire|latitude|elitebook|probook|victus|nitro 5|tuf gaming f\\d+", "~لابتوب"),
+    ("drill bits?|saw blades?|hole saws?|grinding discs?|cutting discs?", "بنط / سلاح عدة"),
+    ("badminton(?: set)?|rackets?|racquets?|paddle set", "مضرب"), ("nebuli[sz]ers?|inhalers?", "جهاز بخار (نيبولايزر)"),
+    ("foot (?:rasp|file)|callus remover|pedicure(?: set| kit)?", "جهاز باديكير"),
+    ("roller skates?|skate shoes?|ice skates?", "باتيناج"), ("swimming goggles?", "نضارة سباحة"),
+    ("coffee pots?|dallah|turkish coffee pot|coffee maker pot", "كنكة / دلة قهوة"),
+    ("cutlery tray|drawer organizer|cutlery organizer", "منظم أدراج"),
+    ("sun ?shade|shade sail|shade net", "مظلة / شبكة تظليل"),
+    ("wrist brace|knee (?:brace|support)|wrist support|ankle (?:brace|support)|back brace|brace", "دعامة / رباط ضاغط"),
+    ("valve caps?|valve stem caps?", "غطا بلف كاوتش"),
+    ("stove (?:foil|cover|protector)", "غطاء بوتاجاز"),
     # checked by hand on real titles: things that were named wrong (2026-12-17)
     ("(?:xiaomi|redmi|honor|lenovo|huawei|oppo|realme|samsung|galaxy|poco|oneplus|infinix|tecno) pad(?: \\d+\\w*)?|matepad|pad \\d+\\w*", "تابلت"),
     ("all-in-one (?:trimmer|series|styling)|style & shave|shave", "ماكينة حلاقة وتشذيب"),
@@ -92,14 +123,15 @@ _NOUNS: list[tuple[str, str]] = [
     ("robot vacuum|robotic vacuum", "مكنسة روبوت"), ("vacuum cleaner|vacuum|hoover", "مكنسة كهربا"),
     ("steam iron|garment steamer|steamer|iron", "مكواة"), ("air conditioner|split ac", "تكييف"),
     ("air purifier", "منقي هوا"), ("humidifier", "جهاز ترطيب"), ("dehumidifier", "جهاز إزالة رطوبة"),
-    ("ceiling fan|stand fan|tower fan|fan", "مروحة"), ("heater|radiator", "دفاية"), ("water heater|geyser", "سخان"),
+    ("(?:ceiling|stand|tower|pedestal|table|desk|wall mount|wall|exhaust|floor|box|usb|mini|electric|stroller|clip|neck|handheld|portable|rechargeable) fans?", "مروحة"),
+    ("fans?", "~مروحة"), ("heater|radiator", "دفاية"), ("water heater|geyser", "سخان"),
     ("bed sheets?|bedsheets?|sheet set|fitted sheet", "ملاية سرير"), ("duvet cover|duvet|comforter|quilt", "لحاف / كوفرتة"),
     ("pillow ?cases?", "كيس مخدة"), ("pillow", "مخدة"), ("blanket", "بطانية"), ("mattress", "مرتبة"), ("towels?", "فوطة"),
     ("curtains?", "ستارة"), ("carpet|rug", "سجادة"), ("door", "باب"), ("lamp|light bulb|led bulb|bulb", "لمبة / أباجورة"),
     ("detergent|washing powder|laundry", "مسحوق غسيل"), ("dishwashing liquid|dish soap", "سائل أطباق"),
     ("tissues?|napkins?", "مناديل"), ("diapers?|nappies", "بامبرز"),
     # computers & electronics
-    ("gaming laptop|laptop|notebook|macbook|chromebook", "لابتوب"), ("all-in-one (?:pc|desktop|computer)|desktop pc|desktop computer|desktop|tower pc|pc tower|mini pc", "كمبيوتر مكتبي"),
+    ("gaming laptop|laptop|notebook|macbook|chromebook", "لابتوب"), ("all-in-one (?:pc|desktop|computer)|desktop pc|desktop computer|tower pc|pc tower|mini pc", "كمبيوتر مكتبي"),
     ("monitor", "شاشة كمبيوتر"), ("keyboard", "كيبورد"), ("mouse pad|mousepad", "ماوس باد"), ("mouse", "ماوس"),
     ("webcam", "كاميرا ويب"), ("headset|headphones?|earphones?|earbuds|buds|airpods|in-ear|over-ear", "سماعة"),
     ("speaker|soundbar|sound bar", "سماعة / مكبر صوت"), ("microphone|mic", "مايك"),
@@ -145,17 +177,23 @@ _NOUNS: list[tuple[str, str]] = [
 _WEAK = {"هارد", "رامات", "بروسيسور", "كارت شاشة", "بطارية", "كابل", "زيت", "شاي", "قهوة", "باب", "كورة", "مايك", "توب / بادي",
          "جهاز ألعاب"}   # "Game Pad DualSense PlayStation 5": a controller; the console only says what it's for
 _PATTERNS = [(re.compile(rf"(?<![a-z0-9])(?:{words})(?![a-z0-9])", re.I), ar) for words, ar in _NOUNS]
+_WEAK_RX = {rx for rx, ar in _PATTERNS if ar.startswith("~")}     # spec words: "PoE Switch ... Desktop"
+_PATTERNS = [(rx, ar.lstrip("~")) for rx, ar in _PATTERNS]
 _CUT = re.compile(r"\s(?:for|with|compatible|fits|-|–|\||\+)\s|[,(\[+]", re.I)
 _FOR = re.compile(r"\s(?:for|compatible(?: with)?|fits)\s", re.I)
 _ARABIC = re.compile(r"[\u0600-\u06FF]")
+_PERSON = re.compile(r"(?:kids|children|child|men|women|man|woman|ladies|baby|babies|boys?|girls?|adults?|him|her|"
+                     r"teens?|toddlers?|infants?|unisex|home|everyone|business|office use)(?![a-z])", re.I)
 
 
 def _head_noun(part: str, strong_only: bool = False) -> str | None:
     found = []                                       # (end, -start, weak, arabic)
     for rx, ar in _PATTERNS:
         for m in rx.finditer(part):
-            found.append((m.end(), -m.start(), ar in _WEAK, ar))
-    strong = [f for f in found if not f[2]]
+            found.append((m.end(), -m.start(), ar in _WEAK or rx in _WEAK_RX, ar))
+    weak_spans = [(-f[1], f[0]) for f in found if f[2]]
+    found = [f for f in found if f[2] or not any(s <= -f[1] and f[0] <= e for s, e in weak_spans)]
+    strong = [f for f in found if not f[2]]          # ("Dual speaker": the speaker inside a spec phrase is spec)
     if strong_only:
         found = strong
     return max(strong or found)[3] if (strong or found) else None   # the match that ends last: the head noun
@@ -173,6 +211,8 @@ def arabic_name(title: str | None, category: str | None = None) -> str | None:
     if name:
         return name
     m = _FOR.search(t)
+    if m and _PERSON.match(t[m.end():]):               # "Conditioner For Kids": who it's for, not an add-on
+        m = None
     if m and m.start() <= len(head) + 1:            # "Protect for Airpods 4": a thing FOR airpods, not airpods
         after = _CUT.split(t[m.end():], maxsplit=1)[0]
         target = _head_noun(after, strong_only=True)
