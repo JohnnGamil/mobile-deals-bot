@@ -276,6 +276,7 @@ class PriceBot:
     # ---------- @bot search from any chat ----------
     async def on_inline(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         """'@MobileDealsEG_bot S26 FE' in any chat: the cheapest offers, one tap to send one."""
+        from .webexport import display_name
         from telegram import InlineQueryResultArticle, InputTextMessageContent
         q = u.inline_query
         words = (q.query or "").strip()
@@ -313,7 +314,8 @@ class PriceBot:
             results.append(InlineQueryResultArticle(
                 id=str(len(results)), title=f"{egp(r['last_price'])} · {label}"
                 + (" · ✅ الأرخص" if market and market["stores"] > 1 and r["last_price"] <= market["low"] else ""),
-                description=short_title(r["title"], 100), thumbnail_url=r["image"] or None, reply_markup=kb,
+                description=(display_name(r["model_key"], [r["title"]]) if r["model_key"] else None)
+                or short_title(r["title"], 100), thumbnail_url=r["image"] or None, reply_markup=kb,
                 input_message_content=InputTextMessageContent(text, parse_mode=ParseMode.HTML)))
             if len(results) >= 10:
                 break
@@ -979,7 +981,8 @@ class PriceBot:
         if low is None:
             await self.app.bot.send_message(chat, "الموبايل ده مش لاقيه في المتاجر دلوقتي. افتح التطبيق تاني واختاره.")
             return
-        title = short_title(low["title"], 90)
+        from .webexport import display_name
+        title = display_name(mk, [low["title"]]) or short_title(low["title"], 90)    # "Oppo Reno 16F 5G 256GB"
         self.db.add_model_watch(chat, mk, title, low["last_price"])
         store = STORE_LABELS.get(low["store"], low["store"])
         await self.app.bot.send_message(
