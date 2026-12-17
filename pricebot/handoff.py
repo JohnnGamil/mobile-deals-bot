@@ -58,14 +58,24 @@ async def _gh(*args: str, timeout: float = 30) -> object:
 
 
 RECHECK_S = 10
+BEAT_OK_AT = 0.0         # when GitHub last took the laptop's heartbeat (LAPTOP_SEEN); runs count it fresh for 20 min
+
+
+def _beat_fresh() -> bool:
+    import time
+    return time.time() - BEAT_OK_AT < 600
 
 
 def run_is_answering(jobs: list[dict]) -> bool:
     """Could this (unfinished) cloud run be polling Telegram now or in a moment?"""
+    # not started yet: it decides at its start. With a fresh heartbeat it will see the laptop on and stand by,
+    # so waiting for it only leaves nobody answering (02:06: a scheduled run queued behind a standing-by one)
     if not jobs:
-        return True                               # not started yet: it hasn't decided
+        return not _beat_fresh()
     for job in jobs:
         if job.get("status") in ("queued", "waiting", "pending", "requested"):
+            if _beat_fresh():
+                continue
             return True
         steps = {s.get("name"): s for s in job.get("steps") or []}
         check, poll = steps.get(CHECK_STEP), steps.get(POLL_STEP)
@@ -143,6 +153,8 @@ async def heartbeat() -> None:
         proc = await asyncio.create_subprocess_exec(
             gh_path(), "variable", "set", "LAPTOP_SEEN", "-R", os.getenv("SYNC_REPO", ""), "-b", str(int(time.time())),
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, creationflags=flags)
-        await asyncio.wait_for(proc.wait(), 60)
+        if await asyncio.wait_for(proc.wait(), 60) == 0:
+            global BEAT_OK_AT
+            BEAT_OK_AT = time.time()
     except Exception as e:
         log.info("handoff: heartbeat failed (%s)", e)

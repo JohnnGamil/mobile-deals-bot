@@ -511,6 +511,13 @@ def test_handoff_knows_when_the_cloud_answers_telegram():
     done, todo = ("completed", "success"), ("pending", None)
     assert run_is_answering([])                                                   # run created, no job yet
     assert run_is_answering(job("queued"))                                        # waiting for a runner
+    from pricebot import handoff
+    handoff.BEAT_OK_AT = time.time()          # GitHub has the laptop's fresh heartbeat: a queued run will stand by
+    try:
+        assert not run_is_answering([]) and not run_is_answering(job("queued"))
+        assert run_is_answering(job("in_progress", ("in_progress", None), todo))  # a started one still decides
+    finally:
+        handoff.BEAT_OK_AT = 0.0
     assert run_is_answering(job("in_progress", ("in_progress", None), todo))      # deciding
     assert run_is_answering(job("in_progress", done, ("in_progress", None)))      # answering now
     assert run_is_answering(job("in_progress", done, todo))                       # about to answer
