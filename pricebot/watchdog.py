@@ -16,8 +16,10 @@ log = logging.getLogger(__name__)
 
 
 class Watchdog:
-    def __init__(self, limit: float = 300, check: float = 20, on_freeze=None):
-        self.limit, self.check = limit, check
+    def __init__(self, limit: float = 300, check: float = 2, on_freeze=None, slow: float = 10):
+        self.limit, self.check, self.slow = limit, check, slow
+        self.stalls: list[tuple[float, str]] = []      # (seconds, where): shorter stalls, worth fixing too
+        self._reported = None
         self.on_freeze = on_freeze or (lambda: os._exit(3))
         self.last = time.monotonic()
         self.main = threading.main_thread().ident
@@ -38,6 +40,13 @@ class Watchdog:
             if now - prev > max(self.check * 3, self.limit / 2):     # the whole laptop slept: not a freeze
                 self.last = now
             prev = now
+            if now - self.last > self.slow and self._reported != self.last:    # once per stall
+                self._reported = self.last
+                where = self.stuck_at()
+                self.stalls.append((now - self.last, where))
+                del self.stalls[:-20]
+                log.warning("watchdog: the bot is held up for %.0f s (people wait for replies). At:\n%s",
+                            now - self.last, where)
             if now - self.last > self.limit:
                 self.fired = True
                 log.error("watchdog: the bot stood still for %.0f s, restarting it. Stuck at:\n%s",

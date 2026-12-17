@@ -2372,6 +2372,25 @@ def test_watchdog_restarts_a_frozen_bot():
         dog2.stop()
 
 
+def test_watchdog_names_what_holds_the_bot_up():
+    import asyncio, time as _t
+    from pricebot.watchdog import Watchdog, keep_beating
+    dog = Watchdog(limit=100, check=0.1, slow=0.5, on_freeze=lambda: None).start()
+
+    def slow_database_call():
+        _t.sleep(1.2)
+
+    async def main():
+        beats = asyncio.create_task(keep_beating(dog, every=0.1))
+        await asyncio.sleep(0.3)
+        slow_database_call()                       # holds the loop 1.2 s: reported once, with where
+        await asyncio.sleep(0.5)
+        beats.cancel()
+    asyncio.run(main())
+    dog.stop()
+    assert len(dog.stalls) == 1 and "slow_database_call" in dog.stalls[0][1] and not dog.fired
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
