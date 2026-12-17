@@ -39,6 +39,9 @@ URL_RE = re.compile(r"https?://\S+")
 DROP_CHOICES = [10, 15, 20, 30, 40, 50]
 
 
+# the stores whose 0% installment plans the bot knows (the others sell cash only, as far as it can tell)
+INSTALLMENT_STORES = ("orange", "vodafone", "mobilaty", "twob", "dream2000")
+
 class PriceBot:
     def __init__(self, cfg: Config):
         self.cfg = cfg
@@ -1080,10 +1083,20 @@ class PriceBot:
         bank = user["bank"]
         words, models = self.db.monthly_search(words, monthly, bank, user["stores"].split(","))
         if not models:
+            mine = user["stores"].split(",")
+            off = [s for s in INSTALLMENT_STORES if s not in mine]
+            hidden = len(self.db.monthly_search(words, monthly, bank, mine + off)[1]) if off else 0
+            head = (f"📅 مش لاقي {html.escape(words)} قسطه بدون فوايد لحد {egp(monthly)} في الشهر"
+                    + (f" بكارت {html.escape(bank)}" if bank else "") + " 🤔\n")
+            if hidden:                      # the plans are there, in stores this person switched off
+                names = "، ".join(STORE_LABELS.get(s, s) for s in off)
+                await u.message.reply_text(
+                    head + f"بس في <b>{hidden}</b> موبايل ينفعوا في متاجر انت قافلها ({names}).\n"
+                    "شغّلها من هنا وابعت تاني 👇",
+                    parse_mode=ParseMode.HTML, reply_markup=self.stores_kb(u.effective_chat.id))
+                return
             await u.message.reply_text(
-                f"📅 مش لاقي {html.escape(words)} قسطه بدون فوايد لحد {egp(monthly)} في الشهر"
-                + (f" بكارت {html.escape(bank)}" if bank else "") + " 🤔\n"
-                "التقسيط بدون فوايد بنعرفه من أورنج وفودافون وموبايلاتي و2B ودريم 2000. جرب مبلغ أكبر شوية.",
+                head + "التقسيط بدون فوايد بنعرفه من أورنج وفودافون وموبايلاتي و2B ودريم 2000. جرب مبلغ أكبر شوية.",
                 parse_mode=ParseMode.HTML)
             return
         qid = str(abs(hash(query or words)) % 10**8)

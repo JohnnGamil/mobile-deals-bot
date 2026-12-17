@@ -16,7 +16,7 @@ from pricebot.db import DB
 from pricebot.deals import DAY, analyze
 from pricebot.messages import deal_text, history_text
 from pricebot.scanner import Scanner
-from pricebot.stores import Product, Store
+from pricebot.stores import STORE_LABELS, Product, Store
 from pricebot.stores.base import parse_price
 
 
@@ -2510,6 +2510,28 @@ def test_pasted_link_of_a_fresh_price_needs_no_store_request():
     db.con.execute("UPDATE products SET last_seen=?", (_t.time() - 3 * 3600,))
     asyncio.run(sc.check_product("https://www.amazon.eg/dp/B0FLDJKZ9J"))
     assert len(asked) == 1                                              # old price: ask the store again
+
+def test_no_installment_because_those_stores_are_off_says_so():
+    from pricebot.bot import PriceBot
+    db = DB(":memory:")
+    p = _prod("orange", "a1", "Samsung Galaxy A17 128GB", 9000, category="mobiles")
+    db.record(p)
+    bot = PriceBot.__new__(PriceBot)
+    bot.db, bot._queries = db, {}
+    db.ensure_user(5)
+    db.set_user(5, stores="amazon,jumia")
+    db.monthly_search = lambda w, m, b, st: (w, [{"row": db.product("orange:a1")}] if "orange" in st else [])
+    said = []
+    class Msg:
+        async def reply_text(self, text, **k):
+            said.append((text, k.get("reply_markup")))
+    class U:
+        message = Msg()
+        class effective_chat: id = 5
+    asyncio.run(bot.answer_monthly(U(), db.ensure_user(5), 1500, "موبايل"))
+    text, kb = said[0]
+    assert "قافلها" in text and "<b>1</b>" in text and STORE_LABELS["orange"] in text, text
+    assert kb is not None and "مبلغ أكبر" not in text      # the real reason and the fix, not "try more money"
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
