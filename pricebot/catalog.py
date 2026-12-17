@@ -76,8 +76,14 @@ _BRAND_RE = [(key, re.compile(r"(?<![\w؀-ۿ])(" + "|".join(map(re.escape, words
 _WEAK_ALIAS = re.compile(r"galaxy|جالاكسي|جالكسي|جلاكسي", re.I)
 
 
+_VIVOBOOK = re.compile(r"vivo\s*book|فيفو\s*بوك|فيفيفوك|فيفوبوك", re.I)
+
+
 def normalize_brand(brand: str | None, title: str = "") -> str | None:
     """'سامسونج' / 'Samsung' / a title with Galaxy -> 'samsung'."""
+    # Asus's Vivobook laptops: "فيفو بوك" / "Vivobook" in the brand or the title is Asus, never the phone maker Vivo
+    if _VIVOBOOK.search(f"{brand or ''} {title or ''}"):
+        return "asus"
     for i, text in enumerate((brand or "", title or "")):
         text = text.replace("ى", "ي")          # "شاومى", "ريلمى": the same names
         found = []

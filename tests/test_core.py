@@ -2036,6 +2036,15 @@ def test_upgrade_pairs():
     assert "مفيش" in upgrade_text([])
 
 
+def test_vivobook_is_asus():
+    from pricebot.catalog import normalize_brand
+    assert normalize_brand("vivo", "لابتوب ASUS Vivobook 15 X1504AA-BQNF857W") == "asus"
+    assert normalize_brand("فيفو بوك", "لاب توب اسوس فيفو بوك 15 - X1504VA-BL823W") == "asus"
+    assert normalize_brand(None, "لابتوب فيفيفوك 15 X1504MA-BQL855W") == "asus"
+    assert normalize_brand("vivo", "Vivo Y21 5G, 4GB Ram, 128GB") == "vivo"
+    assert normalize_brand(None, "فيفو V50 لايت") == "vivo"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
