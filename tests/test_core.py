@@ -1997,6 +1997,27 @@ def test_previous_model():
     assert previous_model("apple|iphone1|64") is None and previous_model("") is None
 
 
+def test_model_watch_target():
+    db = DB(":memory:")
+    db.record(_prod("jumia", "2", "Samsung Galaxy A17 128GB", 10000, category="mobiles"))
+    mk = db.con.execute("SELECT model_key FROM products WHERE key='jumia:2'").fetchone()[0]
+    db.ensure_user(5)
+    db.add_model_watch(5, mk, "Galaxy A17", 10000)
+    db.meta_set(f"mtgt:5:{mk}", "1700000000:9000")          # "🎯 لو نزل 10%"
+    sc = Scanner(Config(), db, {}, None)
+    got = []
+    async def notify(chat, w, row, back=False):
+        got.append(row["last_price"])
+    sc.model_notify = notify
+    db.record(_prod("jumia", "2", "Samsung Galaxy A17 128GB", 9500, category="mobiles"))
+    assert asyncio.run(sc.scan_model_watches()) == 0 and db.model_watches(5)[0]["best"] == 10000   # 5% down: quiet
+    db.record(_prod("jumia", "2", "Samsung Galaxy A17 128GB", 8900, category="mobiles"))
+    assert asyncio.run(sc.scan_model_watches()) == 1 and got == [8900]                           # target reached
+    assert db.meta_get(f"mtgt:5:{mk}").endswith(":")                                             # cleared
+    db.record(_prod("jumia", "2", "Samsung Galaxy A17 128GB", 8700, category="mobiles"))
+    assert asyncio.run(sc.scan_model_watches()) == 1                                             # every new low again
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

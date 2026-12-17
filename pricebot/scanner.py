@@ -676,6 +676,12 @@ class Scanner:
             # a new low by at least 1% (and not a "half price" that is really another phone)
             elif not (w["best"] * 0.5 <= row["last_price"] <= w["best"] * 0.99):
                 continue
+            else:                                # a target asked for ("🎯 لو نزل 10%"): quiet until it is reached
+                tgt = self.db.meta_get(f"mtgt:{w['chat_id']}:{w['model']}", "").partition(":")[2]
+                if tgt and row["last_price"] > float(tgt):
+                    continue
+                if tgt:                          # reached: back to every new low
+                    self.db.meta_set(f"mtgt:{w['chat_id']}:{w['model']}", f"{int(time.time())}:")
             try:
                 await self.model_notify(w["chat_id"], w, row, back=back)
                 sent += 1

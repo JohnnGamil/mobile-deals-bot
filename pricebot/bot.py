@@ -925,7 +925,9 @@ class PriceBot:
         if ms:
             lines.append("<b>📱 موبايلات بتتابعها في كل المتاجر:</b>")
             for m in ms:
-                lines.append(f"• {html.escape(m['title'])} ← أقل سعر {egp(m['best'])}")
+                tg = self.db.meta_get(f"mtgt:{chat}:{m['model']}", "").partition(":")[2]
+                t = f" · 🎯 هدفك {egp(float(tg))}" if tg else ""
+                lines.append(f"• {html.escape(m['title'])} ← أقل سعر {egp(m['best'])}{t}")
                 rows.append([Btn(f"❌ {short_title(m['title'], 30)}", callback_data=f"rmm:{self.db.model_id(m['model'])}")])
             lines.append("")
         if ws:
@@ -1002,8 +1004,11 @@ class PriceBot:
         await self.app.bot.send_message(
             chat, f"🔔 <b>تمام، بتابعلك {html.escape(title)}</b> في كل المتاجر.\n"
                   f"أرخص سعر دلوقتي {egp(low['last_price'])} في {store}.\n"
-                  "هبعتلك أول ما أي متجر ينزل تحت السعر ده.",
-            parse_mode=ParseMode.HTML, reply_markup=Kb([[Btn("🔕 بطّل تتابعه", callback_data=f"rmm:{mid}")]]))
+                  "هبعتلك أول ما أي متجر ينزل تحت السعر ده.\n"
+                  "🎯 ولو عايز تستنى نزول كبير بس، اختار هنا:",
+            parse_mode=ParseMode.HTML, reply_markup=Kb([
+                [Btn(f"🎯 لو نزل {p}%", callback_data=f"mt:{mid}:{p}") for p in (5, 10, 15)],
+                [Btn("🔕 بطّل تتابعه", callback_data=f"rmm:{mid}")]]))
 
     async def send_model_alert(self, chat_id, w, row, back: bool = False) -> None:
         store = STORE_LABELS.get(row["store"], row["store"])
@@ -1283,6 +1288,17 @@ class PriceBot:
         elif action == "rmk":
             self.db.remove_keyword_id(chat, int(arg))
             await q.answer("اتشالت ✅")
+        elif action == "mt":                       # a model watch told only at a deeper drop
+            mid, _, pct = arg.rpartition(":")
+            w = next((w for w in self.db.model_watches(chat) if self.db.model_id(w["model"]) == mid), None)
+            if not w or not pct.isdigit():
+                await q.answer("مش لاقي المتابعة دي")
+                return
+            target = round(w["best"] * (1 - int(pct) / 100))
+            self.db.meta_set(f"mtgt:{chat}:{w['model']}", f"{int(time.time())}:{target}")   # newest wins in sync
+            await q.answer(f"تمام: هبعتلك لما يوصل {target:,} ج.م أو أقل", show_alert=True)
+            await q.edit_message_reply_markup(Kb([[Btn(f"✅ هدفك {target:,} ج.م (نزول {pct}%)", callback_data="noop:")],
+                                                  [Btn("🔕 بطّل تتابعه", callback_data=f"rmm:{mid}")]]))
         elif action == "rmm":
             mk = next((w["model"] for w in self.db.model_watches(chat) if self.db.model_id(w["model"]) == arg), None)
             if mk:
