@@ -50,6 +50,12 @@
   .kinds button { display: flex; align-items: center; justify-content: center; gap: 4px; padding: 7px 2px;
                   border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: inherit;
                   font-size: 12.5px; cursor: pointer; }
+  .prod .top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+  .prod h3 { margin: 0; font-size: 14.5px; font-weight: 600; line-height: 1.35; direction: auto; }
+  .prod .ar { color: var(--brass); font-size: 13px; margin-top: 4px; }
+  .prod .shops { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .prod .shops .open { font-size: 12px; padding: 5px 9px; }
+  .prod .shops .open:first-child { border-color: var(--brass); }
   .kinds button span { font-size: 15px; line-height: 1; }
   .kinds button[aria-pressed="true"] { border-color: var(--brass); box-shadow: inset 0 0 0 1px var(--brass); font-weight: 700; }
   .kinds button:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
@@ -550,6 +556,24 @@ function itemCard(r) {
   return `<div class="card item"><span class="t">${esc(t)}</span><span class="p">${fmt(p)}</span>
     <button class="open" data-u="${esc(url)}">افتح</button><span class="meta">${meta.join(" · ")}</span></div>`;
 }
+// a product from a kind's list, shown like a phone: its price at every store that sells it, the cheapest first
+function prodCard(r) {
+  const S = D.search, [t, p, s, u, w, , , offs = [], ar = ""] = r;
+  const link = (si, tail) => /^https?:/.test(tail) ? tail : (S.bases[S.stores[si]] || "") + tail;
+  const os = (offs.length ? offs : [[s, p, u]]).map(([si, pp, uu]) => ({s: S.stores[si] || "", p: pp, u: link(si, uu)}))
+    .sort((a, b) => a.p - b.p);
+  const name = o => `<bdi>${esc(LABEL[o.s] || o.s)}</bdi>`;
+  const lo = os[0], hi = os.at(-1), save = hi.p - lo.p;
+  const line = os.length === 1 ? `🏪 موجود في ${name(lo)} بس دلوقتي`
+    : save < Math.max(50, lo.p * 0.01) ? `🟰 نفس السعر تقريبًا في ${storesWord(os.length)}، اشتري من اللي يريحك`
+    : `🏷️ أرخص في ${name(lo)}، ولو اشتريته من ${name(hi)} هتدفع <b>${fmt(save)} ج.م</b> زيادة (${Math.round(save / hi.p * 100)}%)`;
+  const was = w && w > lo.p && os.length === 1 ? ` · <s>${fmt(w)}</s>` : "";
+  const shown = t.replace(/\s+B0[A-Z0-9]{8}\b/g, "").replace(/\s+[A-Z0-9]{20,}\b/g, "");   // the stores' stock codes
+  return `<article class="card prod"><div class="top"><h3>${esc(shown)}</h3><span class="price">${fmt(lo.p)} <small>ج.م</small></span></div>
+    ${ar ? `<div class="ar">${esc(ar)}</div>` : ""}<div class="sub">${line}${was}</div>
+    ${os.length > 2 ? ladder(os) : ""}
+    <div class="shops">${os.map(o => `<button class="open" data-u="${esc(o.u)}">${name(o)} · ${fmt(o.p)}</button>`).join("")}</div></article>`;
+}
 const FOLDED = {Apple: /\b(apple|ipad|iphone|macbook|airpods)\b/i, Samsung: /\b(samsung|galaxy)\b/i};
 const byMaker = (t, b) => (FOLDED[b] || new RegExp(`^\\W*${b.replace(/[^\w&+-]/g, "")}\\b`, "i")).test(t);
 function renderBrowse() {
@@ -563,10 +587,11 @@ function renderBrowse() {
     && (!q || hasAll(r[0])));
   if (q && !items.length) { $("#list").innerHTML = ""; searchProducts(q); return; }
   searchProducts("");
-  const [, icon, many] = KINDS.find(x => x[0] === kind);
+  const [, icon, many, one] = KINDS.find(x => x[0] === kind);
   $("#list").innerHTML = items.length
-    ? `<div class="group-title">${icon} ${brand ? esc(brand) + " · " : ""}${many} من كل المتاجر</div>
-       <p class="sub">اللي بيتباع في متاجر أكتر الأول. دوس "افتح" عشان تشوفه في المتجر.</p>` + items.slice(0, 60).map(itemCard).join("") +
+    ? `<div class="group-title">${icon} ${brand ? esc(brand) + " · " : ""}${many}: نفس المنتج في كل المتاجر</div>
+       <p class="sub">بنقارن سعر كل ${one} في كل متجر بيبيعه، والمعروض في متاجر أكتر الأول. دوس على اسم المتجر وتروح له على طول.</p>` +
+      items.slice(0, 60).map(prodCard).join("") +
       (items.length > 60 ? `<p class="sub">بيظهر 60 بس. اكتب الموديل فوق عشان توصل للي عايزه.</p>` : "")
     : `<p class="empty">مفيش ${many}${brand ? " " + esc(brand) : ""} في الميزانية دي دلوقتي. جرّب ميزانية تانية.</p>`;
 }

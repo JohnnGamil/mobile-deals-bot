@@ -2568,6 +2568,21 @@ def test_section_browse_lists_the_things_not_their_parts():
     assert webexport.brand_of("ASUS Vivobook 15") == "ASUS" and webexport.brand_of("lenovo ideapad") == "Lenovo"
     assert webexport.brand_of("2026 Laptop 15") == "" and webexport.brand_of("لابتوب لينوفو") == ""
 
+
+def test_arabic_line_under_english_titles_on_the_kind_pages():
+    from pricebot.ardesc import describe
+    assert describe("Fresh 13 KG Automatic Washing Machine 500018892", "washer") == "غسالة هدوم فريش · 13 كيلو · فول أوتوماتيك"
+    assert describe("Fresh Washing Machine 09 Kgs Inverter- 500016771", "washer") == "غسالة هدوم فريش · 9 كيلو · إنفرتر"
+    assert describe("TORNADO Washing Machine Half Auto 10 Kg White", "washer") == "غسالة هدوم تورنيدو · 10 كيلو · نص أوتوماتيك"
+    assert describe("Lenovo LOQ 15IRX9 Gaming Laptop With 15.6 Inch Full HD, Intel Core i7-13650HX 16GB RAM 512GB SSD",
+                    "laptop") == "لابتوب ألعاب لينوفو · 15.6 بوصة · Core i7 · رامات 16 جيجا · SSD 512"
+    assert describe("Apple MacBook Air 13 inch M2 2022", "laptop") == "لابتوب ماك بوك · 13 بوصة · M2"
+    assert describe("LG 43 Inch FHD LED Smart TV 43LM6370PVA", "tv") == "شاشة تلفزيون إل جي · 43 بوصة · فل HD · سمارت"
+    assert describe("Beko Refrigerator 350 Liters No Frost,Silver", "fridge") == "ثلاجة بيكو · 350 لتر · نو فروست"
+    assert describe("Cardoo Watch 2 Smart Watch - 2.01\" AMOLED, HD Calling", "watch") == "ساعة ذكية · بتتكلم منها · شاشة AMOLED"
+    assert describe("JBL Go 4 | Portable Bluetooth Speaker", "audio") == "سبيكر جي بي إل · بلوتوث"
+    assert describe("ثلاجة ميني بار فريش ، سعة 50 لتر", "fridge") == ""        # already Arabic: nothing to add
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

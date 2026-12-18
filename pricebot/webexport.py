@@ -161,7 +161,9 @@ def key_of(word: str) -> str:
     return "".join(f"{ord(c):x}" for c in word[:2])
 
 
-def build_search(db, now: int | None = None) -> tuple[dict, list[list], dict[str, dict[str, list[int]]]]:
+def build_search(db, now: int | None = None, offers: list | None = None) -> tuple[dict, list[list], dict[str, dict[str, list[int]]]]:
+    """offers, when given, is filled in step with the records: each product's cheapest price at every store that sells it,
+    [[store, price, link], ...] cheapest first (the browse lists show them; the search chunks stay small without)."""
     from .stores import STORE_LABELS
     now = now or int(time.time())
     rows = db.con.execute(
@@ -176,9 +178,10 @@ def build_search(db, now: int | None = None) -> tuple[dict, list[list], dict[str
     for r in rows:                         # one entry per product: its cheapest offer, and how many stores sell it
         g = groups.get(r["norm"] or r["title"])
         if g is None:
-            groups[r["norm"] or r["title"]] = {"r": r, "s": {r["store"]}}
+            groups[r["norm"] or r["title"]] = {"r": r, "s": {r["store"]}, "o": {r["store"]: r}}
         else:
             g["s"].add(r["store"])
+            g["o"].setdefault(r["store"], r)      # rows come cheapest first: the store's cheapest listing
     cats = sorted({g["r"]["category"] or "" for g in groups.values()})
     items = sorted(groups.values(), key=lambda g: (g["r"]["category"] or "", g["r"]["last_price"]))
     records, index = [], {}
@@ -189,6 +192,10 @@ def build_search(db, now: int | None = None) -> tuple[dict, list[list], dict[str
         was = round(r["last_list_price"]) if r["last_list_price"] and r["last_list_price"] > r["last_price"] else 0
         records.append([r["title"][:110], round(r["last_price"]), stores.index(r["store"]) if r["store"] in stores else -1,
                         url, was, cats.index(r["category"] or ""), len(g["s"])])
+        if offers is not None:
+            offers.append([[stores.index(st) if st in stores else -1, round(o["last_price"]),
+                            o["url"][len(bases.get(st, "")):] if bases.get(st) and o["url"].startswith(bases[st]) else o["url"]]
+                           for st, o in g["o"].items()][:8])
         for w in set(words(r["title"])):
             index.setdefault(key_of(w), {}).setdefault(w, []).append(i)
     for shard in index.values():           # delta-coded: smaller files
@@ -235,13 +242,17 @@ TILES = {
 _NOT_IT = re.compile(r"(?i)water dispenser|dispenser|مبرد مياه|receiver|رسيفر|ريسيفر|\bstick\b|projector|بروجيكتور"
                      r"|شاشة (?:لابتوب|ثانية|محمولة|ألعاب)|شاشة ألعاب|شاشة جيمنج|شاشة مكتب|شاشة كمبيوتر|dryer|air styler|\bradio\b|راديو|\bcar\b|vr box|glasses|نضار|monitor|screen extender|digital notebook"
                      r"|note taking|drawing|\bssd\b|\bram\b|memory|tv box|streaming|organi[sz]er|\bbins?\b|folio|pencil"
-                     r"|stylus|\bpen\b|tempered|screen protect|\bfilm\b|كفر|refurbished|renewed|مجدد")
+                     r"|stylus|\bpen\b|tempered|screen protect|\bfilm\b|كفر|refurbished|renewed|مجدد|\bloop\b"
+                     r"|\bfor (?:apple |samsung |galaxy |huawei )?watch|audio interface|ترابيزة|طاولة|شاشة لمس محمولة")
 
 
-def build_browse(records: list[list], cats: list[str]) -> dict[str, dict]:
+def build_browse(records: list[list], cats: list[str], offers: list | None = None) -> dict[str, dict]:
     """For each tile: those things themselves (not their parts and covers), sold by the most stores first, and the
-    top makers each with a list of its own, so picking one maker still finds plenty."""
+    top makers each with a list of its own, so picking one maker still finds plenty. Each item is its record, then
+    every store's price (when offers is given) and a short Arabic line for an English title."""
     from collections import Counter
+    from .ardesc import describe
+    at = {id(r): i for i, r in enumerate(records)}
     out = {}
     for key, (section, words_rx, least) in TILES.items():
         if section not in cats:
@@ -259,20 +270,22 @@ def build_browse(records: list[list], cats: list[str]) -> dict[str, dict]:
             for r in [r for r in real if brand_of(r[0]) == b][:BROWSE_PER_BRAND]:
                 if id(r) not in seen:
                     seen.add(id(r)); keep.append(r)
-        out[key] = {"brands": brands, "items": keep, "n": len(real)}
+        out[key] = {"brands": brands, "n": len(real),
+                    "items": [r + [offers[at[id(r)]] if offers else [], describe(r[0], key)] for r in keep]}
     return out
 
 
 def write_search(db, folder: str) -> dict:
     """Write s/ (replacing the old one) and return the meta the app needs to read it."""
     import shutil
-    meta, records, index = build_search(db)
+    offers: list = []
+    meta, records, index = build_search(db, offers=offers)
     tmp = os.path.join(folder, "s.tmp")
     shutil.rmtree(tmp, ignore_errors=True)
     os.makedirs(os.path.join(tmp, "c"))
     os.makedirs(os.path.join(tmp, "i"))
     os.makedirs(os.path.join(tmp, "k"))
-    for key, b in build_browse(records, meta["cats"]).items():
+    for key, b in build_browse(records, meta["cats"], offers).items():
         with open(os.path.join(tmp, "k", f"{key}.json"), "w", encoding="utf-8") as f:
             json.dump(b, f, ensure_ascii=False, separators=(",", ":"))
     for n in range(0, len(records), CHUNK):
