@@ -276,6 +276,8 @@ const digits = s => s.replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d)
 
 // Jumia product pages get the owner's Jumia Force code (same query the Jumia Force dashboard's links land with)
 function shopLink(u) {
+  if (D && D.nf && /^https:\/\/www\.noon\.com\/egypt-(ar|en)\//.test(u || "") && !/utm_medium=/.test(u))
+    return u + (u.includes("?") ? "&" : "?") + D.nf;   // noon links get the owner's noon Affiliates code
   const m = D && D.jf && /^https:\/\/www\.jumia\.com\.eg\/[^?#]+\.html/.exec(u || "");
   if (!m) return u;
   return m[0] + "?utm_source=JFORCE&utm_medium=JF_Affiliate&utm_campaign=JF_Affiliate_EG&adj_label="

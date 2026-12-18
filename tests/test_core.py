@@ -2654,6 +2654,22 @@ def test_a_coupon_for_the_whole_store_says_so_and_the_rest_come_10_at_a_time():
     nxt = coupon_digest_text("Noon", coupon, phones, ("Samsung",), start=20)
     assert "الموبايلات من 21 لـ 23 من 23" in nxt and "21. " in nxt and "23. " in nxt and "\n20. " not in nxt
 
+
+def test_noon_links_carry_the_owners_noon_affiliate_code():
+    from pricebot.links import noon_link, shop
+    code = "utm_source=C1000264L&utm_medium=AFF905e50fafe7a&utm_campaign=CMP2ce0b63a6a1anoon"
+    search = "https://www.noon.com/egypt-ar/search/?q=Samsung+Galaxy+A26"
+    # what the noon Affiliates dashboard's own link (s.noon.com/tZ2KKAKJRcg) for this search lands on
+    assert noon_link(search) == search + "&" + code
+    assert noon_link("https://www.noon.com/egypt-ar/") == "https://www.noon.com/egypt-ar/?" + code
+    assert noon_link(noon_link(search)) == noon_link(search)            # never twice
+    for other in ("https://www.noon.com/uae-en/", "https://btech.com/x.html", "https://www.amazon.eg/dp/B0CZ38KQQH"):
+        assert noon_link(other) == other
+    assert shop({"url": search, "sku": "N1", "store": "noon"}) == search + "&" + code
+    assert shop(Product(store="noon", sku="N1", title="A26", price=1.0, url=search)) == search + "&" + code
+    from pricebot.messages import STORE_HOME
+    assert code in shop(STORE_HOME["noon"])
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

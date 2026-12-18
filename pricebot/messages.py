@@ -219,7 +219,7 @@ def codes_text(codes, title: str = "🎟️ <b>أكواد الخصم الشغا�
     for c in sorted(codes, key=_code_rank):
         by_store.setdefault(c["store"], []).append(c)
     for st, cs in by_store.items():
-        home = STORE_HOME.get(st, "")
+        home = shop(STORE_HOME.get(st, ""))
         name = STORE_LABELS.get(st, st)
         lines += ["", f'🏪 <b><a href="{home}">{name}</a></b>' if home else f"🏪 <b>{name}</b>"]
         for c in cs:

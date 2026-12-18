@@ -60,13 +60,32 @@ def jumia_link(url: str, sku: str | None = None) -> str:
         "adjust_deeplink": deep, "adjust_redirect": page}))
 
 
+# noon Affiliates: the owner's code. A link made in the noon Affiliates dashboard (s.noon.com/...) lands on
+# the noon page with exactly these three parameters, and noon Egypt's search pages keep them, so every noon
+# link we give out (all are noon Egypt pages: search pages, the home page) carries the owner's code.
+# Set NOON_AFF_ID empty to turn it off.
+NOON_AFF_ID = os.getenv("NOON_AFF_ID", "AFF905e50fafe7a")
+NOON_AFF_SOURCE = os.getenv("NOON_AFF_SOURCE", "C1000264L")
+NOON_AFF_CAMPAIGN = os.getenv("NOON_AFF_CAMPAIGN", "CMP2ce0b63a6a1anoon")
+_NOON_PAGE = re.compile(r"^https://www\.noon\.com/egypt-(?:ar|en)/")
+
+
+def noon_link(url: str) -> str:
+    if not NOON_AFF_ID or not _NOON_PAGE.match(url or "") or "utm_medium=" in url:
+        return url
+    base, _, frag = url.partition("#")
+    sep = "&" if "?" in base else "?"
+    code = urlencode({"utm_source": NOON_AFF_SOURCE, "utm_medium": NOON_AFF_ID, "utm_campaign": NOON_AFF_CAMPAIGN})
+    return base + sep + code + ("#" + frag if frag else "")
+
+
 def shop(x) -> str:
-    """The link a user clicks to buy: a product row, a Product or a plain URL; Jumia links carry the code."""
+    """The link a user clicks to buy: a product row, a Product or a plain URL; Jumia and noon links carry the code."""
     if isinstance(x, str):
-        return jumia_link(x)
+        return noon_link(jumia_link(x))
     if hasattr(x, "url"):
         url, sku = x.url, getattr(x, "sku", None)
     else:
         keys = x.keys()
         url, sku = x["url"], (x["sku"] if "sku" in keys else None)
-    return jumia_link(url, sku) if url else url
+    return noon_link(jumia_link(url, sku)) if url else url
