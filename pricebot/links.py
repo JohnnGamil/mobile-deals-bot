@@ -79,6 +79,38 @@ def noon_link(url: str) -> str:
     return base + sep + code + ("#" + frag if frag else "")
 
 
+# The owner's own noon coupon (made in the noon Affiliates dashboard, Everyday Campaign, ends 31 Dec 2026).
+# noon's everyday coupons all give the same thing: 10% (about 50 EGP at most) for a new customer, 5% for a
+# returning one. The ones on coupon sites (33AA, OM30, ...) are other affiliates' codes, and a coupon wins
+# the commission over a link, so where a code of exactly that kind would be shown, the owner's is shown
+# instead: same saving for the user. A code that saves more (a bank offer, a bigger percent, a higher cap)
+# is still shown as it is. Set NOON_COUPON empty to turn it off.
+NOON_COUPON = os.getenv("NOON_COUPON", "MOBEG")
+NOON_COUPON_DETAILS = "خصم 10% حتى 50 جنيه لأول طلب، و5% للعميل القديم"
+_NOT_EVERYDAY = re.compile(r"بنك|bank|cib|qnb|nbe|فيزا|visa|master|valu|فاليو|سوبر ?ماركت|supermarket|grocery|بقالة|منتجات", re.I)
+
+
+def everyday_noon(text: str) -> bool:
+    """A noon code that only gives the everyday 10% (cap 75 EGP or less): one the owner's code can stand for."""
+    text = text or ""
+    if not re.search(r"(?<![\d.])10\s*%", text) or re.search(r"(?<![\d.])(?:1[1-9]|[2-9]\d)\s*%", text):
+        return False
+    if _NOT_EVERYDAY.search(text):
+        return False
+    caps = [float(m.group(1).replace(",", "")) for m in re.finditer(r"(?:حتى|أقصى توفير|up to|max(?:imum)?(?: discount)?)\s*(?:EGP|LE)?\s*(\d[\d,]*)", text, re.I)]
+    return all(c <= 75 for c in caps)
+
+
+def own_coupon(store: str, coupon: str | None) -> str | None:
+    """A product's coupon line with the owner's noon code in place of another affiliate's everyday one."""
+    if not NOON_COUPON or store != "noon" or not coupon or " — الكود: " not in coupon:
+        return coupon
+    text, _, code = coupon.partition(" — الكود: ")
+    if code == NOON_COUPON or not everyday_noon(text):
+        return coupon
+    return f"{text} — الكود: {NOON_COUPON}"
+
+
 def shop(x) -> str:
     """The link a user clicks to buy: a product row, a Product or a plain URL; Jumia and noon links carry the code."""
     if isinstance(x, str):

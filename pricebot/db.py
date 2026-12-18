@@ -946,10 +946,30 @@ class DB:
         self.con.commit()
         return new
 
-    def codes(self, max_age: int = 2 * 86400) -> list[sqlite3.Row]:
-        return self.con.execute(
+    def codes(self, max_age: int = 2 * 86400) -> list:
+        """Current codes. noon's everyday 10% codes from coupon sites (other affiliates') give way to the
+        owner's own noon code, which gives the same saving (links.NOON_COUPON)."""
+        from .links import NOON_COUPON, NOON_COUPON_DETAILS, everyday_noon
+        rows = self.con.execute(
             "SELECT * FROM codes WHERE last_seen>=? ORDER BY store, first_seen DESC",
             (int(time.time()) - max_age,)).fetchall()
+        if not NOON_COUPON:
+            return rows
+        rows = [r for r in rows if not (r["store"] == "noon" and (r["code"] == NOON_COUPON or everyday_noon(r["details"])))]
+        now = int(time.time())
+        mine = {"store": "noon", "code": NOON_COUPON, "details": NOON_COUPON_DETAILS, "first_seen": now, "last_seen": now}
+        at = next((i for i, r in enumerate(rows) if r["store"] >= "noon"), len(rows))
+        return rows[:at] + [mine] + rows[at:]     # first of noon's codes, the list stays in store order
+
+    def own_noon_codes(self) -> int:
+        """Products already saved with another affiliate's everyday noon code get the owner's (same saving)."""
+        from .links import own_coupon
+        rows = self.con.execute("SELECT key, coupon FROM products WHERE store='noon' AND coupon LIKE '%الكود: %'").fetchall()
+        changed = [(own_coupon("noon", r[1]), r[0]) for r in rows if own_coupon("noon", r[1]) != r[1]]
+        if changed:
+            self.con.executemany("UPDATE products SET coupon=? WHERE key=?", changed)
+            self.con.commit()
+        return len(changed)
 
     # ---------- users ----------
     # ---------- alerts held overnight ----------

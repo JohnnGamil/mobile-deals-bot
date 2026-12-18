@@ -2670,6 +2670,33 @@ def test_noon_links_carry_the_owners_noon_affiliate_code():
     from pricebot.messages import STORE_HOME
     assert code in shop(STORE_HOME["noon"])
 
+
+def test_the_owners_noon_coupon_stands_in_for_other_affiliates_everyday_codes():
+    from pricebot.links import everyday_noon, own_coupon
+    for t in ("كود خصم نون 200 جنيه مصر | 33AA خصم 10% حتى 50 جنيه (codezmart.net)",
+              'Use coupon "OM30" for 10% off from noon. 5% off for returning users.', "كوبون من نون: خصم 10%",
+              "كوبون من نون: خصم 10% (أقصى توفير 50 ج.م)"):
+        assert everyday_noon(t), t
+    for t in ("خصم 15% حتى 300 جنيه", "خصم 10% حتى 500 جنيه", "خصم 10% لعملاء بنك CIB", "كود خصم نون سوبر ماركت (CM92)",
+              "خصم 100 جنيه", "خصم 20% على الموبايلات"):
+        assert not everyday_noon(t), t
+    assert own_coupon("noon", "كوبون من نون: خصم 10% (أقصى توفير 50 ج.م) — الكود: 33AA").endswith("— الكود: MOBEG")
+    assert own_coupon("noon", "كوبون من نون: خصم 20% — الكود: BIG20").endswith("BIG20")
+    assert own_coupon("noon", "كود نون من phones7 — الكود: NU100").endswith("NU100")
+    assert own_coupon("amazon", "خصم 10% — الكود: AM10").endswith("AM10")
+    db = DB(":memory:")
+    db.save_codes([{"store": "noon", "code": "33AA", "details": "33AA خصم 10% حتى 50 جنيه"},
+                   {"store": "noon", "code": "BANK", "details": "خصم 15% حتى 500 جنيه لعملاء بنك مصر"},
+                   {"store": "amazon", "code": "AM10", "details": "خصم 10%"},
+                   {"store": "vodafone", "code": "V1", "details": "x"}])
+    got = [(c["store"], c["code"]) for c in db.codes()]
+    assert ("noon", "33AA") not in got and ("noon", "BANK") in got and ("noon", "MOBEG") in got
+    assert got.index(("amazon", "AM10")) < got.index(("noon", "MOBEG")) < got.index(("vodafone", "V1"))
+    db.con.execute("INSERT INTO products(key, store, sku, title, url) VALUES('noon:1','noon','1','A26','u')")
+    db.con.execute("UPDATE products SET coupon='كوبون من نون: خصم 10% (أقصى توفير 50 ج.م) — الكود: 33AA' WHERE key='noon:1'")
+    assert db.own_noon_codes() == 1 and db.own_noon_codes() == 0
+    assert db.con.execute("SELECT coupon FROM products").fetchone()[0].endswith("— الكود: MOBEG")
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

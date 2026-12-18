@@ -247,6 +247,12 @@ class Scanner:
         """Read the discount codes page once per crawl; returns codes seen for the first time."""
         from .stores.feeds import fetch_codes
         found: list[dict] = []
+        try:
+            n = self.db.own_noon_codes()     # saved noon products: the owner's code for the everyday 10%
+            if n:
+                log.info("noon: %d products now show the owner's code", n)
+        except Exception as e:
+            log.warning("own noon codes failed: %s", e)
         noon = self.stores.get("noon")
         if noon is not None and not noon.blocked:
             try:
