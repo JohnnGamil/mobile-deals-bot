@@ -2549,6 +2549,25 @@ def test_no_installment_because_those_stores_are_off_says_so():
     assert "قافلها" in text and "<b>1</b>" in text and STORE_LABELS["orange"] in text, text
     assert kb is not None and "مبلغ أكبر" not in text      # the real reason and the fix, not "try more money"
 
+
+def test_section_browse_lists_the_things_not_their_parts():
+    from pricebot import webexport
+    cats = ["mobiles", "لابتوب وكمبيوتر", "ثلاجات وديب فريزر"]
+    recs = [["Galaxy A57", 20000, 0, "u", 0, 0, 5]]
+    for i in range(6):
+        recs.append([f"Lenovo IdeaPad Slim {i}", 30000 + i, 0, "u", 0, 1, 1 + i % 2])
+        recs.append([f"HP Victus 15 Gaming Laptop {i}", 40000 + i, 0, "u", 0, 1, 3])
+    recs += [["Laptop Charger for Lenovo 65W", 500, 0, "u", 0, 1, 9], ["Keyboard Cover Skin for laptop", 150, 0, "u", 0, 1, 9],
+             ["TP-Link 5-Port Switch", 700, 0, "u", 0, 1, 9], ["Laptop Bag 15.6", 9000, 0, "u", 0, 1, 9],
+             ["Sharp Refrigerator 18 ft No Frost", 30000, 0, "u", 0, 2, 2], ["Jac Water Dispenser Hot & Cold", 5500, 0, "u", 0, 2, 3]]
+    b = webexport.build_browse(recs, cats)
+    names = [r[0] for r in b["laptop"]["items"]]
+    assert len(names) == 12 and names[0].startswith("HP Victus")      # the laptops, sold by the most stores first
+    assert set(b["laptop"]["brands"]) == {"HP", "Lenovo"}
+    assert [r[0] for r in b["fridge"]["items"]] == ["Sharp Refrigerator 18 ft No Frost"]   # not the water dispenser
+    assert webexport.brand_of("ASUS Vivobook 15") == "ASUS" and webexport.brand_of("lenovo ideapad") == "Lenovo"
+    assert webexport.brand_of("2026 Laptop 15") == "" and webexport.brand_of("لابتوب لينوفو") == ""
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

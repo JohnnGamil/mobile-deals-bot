@@ -199,6 +199,70 @@ def build_search(db, now: int | None = None) -> tuple[dict, list[list], dict[str
     return meta, records, index
 
 
+# the browse lists (a section picked with no search words): the things themselves, not their parts and covers
+BROWSE_TOP, BROWSE_PER_BRAND = 300, 40
+_ACC = re.compile(r"(?i)\b(?:keyboard|sticker|skin|charger|adapt[eo]r|case|cover|bags?|battery|protector|stand|mouse|cables?"
+                  r"|replacement|hinge|cooling pad|sleeve|backpack|parts?|spare|remote|bracket|mount|holder|strap|band"
+                  r"|filters?|hose|gasket|knob|shelf|lens cap|tripod)\b|جراب|شاحن|كابل|حامل|استاند|ريموت|شنط|حقيب|اسكرين|لزق|غيار")
+_NOT_BRAND = {"new", "original", "the", "for", "laptop", "smart", "wireless", "portable", "pack", "set", "kit", "mini",
+              "pro", "max", "gaming", "digital", "electric", "automatic", "stainless", "premium", "high", "black", "white",
+              "renewed", "generic", "refurbished"}
+_FOLD = {"ipad": "Apple", "iphone": "Apple", "macbook": "Apple", "airpods": "Apple", "galaxy": "Samsung"}
+_UPPER = {k: k.upper() for k in ("asus", "msi", "hp", "lg", "tcl", "jbl", "aoc", "jac", "zte", "dji", "ugreen")}
+
+
+def brand_of(title: str) -> str:
+    """The first word of a store title is nearly always the maker ("Lenovo IdeaPad...", "HP 15..."): "" when it isn't one."""
+    w = re.sub(r"[^A-Za-z0-9&+-]", "", (title.split() or [""])[0])
+    if len(w) < 2 or not re.search(r"[A-Za-z]", w) or w.lower() in _NOT_BRAND or re.search(r"\d{2,}", w):
+        return ""
+    return _FOLD.get(w.lower()) or _UPPER.get(w.lower()) or (w.upper() if len(w) <= 2 else w[0].upper() + w[1:].lower())
+
+
+# the picker on the prices page: each kind of thing, the section it lives in, the words that make it that thing
+# (not a part of it, or something else filed in the same section) and the least it can cost
+TILES = {
+    "laptop": ("لابتوب وكمبيوتر", r"laptop|notebook|لابتوب|macbook|ideapad|vivobook|thinkpad|thinkbook|pavilion|victus|omen"
+               r"|inspiron|vostro|latitude|aspire|nitro|zenbook|\btuf\b|\brog\b|legion|probook|elitebook|chromebook|expertbook"
+               r"|modern 1[45]|\bloq\b|yoga", 8000),
+    "tablet": ("تابلت", r"\btab\b|\bpad\b|ipad|tablet|تابلت|matepad|redmi pad|xiaomi pad", 3000),
+    "tv": ("تلفزيونات", r"\btv\b|television|تلفزيون|تليفزيون|شاشة", 3000),
+    "fridge": ("ثلاجات وديب فريزر", r"refrigerator|fridge|freezer|ثلاجة|ثلاجه|فريزر", 5000),
+    "washer": ("غسالات", r"washing machine|washer|dishwasher|غسالة|غساله", 4000),
+    "audio": ("سماعات وصوتيات", r"earbuds|ear ?phones?|head ?phones?|headset|airpods|buds|speaker|soundbar|سماع|مكبر صوت|ساوند", 300),
+    "watch": ("ساعات ذكية", r"watch|\bband\b|\bfit\b|ساعة|ساعه", 800),
+}
+_NOT_IT = re.compile(r"(?i)water dispenser|dispenser|مبرد مياه|receiver|رسيفر|ريسيفر|\bstick\b|projector|بروجيكتور"
+                     r"|شاشة (?:لابتوب|ثانية|محمولة|ألعاب)|شاشة ألعاب|شاشة جيمنج|شاشة مكتب|شاشة كمبيوتر|dryer|air styler|\bradio\b|راديو|\bcar\b|vr box|glasses|نضار|monitor|screen extender|digital notebook"
+                     r"|note taking|drawing|\bssd\b|\bram\b|memory|tv box|streaming|organi[sz]er|\bbins?\b|folio|pencil"
+                     r"|stylus|\bpen\b|tempered|screen protect|\bfilm\b|كفر|refurbished|renewed|مجدد")
+
+
+def build_browse(records: list[list], cats: list[str]) -> dict[str, dict]:
+    """For each tile: those things themselves (not their parts and covers), sold by the most stores first, and the
+    top makers each with a list of its own, so picking one maker still finds plenty."""
+    from collections import Counter
+    out = {}
+    for key, (section, words_rx, least) in TILES.items():
+        if section not in cats:
+            continue
+        c, rx = cats.index(section), re.compile(words_rx, re.I)
+        real = sorted((r for r in records if r[5] == c and r[1] >= least and rx.search(r[0])
+                       and not _ACC.search(r[0]) and not _NOT_IT.search(r[0])), key=lambda r: (-r[6], r[1]))
+        if not real:
+            continue
+        makers = Counter(b for b in (brand_of(r[0]) for r in real) if b)
+        brands = [b for b, n in makers.most_common(8) if n >= 3]
+        keep = real[:BROWSE_TOP]
+        seen = {id(r) for r in keep}
+        for b in brands:
+            for r in [r for r in real if brand_of(r[0]) == b][:BROWSE_PER_BRAND]:
+                if id(r) not in seen:
+                    seen.add(id(r)); keep.append(r)
+        out[key] = {"brands": brands, "items": keep, "n": len(real)}
+    return out
+
+
 def write_search(db, folder: str) -> dict:
     """Write s/ (replacing the old one) and return the meta the app needs to read it."""
     import shutil
@@ -207,6 +271,10 @@ def write_search(db, folder: str) -> dict:
     shutil.rmtree(tmp, ignore_errors=True)
     os.makedirs(os.path.join(tmp, "c"))
     os.makedirs(os.path.join(tmp, "i"))
+    os.makedirs(os.path.join(tmp, "k"))
+    for key, b in build_browse(records, meta["cats"]).items():
+        with open(os.path.join(tmp, "k", f"{key}.json"), "w", encoding="utf-8") as f:
+            json.dump(b, f, ensure_ascii=False, separators=(",", ":"))
     for n in range(0, len(records), CHUNK):
         with open(os.path.join(tmp, "c", f"{n // CHUNK}.json"), "w", encoding="utf-8") as f:
             json.dump(records[n:n + CHUNK], f, ensure_ascii=False, separators=(",", ":"))

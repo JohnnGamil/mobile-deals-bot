@@ -37,13 +37,22 @@
   header h1 b { color: var(--brass); font-weight: 700; }
   header p { margin: 4px 0 0; color: var(--hint); font-size: 13px; }
 
-  .search { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 8px 16px 10px; }
+  .search { position: relative; z-index: 5; background: var(--bg); padding: 8px 16px 10px; }
   .search input { width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line);
                   background: var(--card); font-size: 16px; }
   .chips { display: flex; gap: 6px; overflow-x: auto; padding: 8px 0 0; scrollbar-width: none; }
   .chips button { flex: none; border: 1px solid var(--line); background: transparent; border-radius: 999px;
                   padding: 4px 12px; font-size: 13px; color: var(--hint); cursor: pointer; }
   .sortchip { border-style: dashed !important; }
+  #brands, #budget { flex-wrap: wrap; overflow: visible; }
+  [hidden] { display: none !important; }
+  .kinds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 4px 16px 6px; }
+  .kinds button { display: flex; align-items: center; justify-content: center; gap: 4px; padding: 7px 2px;
+                  border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: inherit;
+                  font-size: 12.5px; cursor: pointer; }
+  .kinds button span { font-size: 15px; line-height: 1; }
+  .kinds button[aria-pressed="true"] { border-color: var(--brass); box-shadow: inset 0 0 0 1px var(--brass); font-weight: 700; }
+  .kinds button:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
   .chips button[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
 
   main { padding: 0 16px; }
@@ -177,11 +186,12 @@
 </head>
 <body>
 <header>
-  <h1>أرخص <b>موبايل</b> في مصر</h1>
+  <h1>أرخص <b id="kindname">موبايل</b> في مصر</h1>
   <p id="stamp">بيحمّل الأسعار…</p>
 </header>
 
 <section class="view" id="v-prices">
+  <div class="kinds" id="kinds" role="group" aria-label="نوع المنتج"></div>
   <div class="search">
     <input id="q" type="search" placeholder="ابحث عن موبايل أو أي منتج: S26، ثلاجة، لابتوب…" autocomplete="off">
     <div class="chips" id="brands"></div>
@@ -190,10 +200,10 @@
       <button data-k="10000-20000" aria-pressed="false">10 – 20 ألف</button>
       <button data-k="20000-40000" aria-pressed="false">20 – 40 ألف</button>
       <button data-k="40000-" aria-pressed="false">أكتر من 40 ألف</button>
-      <button data-sort="1" class="sortchip">↕️ <span id="sortname">الأشهر</span></button>
+      <button data-sort="1" class="sortchip phones-only">↕️ <span id="sortname">الأشهر</span></button>
     </div>
-    <label class="mycard">💳 بنك كارتك <select id="bank2"><option value="">أي بنك أو شركة</option></select></label>
-    <label class="mycard">🏪 متجرك <select id="mystore"><option value="">كل المتاجر</option></select></label>
+    <label class="mycard phones-only">💳 بنك كارتك <select id="bank2"><option value="">أي بنك أو شركة</option></select></label>
+    <label class="mycard phones-only">🏪 متجرك <select id="mystore"><option value="">كل المتاجر</option></select></label>
   </div>
   <main id="list"></main>
   <main id="more"></main>
@@ -504,10 +514,67 @@ function unpaidTwin(m) {
   return `<div class="since" style="color:var(--hint)">🧾 في نسخة مش مدفوع ضريبتها بـ ${fmt(t.o[0].p)} في ${esc(LABEL[t.o[0].s] || t.o[0].s)} (أرخص بـ ${fmt(m.o[0].p - t.o[0].p)}) — بس لازم تدفع ضريبتها بنفسك وإلا الشبكة هتقفلها</div>`;
 }
 let onlyFavs = false, budget = "", sortBy = 0;
+// what the prices page shows: phones (the full comparison) or one kind of thing from every store's catalogue
+const KINDS = [["phones", "📱", "موبايلات", "موبايل"], ["laptop", "💻", "لابتوب", "لابتوب"], ["tablet", "📲", "تابلت", "تابلت"],
+  ["tv", "📺", "شاشات", "شاشة"], ["fridge", "🧊", "ثلاجات", "ثلاجة"], ["washer", "🧺", "غسالات", "غسالة"],
+  ["audio", "🎧", "سماعات", "سماعة"], ["watch", "⌚", "ساعات", "ساعة ذكية"]];
+const KIND_SECTION = {laptop: "لابتوب وكمبيوتر", tablet: "تابلت", tv: "تلفزيونات", fridge: "ثلاجات وديب فريزر",
+  washer: "غسالات", audio: "سماعات وصوتيات", watch: "ساعات ذكية"};
+let kind = "phones", kindData = null, phoneBrands = "";
+function setKind(k) {
+  kind = k; brand = ""; onlyFavs = false; budget = ""; kindData = null; $("#q").value = "";
+  document.querySelectorAll("#budget button[data-k]").forEach(b => b.setAttribute("aria-pressed", "false"));
+  const [, , many, one] = KINDS.find(x => x[0] === k);
+  $("#kindname").textContent = one;
+  $("#kinds").innerHTML = KINDS.map(([key, icon, name]) =>
+    `<button data-kind="${key}" aria-pressed="${key === k}"><span aria-hidden="true">${icon}</span>${name}</button>`).join("");
+  document.querySelectorAll(".phones-only").forEach(el => el.hidden = k !== "phones");
+  $("#q").placeholder = k === "phones" ? HINTS[0] : `دوّر في ال${many}: اسم الماركة أو الموديل…`;
+  $("#brands").innerHTML = k === "phones" ? phoneBrands : "";
+  if (k === "phones") return renderList();
+  getJSON(`s/k/${k}.json`).then(d => {
+    if (kind !== k) return;
+    kindData = d && d.items ? d : {items: [], brands: [], n: 0};
+    $("#brands").innerHTML = kindData.brands.map(b => `<button data-b="${esc(b)}" aria-pressed="false">${esc(b)}</button>`).join("");
+    renderList();
+  });
+  $("#list").innerHTML = `<p class="empty">بيحمّل…</p>`; $("#more").innerHTML = "";
+}
+// one product line from the stores' catalogue: [title, price, store, link, was, section, stores]
+function itemCard(r) {
+  const S = D.search, [t, p, s, u, w, , n] = r, store = S.stores[s] || "";
+  const url = /^https?:/.test(u) ? u : (S.bases[store] || "") + u;
+  const meta = [esc(LABEL[store] || store)];
+  if (w) meta.push(`<s>${fmt(w)}</s> (−${Math.round((w - p) / w * 100)}%)`);
+  if (n > 1) meta.push(`أرخص سعر من ${storesWord(n)}`);
+  return `<div class="card item"><span class="t">${esc(t)}</span><span class="p">${fmt(p)}</span>
+    <button class="open" data-u="${esc(url)}">افتح</button><span class="meta">${meta.join(" · ")}</span></div>`;
+}
+const FOLDED = {Apple: /\b(apple|ipad|iphone|macbook|airpods)\b/i, Samsung: /\b(samsung|galaxy)\b/i};
+const byMaker = (t, b) => (FOLDED[b] || new RegExp(`^\\W*${b.replace(/[^\w&+-]/g, "")}\\b`, "i")).test(t);
+function renderBrowse() {
+  const q = $("#q").value.trim();
+  if (!kindData) return;
+  // typed words: the real things of this kind first (a laptop, not a laptop's cover); the whole section only if none
+  const qv = words(q).map(variants);
+  const hasAll = t => { const tw = words(t); return qv.every(vs => tw.some(w => [...vs].some(v => w.startsWith(v)))); };
+  const [lo, hi] = budget ? budget.split("-").map(x => +x || 0) : [0, 0];
+  const items = kindData.items.filter(r => (!brand || byMaker(r[0], brand)) && (!budget || (r[1] >= lo && (!hi || r[1] < hi)))
+    && (!q || hasAll(r[0])));
+  if (q && !items.length) { $("#list").innerHTML = ""; searchProducts(q); return; }
+  searchProducts("");
+  const [, icon, many] = KINDS.find(x => x[0] === kind);
+  $("#list").innerHTML = items.length
+    ? `<div class="group-title">${icon} ${brand ? esc(brand) + " · " : ""}${many} من كل المتاجر</div>
+       <p class="sub">اللي بيتباع في متاجر أكتر الأول. دوس "افتح" عشان تشوفه في المتجر.</p>` + items.slice(0, 60).map(itemCard).join("") +
+      (items.length > 60 ? `<p class="sub">بيظهر 60 بس. اكتب الموديل فوق عشان توصل للي عايزه.</p>` : "")
+    : `<p class="empty">مفيش ${many}${brand ? " " + esc(brand) : ""} في الميزانية دي دلوقتي. جرّب ميزانية تانية.</p>`;
+}
 const SORTS = ["الأشهر", "الأرخص الأول", "أكبر فرق بين المتاجر", "أطول تقسيط بدون فوايد", "⏭ الجديد بسعر القديم"];
 // the longest 0% plan for your card on any store of this phone (0 = none)
 const longestPlan = (m, bank) => Math.max(0, ...m.o.map(o => cardMonths(decode(o.i), bank) || 0));
 function renderList() {
+  if (kind !== "phones") return renderBrowse();
   const q = $("#q").value, bank = localStorage.bank || "";
   const fv = favs();
   const [lo, hi] = budget ? budget.split("-").map(x => +x || 0) : [0, 0];
@@ -746,7 +813,11 @@ async function showHits(seq) {
   hits.forEach(id => { const c = catOf(id); perCat[c] = (perCat[c] || 0) + 1; });
   const order = Object.entries(perCat).sort((a, b) => b[1] - a[1]).map(([c]) => +c);
   const phonesShown = $("#list").querySelector(".model") !== null;   // phones already listed above
-  const cat = order.includes(searchCat) ? searchCat
+  const want = kind !== "phones" ? S.cats.indexOf(KIND_SECTION[kind]) : -1;
+  if (want >= 0 && !perCat[want]) {
+    $("#more").innerHTML = `<p class="empty">مفيش حاجة بالاسم ده هنا. جرّب اسم أقصر، أو اختار نوع تاني من فوق.</p>`; return;
+  }
+  const cat = want >= 0 ? want : order.includes(searchCat) ? searchCat
     : ((phonesShown ? order.find(c => S.cats[c] !== "mobiles") : undefined) ?? order[0]);
   const catName = c => S.cats[c] === "mobiles" ? "موبايلات" : (S.cats[c] || "حاجات تانية");
   const inCat = hits.filter(id => catOf(id) === cat).slice(0, 4000);
@@ -770,16 +841,8 @@ async function showHits(seq) {
   };
   const shown = inCat.filter(id => rec[id]).sort((a, b) => score(a) - score(b) || rec[a][1] - rec[b][1]).slice(0, 40);
   $("#more").innerHTML = `<div class="group-title">🛍️ ${fmt(found.length)} منتج في المتاجر</div>
-    <div class="cats">${order.slice(0, 12).map(c => `<button data-c="${c}" aria-pressed="${c === cat}">${esc(catName(c))} ${perCat[c]}</button>`).join("")}</div>` +
-    shown.filter(id => rec[id]).map(id => {
-      const [t, p, s, u, w, , n] = rec[id], store = S.stores[s] || "";
-      const url = /^https?:/.test(u) ? u : (S.bases[store] || "") + u;
-      const meta = [esc(LABEL[store] || store)];
-      if (w) meta.push(`<s>${fmt(w)}</s> (−${Math.round((w - p) / w * 100)}%)`);
-      if (n > 1) meta.push(`أرخص سعر من ${storesWord(n)}`);
-      return `<div class="card item"><span class="t">${esc(t)}</span><span class="p">${fmt(p)}</span>
-        <button class="open" data-u="${esc(url)}">افتح</button><span class="meta">${meta.join(" · ")}</span></div>`;
-    }).join("") + (perCat[cat] > shown.length ? `<p class="sub">بيظهر أرخص 40. اكتب اسم أدق عشان توصل للي عايزه.</p>` : "");
+    <div class="cats" ${want >= 0 ? "hidden" : ""}>${order.slice(0, 12).map(c => `<button data-c="${c}" aria-pressed="${c === cat}">${esc(catName(c))} ${perCat[c]}</button>`).join("")}</div>` +
+    shown.filter(id => rec[id]).map(id => itemCard(rec[id])).join("") + (perCat[cat] > shown.length ? `<p class="sub">بيظهر أرخص 40. اكتب اسم أدق عشان توصل للي عايزه.</p>` : "");
 }
 
 // ---- deals
@@ -960,6 +1023,8 @@ document.addEventListener("click", e => {
   if (dealBtn) { dealKind = dealBtn.dataset.d; renderDeals(); return; }
   const catBtn = e.target.closest(".cats button");
   if (catBtn) { searchCat = +catBtn.dataset.c; showHits(searchSeq); return; }
+  const kb = e.target.closest("#kinds button");
+  if (kb) { if (kb.dataset.kind !== kind) setKind(kb.dataset.kind); return; }
   const bud = e.target.closest("#budget button");
   if (bud) {
     if (bud.dataset.sort) { sortBy = (sortBy + 1) % SORTS.length; $("#sortname").textContent = SORTS[sortBy]; }
@@ -998,7 +1063,7 @@ const HINTS = ["ابحث عن موبايل أو أي منتج: S26، ثلاجة�
 let hintAt = 0;
 setInterval(() => {
   const q = $("#q");
-  if (q.value || document.activeElement === q || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (kind !== "phones" || q.value || document.activeElement === q || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   hintAt = (hintAt + 1) % HINTS.length;
   q.placeholder = HINTS[hintAt];
 }, 3500);
@@ -1017,8 +1082,11 @@ fetch("data.json", {cache: "no-cache"}).then(r => { if (!r.ok) throw new Error(r
     : `${fmt(d.models.length)} موبايل في ${Object.keys(LABEL).length} متجر · اتحدّث من ${agoText}`;
   const counts = {};
   d.models.forEach(m => { if (m.b) counts[m.b] = (counts[m.b] || 0) + 1; });
-  $("#brands").innerHTML = `<button data-b="⭐" aria-pressed="false">⭐ المحفوظة</button>` + Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 9)
+  phoneBrands = `<button data-b="⭐" aria-pressed="false">⭐ المحفوظة</button>` + Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 7)
     .map(([b]) => `<button data-b="${esc(b)}" aria-pressed="false">${esc(b)}</button>`).join("");
+  $("#brands").innerHTML = phoneBrands;
+  $("#kinds").innerHTML = KINDS.map(([key, icon, name]) =>
+    `<button data-kind="${key}" aria-pressed="${key === "phones"}"><span aria-hidden="true">${icon}</span>${name}</button>`).join("");
   $("#bank").innerHTML += BANKS.map(b => `<option>${esc(b)}</option>`).join("");
   $("#bank2").innerHTML += BANKS.map(b => `<option>${esc(b)}</option>`).join("");
   $("#bank").value = $("#bank2").value = localStorage.bank || "";
