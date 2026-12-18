@@ -5,8 +5,9 @@ and its product id means nothing to the store (amazon.eg/dp/pz-38044879 is a dea
 links for the user to click: the bot never opens them."""
 from __future__ import annotations
 
+import os
 import re
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlencode
 
 _ASIN = re.compile(r"\b(B0[A-Z0-9]{8})\b")
 _NOISE = re.compile(r"\s*[-|،,(].*$")
@@ -31,3 +32,41 @@ def direct_url(store: str, url: str | None, title: str | None) -> str | None:
 def is_made_link(url: str | None) -> bool:
     """A link we built for the user (a store search, noon): answered from what we already know, never fetched."""
     return bool(url) and ("amazon.eg/s?k=" in url or "noon.com/" in url)
+
+
+# Jumia Force (Jumia's affiliate programme): the owner's links. A product link made in the Jumia Force
+# dashboard is a short jmia.io link that redirects to exactly the link `jumia_link` builds: Jumia's
+# app-link service (adj.st) carrying the owner's id, then the product page with the same id in its
+# query. Building it here gives every Jumia product the owner's code without making each link by hand.
+# Set JFORCE_ID empty to turn it off.
+JFORCE_ID = os.getenv("JFORCE_ID", "a644b2dc-85e3-4c7a-a7c9-2e6c1fe1b3ef")
+JFORCE_TRACKER = os.getenv("JFORCE_TRACKER", "1hao9f64_1heefw7z")
+_JUMIA_PAGE = re.compile(r"^https://www\.jumia\.com\.eg/[^?#]+\.html")
+_JUMIA_SKU = re.compile(r"^(?=.*[A-Z])[A-Z0-9]{12,24}$")
+
+
+def jumia_link(url: str, sku: str | None = None) -> str:
+    m = _JUMIA_PAGE.match(url or "")
+    if not JFORCE_ID or not m:
+        return url
+    label = f"casid*{JFORCE_ID}^type*jforce"
+    query = {"utm_source": "JFORCE", "utm_medium": "JF_Affiliate", "utm_campaign": "JF_Affiliate_EG", "adj_label": label}
+    if not (sku and _JUMIA_SKU.match(sku)):    # no Jumia SKU known: the product page with the code is enough
+        return m.group(0) + "?" + urlencode(query)
+    page = m.group(0) + "?" + urlencode(query, safe="*^")   # inside the app link, written as Jumia writes it
+    deep = f"jumia://eg/d/{sku}?" + urlencode({"adj_label": label}, safe="*^")
+    return (f"https://aal4.adj.st/eg/d/{sku}?" + urlencode({
+        "adjust_t": JFORCE_TRACKER, "adjust_campaign": "JF_Affiliate_EG",
+        "adjust_deeplink": deep, "adjust_redirect": page}))
+
+
+def shop(x) -> str:
+    """The link a user clicks to buy: a product row, a Product or a plain URL; Jumia links carry the code."""
+    if isinstance(x, str):
+        return jumia_link(x)
+    if hasattr(x, "url"):
+        url, sku = x.url, getattr(x, "sku", None)
+    else:
+        keys = x.keys()
+        url, sku = x["url"], (x["sku"] if "sku" in keys else None)
+    return jumia_link(url, sku) if url else url

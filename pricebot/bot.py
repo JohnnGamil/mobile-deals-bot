@@ -22,6 +22,7 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, Con
                           MessageHandler, filters)
 
 from .config import Config
+from .links import shop
 from .verify import product_key
 from . import installments
 from .db import ALL_STORES, DB
@@ -256,7 +257,7 @@ class PriceBot:
                     if o["store"] in seen:
                         continue
                     seen.add(o["store"])
-                    msg.append(f'  • <a href="{html.escape(o["url"])}">{STORE_LABELS.get(o["store"], o["store"])}</a>: '
+                    msg.append(f'  • <a href="{html.escape(shop(o))}">{STORE_LABELS.get(o["store"], o["store"])}</a>: '
                                f'<b>{egp(o["last_price"])}</b>')
                     if len(seen) >= 4:
                         break
@@ -364,7 +365,7 @@ class PriceBot:
                 where = ("✅ أرخص سعر في " if r["last_price"] <= market["low"] else
                          f"⚠️ في أرخص منه بـ {egp(market['low'])}، من ") + \
                         f"{stores_word(market['stores'])} (أغلاهم {egp(market['high'])})\n"
-            text = (f'🛒 <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 150))}</a>\n'
+            text = (f'🛒 <a href="{html.escape(shop(r))}">{html.escape(short_title(r["title"], 150))}</a>\n'
                     f"💰 <b>{egp(r['last_price'])}</b> في {label}{tax}{seen_ago(r)}\n{where}"
                     f"🤖 من @{(self.app.bot.username or 'MobileDealsEG_bot')}")
             kb = None
@@ -588,7 +589,7 @@ class PriceBot:
                         f"💰 من <b>{r['last_price']:,.0f} ج.م</b> في {STORE_LABELS.get(r['store'], r['store'])}\n"
                         f"🏪 موجود في {stores_word(len(m['stores']))}: "
                         + "، ".join(STORE_LABELS.get(s, s) for s in m["stores"]))
-                kb = Kb([[Btn("🛒 افتحه", url=r["url"])],
+                kb = Kb([[Btn("🛒 افتحه", url=shop(r))],
                          [Btn("🎯 تابع سعره", callback_data=f"tw:{r['key']}"),
                           Btn("📈 الأسعار", callback_data=f"hist:{r['key']}")]])
                 try:
@@ -609,7 +610,7 @@ class PriceBot:
                 seen.add(r["key"])
                 now_p = r["coupon_price"] or r["last_price"]
                 ended = now_p > r["held_price"] * 1.03
-                lines.append(f'{len(lines) + 1}. <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 70))}</a>\n'
+                lines.append(f'{len(lines) + 1}. <a href="{html.escape(shop(r))}">{html.escape(short_title(r["title"], 70))}</a>\n'
                              f'    {html.escape(r["reason"] or "")}\n'
                              f'    💰 <b>{now_p:,.0f} ج.م</b> في {STORE_LABELS.get(r["store"], r["store"])}'
                              + (f" ⚠️ رجع غلي (كان {r['held_price']:,.0f})" if ended else ""))
@@ -745,7 +746,7 @@ class PriceBot:
         for icon, s in zip(("🅰️", "🅱️"), sides):
             r = s["row"]
             tax = {"paid": "🧾✅ مدفوع الضريبة", "unpaid": "🧾❌ مش مدفوع الضريبة"}.get(r["tax"] or "", "")
-            lines += [f'{icon} <a href="{html.escape(r["url"])}"><b>{html.escape(short_title(r["title"], 80))}</b></a>',
+            lines += [f'{icon} <a href="{html.escape(shop(r))}"><b>{html.escape(short_title(r["title"], 80))}</b></a>',
                       f"    💰 أرخص سعر: <b>{egp(r['last_price'])}</b> في {STORE_LABELS.get(r['store'], r['store'])}"
                       f" · في {stores_word(s['stores'])}" + (f" · {tax}" if tax else "")]
             if s["low30"] and s["low30"] < r["last_price"] - 1:
@@ -789,7 +790,7 @@ class PriceBot:
         for m in launches:
             r = m["row"]
             days = int((time.time() - m["first"]) // DAY)
-            lines.append(f"📱 <a href=\"{html.escape(r['url'])}\">{html.escape(short_title(r['title'], 70))}</a>\n"
+            lines.append(f"📱 <a href=\"{html.escape(shop(r))}\">{html.escape(short_title(r['title'], 70))}</a>\n"
                          f"   من {r['last_price']:,.0f} ج.م · {stores_word(len(m['stores']))} · "
                          + ("النهارده" if days == 0 else f"من {count(days, 'd')}"))
         await u.effective_message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML,
@@ -958,7 +959,7 @@ class PriceBot:
             mk = product_key(p.brand, p.title, p.category) if p.category == "mobiles" else None
             if mk and mk.endswith("|0"):
                 tax += "\n    💾❓ المساحة مش مكتوبة في الإعلان، اتأكد منها قبل ما تشتري"
-            lines.append(f'{n}. {star}<a href="{html.escape(p.url)}">{html.escape(short_title(p.title, 65))}</a>\n'
+            lines.append(f'{n}. {star}<a href="{html.escape(shop(p))}">{html.escape(short_title(p.title, 65))}</a>\n'
                          f"    💰 <b>{egp(p.price)}</b> · {STORE_LABELS.get(p.store, p.store)}\n    {why}{tax}{cmp_txt}")
             rows.append([Btn(f"{n}. 🛒 {short_title(p.title, 28)}", url=self.stores[p.store].affiliate_url(p))])
         rows.append([Btn(label, callback_data=f"tp:{key}") for label, key in
@@ -1153,7 +1154,7 @@ class PriceBot:
         if plan:
             lines.append(installments.line(plan, row["last_price"], short=True))
         mid = self.db.model_id(w["model"])
-        kb = Kb([[Btn(f"🛒 افتح على {store}", url=row["url"])],
+        kb = Kb([[Btn(f"🛒 افتح على {store}", url=shop(row))],
                  [Btn("📈 تاريخ السعر", callback_data=f"hist:{row['key']}"),
                   Btn("🔕 بطّل تتابعه", callback_data=f"rmm:{mid}")]])
         await self.deliver(chat_id, "\n".join(lines), kb, prio=self.db.PRIO_ASKED)
@@ -1161,10 +1162,10 @@ class PriceBot:
     async def send_monthly_alert(self, chat_id, k, monthly: float, row, months: int) -> None:
         store = STORE_LABELS.get(row["store"], row["store"])
         lines = [f"🆕 <b>دخل قسطك!</b> ({html.escape(k['keyword'])})", "",
-                 f'<a href="{html.escape(row["url"])}"><b>{html.escape(short_title(row["title"], 120))}</b></a>',
+                 f'<a href="{html.escape(shop(row))}"><b>{html.escape(short_title(row["title"], 120))}</b></a>',
                  f"💳 <b>{row['last_price'] / months:,.0f} ج.م × {installments._months_word(months)}</b> بدون فوايد"
                  f" = {egp(row['last_price'])} (نفس الكاش) في {store}"]
-        kb = Kb([[Btn(f"🛒 افتح على {store}", url=row["url"])],
+        kb = Kb([[Btn(f"🛒 افتح على {store}", url=shop(row))],
                  [Btn("📈 تاريخ السعر", callback_data=f"hist:{row['key']}")]])
         await self.deliver(chat_id, "\n".join(lines), kb, prio=self.db.PRIO_ASKED)
 
@@ -1290,7 +1291,7 @@ class PriceBot:
         self._queries[qid] = query
         self.db.meta_set(f"q:{qid}", query)   # the button may be pressed after a restart
         buttons = [[Btn("🔔 تابعلي البحث ده", callback_data=f"kw:{qid}")],
-                   [Btn(f"🛒 أرخص واحد ({STORE_LABELS.get(rows[0]['store'], rows[0]['store'])})", url=rows[0]["url"])]]
+                   [Btn(f"🛒 أرخص واحد ({STORE_LABELS.get(rows[0]['store'], rows[0]['store'])})", url=shop(rows[0]))]]
         app_btn = self.app_button(query, u.effective_chat.type)
         if app_btn:
             buttons.append([app_btn])
@@ -1309,7 +1310,7 @@ class PriceBot:
             size = f"<b>{gb(tip['size'])}</b> (بدل الـ {gb(int(sized['model_key'].split('|')[2]))})"
             extra = (f"وأرخص بـ {-tip['extra']:,.0f} ج.م" if tip["extra"] < -1 else "بنفس السعر"
                      if tip["extra"] <= 1 else f"بفرق {tip['extra']:,.0f} ج.م بس")
-            text += (f'\n\n💡 نسخة الـ {size} {extra}: <a href="{html.escape(tip["row"]["url"])}">'
+            text += (f'\n\n💡 نسخة الـ {size} {extra}: <a href="{html.escape(shop(tip["row"]))}">'
                      f'{tip["row"]["last_price"]:,.0f} ج.م في {STORE_LABELS.get(tip["row"]["store"], tip["row"]["store"])}</a>')
         older = self.older_model_line(rows[0]) or self.newer_model_line(rows[0])
         if older:
@@ -1332,7 +1333,7 @@ class PriceBot:
         from .webexport import display_name
         name = display_name(prev, [low["title"]]) or low["title"][:60]
         return (f'⏮ الجيل اللي قبله أرخص بـ {d:,.0f} ج.م ({d / row["last_price"]:.0%}): '
-                f'<a href="{html.escape(low["url"])}">{html.escape(name)}</a> '
+                f'<a href="{html.escape(shop(low))}">{html.escape(name)}</a> '
                 f'بـ {low["last_price"]:,.0f} في {STORE_LABELS.get(low["store"], low["store"])}')
 
     def newer_model_line(self, row) -> str | None:
@@ -1348,7 +1349,7 @@ class PriceBot:
             return None
         name = html.escape(display_name(nxt, [low["title"]]) or low["title"][:60])
         how = "بنفس السعر أو أرخص" if d <= 0 else f"بـ {d:,.0f} ج.م زيادة بس ({d / row['last_price']:.0%})"
-        return (f'⏭ الجيل الأحدث {how}: <a href="{html.escape(low["url"])}">{name}</a> '
+        return (f'⏭ الجيل الأحدث {how}: <a href="{html.escape(shop(low))}">{name}</a> '
                 f'بـ {low["last_price"]:,.0f} في {STORE_LABELS.get(low["store"], low["store"])}')
 
     async def cmd_price(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1391,7 +1392,7 @@ class PriceBot:
         store = STORE_LABELS.get(r["store"], r["store"])
         text = offer_text(short_title(r["title"], 80), offered, r["last_price"], store, side["stores"],
                           side["low30"], tax_unpaid=r["tax"] == "unpaid", phone=r["category"] == "mobiles")
-        kb = Kb([[Btn(f"🛒 افتح على {store}", url=r["url"])],
+        kb = Kb([[Btn(f"🛒 افتح على {store}", url=shop(r))],
                  [Btn("📈 تاريخ السعر", callback_data=f"hist:{r['key']}")]])
         await u.message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=kb, disable_web_page_preview=True)
         return True
@@ -1436,27 +1437,27 @@ class PriceBot:
                "🔔 هبعتلك أول ما موديل كان أغلى من ميزانيتك ينزل ويدخل فيها."]
         if models:
             top = models[0]["row"]
-            msg.append(f'💪 أقوى حاجة في الميزانية دلوقتي: <a href="{html.escape(top["url"])}">'
+            msg.append(f'💪 أقوى حاجة في الميزانية دلوقتي: <a href="{html.escape(shop(top))}">'
                        f'{html.escape(short_title(top["title"], 60))}</a> بـ <b>{egp(top["last_price"])}</b>')
         await reply("\n".join(msg), parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
     async def send_budget_alert(self, chat_id, k, budget, row, before, n_stores) -> None:
         store = STORE_LABELS.get(row["store"], row["store"])
         lines = [f"🆕 <b>دخل ميزانيتك!</b> ({html.escape(k['keyword'])})", "",
-                 f'<a href="{html.escape(row["url"])}"><b>{html.escape(short_title(row["title"], 120))}</b></a>',
+                 f'<a href="{html.escape(shop(row))}"><b>{html.escape(short_title(row["title"], 120))}</b></a>',
                  f"💰 <b>{egp(row['last_price'])}</b> في {store} · كان بـ {egp(before)} من كام يوم"]
         if row["tax"] == "unpaid":
             lines.append("🧾❌ مش مدفوع الضريبة")
         verdict = self.db.price_verdict(self.db.model_keys(row), row["last_price"])
         if verdict:
             lines.append(verdict)
-        kb = Kb([[Btn(f"🛒 افتح على {store}", url=row["url"])],
+        kb = Kb([[Btn(f"🛒 افتح على {store}", url=shop(row))],
                  [Btn("📈 تاريخ السعر", callback_data=f"hist:{row['key']}")]])
         await self.deliver(chat_id, "\n".join(lines), kb, prio=self.db.PRIO_ASKED)
 
     async def send_keyword_alert(self, chat_id, k, rows, previous) -> None:
         text = keyword_alert_text(k["keyword"], rows, previous, k["target"])
-        kb = Kb([[Btn(f"🛒 افتح على {STORE_LABELS.get(rows[0]['store'], rows[0]['store'])}", url=rows[0]["url"])]])
+        kb = Kb([[Btn(f"🛒 افتح على {STORE_LABELS.get(rows[0]['store'], rows[0]['store'])}", url=shop(rows[0]))]])
         await self.deliver(chat_id, text, kb, prio=self.db.PRIO_ASKED)
 
     def scope_kb(self, chat: int) -> Kb:

@@ -5,6 +5,7 @@ import html
 import re
 import time
 
+from .links import shop
 from . import installments
 from .catalog import short_title
 from .words import count
@@ -75,7 +76,7 @@ def deal_text(p: Product, d: DealInfo, reason: str = "", verdict: str | None = N
     that matter. The tax line is for phones only (it decides whether a phone works on the network)."""
     title = html.escape(short_title(p.title, 95))      # the name, not a paragraph of specs
     store = STORE_LABELS.get(p.store, p.store) + (f" · {html.escape(p.seller)}" if p.seller else "")
-    lines = [f'{d.fire} <a href="{html.escape(p.url)}"><b>{title}</b></a>' + what_is(p.title, p.category), ""]
+    lines = [f'{d.fire} <a href="{html.escape(shop(p))}"><b>{title}</b></a>' + what_is(p.title, p.category), ""]
     if reason:
         lines.append(reason)
     lines.append(f"💰 <b>{egp(p.price)}</b> في {store}")
@@ -235,7 +236,7 @@ def coupon_digest_text(store_label: str, coupon: str, phones, favorites=()) -> s
              f"شغال على {len(phones)} منتج" + (f"، منهم {len(fav)} سامسونج ⭐" if fav else ""), ""]
     for n, p in enumerate(phones[:10], 1):
         after = f" ← <b>{egp(p.coupon_price)}</b> بعد الكوبون" if p.coupon_price else ""
-        lines.append(f'{n}. <a href="{html.escape(p.url)}">{html.escape(short_title(p.title, 60))}</a>\n    {egp(p.price)}{after}')
+        lines.append(f'{n}. <a href="{html.escape(shop(p))}">{html.escape(short_title(p.title, 60))}</a>\n    {egp(p.price)}{after}')
     if len(phones) > 10:
         lines.append(f"\n... و{len(phones) - 10} منتج كمان")
     return "\n".join(lines)
@@ -281,7 +282,7 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 6, ver
     lines = [f"{head}<b>{html.escape(query)}</b> — في {stores_word(len(stores))}", ""]
     lines.append(f'💰 أرخص سعر: <b>{egp(best["last_price"])}</b> في {STORE_LABELS.get(best["store"], best["store"])}'
                  + (" (🧾 الضريبة مش مدفوعة)" if best["tax"] == "unpaid" else "") + seen_ago(best))
-    lines.append(f'    <a href="{html.escape(best["url"])}">{html.escape(short_title(best["title"], 80))}</a>'
+    lines.append(f'    <a href="{html.escape(shop(best))}">{html.escape(short_title(best["title"], 80))}</a>'
                  + what_is(best["title"], _cat(best), "\n    "))
     if verdict:
         lines.append(verdict)
@@ -300,7 +301,7 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 6, ver
         r, p = min(planned, key=lambda x: (x[0]["last_price"] / months(x[1]), x[0]["last_price"]))
         mine = " بكارتك" if bank and installments.bank_months(p, bank) else f" ({html.escape(p[0])})"
         lines.append(f'💳 {months(p)} شهر بدون فوايد{mine}: <b>{egp(r["last_price"] / months(p))}</b> في الشهر في '
-                     f'<a href="{html.escape(r["url"])}">{STORE_LABELS.get(r["store"], r["store"])}</a>')
+                     f'<a href="{html.escape(shop(r))}">{STORE_LABELS.get(r["store"], r["store"])}</a>')
     cheapest_by_model: dict[str, list] = {}          # [(price, store)] per model, tax-paid offers only
     for r in rows[:300]:
         if r["model_key"] and not re.search(r"\|0(\||$)", r["model_key"]) and (r["tax"] or "") != "unpaid":
@@ -337,10 +338,10 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 6, ver
             notes.append(installments.line(plan_of(r), r["last_price"], short=True, bank=bank))
         tail = f" · {' · '.join(notes)}" if notes else ""
         if one_model:
-            lines.append(f'{n}. <a href="{html.escape(r["url"])}">{label}</a> — <b>{egp(r["last_price"])}</b>{was}{tail}')
+            lines.append(f'{n}. <a href="{html.escape(shop(r))}">{label}</a> — <b>{egp(r["last_price"])}</b>{was}{tail}')
         else:
             ar = arabic_name(r["title"], _cat(r))
-            lines.append(f'{n}. <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 45))}</a>'
+            lines.append(f'{n}. <a href="{html.escape(shop(r))}">{html.escape(short_title(r["title"], 45))}</a>'
                          + (f' <i>({html.escape(ar)})</i>' if ar else "")
                          + f' — <b>{egp(r["last_price"])}</b>{was} · {label}{tail}')
     if len(rows) > 60 and not one_model:
@@ -361,7 +362,7 @@ def weekly_text(ch: dict, phones_only: bool = False) -> str | None:
     if drops:
         lines.append("📉 <b>أكبر تخفيضات حقيقية</b> (أقل سعر في 30 يوم):")
         for n, (pct, r, high) in enumerate(drops[:8], 1):
-            lines.append(f'{n}. <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 60))}</a>\n'
+            lines.append(f'{n}. <a href="{html.escape(shop(r))}">{html.escape(short_title(r["title"], 60))}</a>\n'
                          f"    <b>{egp(r['last_price'])}</b> · {STORE_LABELS.get(r['store'], r['store'])}"
                          f" · كان {egp(high)} (−{pct:.0f}%)")
         lines.append("")
@@ -400,7 +401,7 @@ def budget_text(budget, section: str | None, models: list[dict], limit: int = 10
         tax = " · 🧾❌ مش مدفوع الضريبة" if r["tax"] == "unpaid" else ""
         was = f" <s>{egp(r['last_list_price'])}</s>" if r["last_list_price"] and r["last_list_price"] > r["last_price"] else ""
         more = f" (وفي {others} {'متجر' if others == 1 else 'متاجر'} تاني)" if others else ""
-        lines.append(f'{n}. <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 70))}</a>\n'
+        lines.append(f'{n}. <a href="{html.escape(shop(r))}">{html.escape(short_title(r["title"], 70))}</a>\n'
                      f'    <b>{egp(r["last_price"])}</b>{was} · {STORE_LABELS.get(r["store"], r["store"])}{more}{tax}')
     if len(models) > limit:
         cheapest = min(models, key=lambda m: m["row"]["last_price"])["row"]
@@ -419,7 +420,7 @@ def installment_digest_text(longer, tiers, bank: str | None = None) -> str | Non
         lines += ["", "📈 <b>تقسيط اتمد</b>:"]
         for r, before, after in longer:
             was = f"كان {before}" if before else "جديد"
-            lines.append(f'   • <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 50))}</a>: '
+            lines.append(f'   • <a href="{html.escape(shop(r))}">{html.escape(short_title(r["title"], 50))}</a>: '
                          f'لحد <b>{installments._months_word(after)}</b> ({was}) = '
                          f'{r["last_price"] / after:,.0f}/شهر · {STORE_LABELS.get(r["store"], r["store"])}')
     if tiers:
@@ -427,7 +428,7 @@ def installment_digest_text(longer, tiers, bank: str | None = None) -> str | Non
         for tier, models in tiers:
             m = models[0]
             r = m["row"]
-            lines.append(f'   • لحد {egp(tier)}: <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 40))}</a>'
+            lines.append(f'   • لحد {egp(tier)}: <a href="{html.escape(shop(r))}">{html.escape(short_title(r["title"], 40))}</a>'
                          f' ({m["monthly"]:,.0f} × {m["months"]})')
         lines.append("\nالتفاصيل: /taqseet")
     return "\n".join(lines)
@@ -459,7 +460,7 @@ def trending_text(items: list[tuple]) -> str:
     for n, (q, count, row) in enumerate(items, 1):
         line = f"{n}. <b>{html.escape(q)}</b> ({count} بحث)"
         if row is not None:
-            line += (f'\n    أرخص دلوقتي: <a href="{html.escape(row["url"])}">{egp(row["last_price"])}</a>'
+            line += (f'\n    أرخص دلوقتي: <a href="{html.escape(shop(row))}">{egp(row["last_price"])}</a>'
                      f' في {STORE_LABELS.get(row["store"], row["store"])}')
         lines.append(line)
     lines.append("\n💡 دوس على أي اسم واكتبه عشان تشوف كل العروض. البحث بيتسجل من غير اسمك.")
@@ -495,10 +496,10 @@ def fake_text(fakes: list[dict], by_store: list[tuple], limit: int = 8) -> str:
              "يعني الخصم مش بيوفرلك حاجة:", ""]
     for n, f in enumerate(fakes[:limit], 1):
         r = f["row"]
-        lines.append(f'{n}. <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 60))}</a>\n'
+        lines.append(f'{n}. <a href="{html.escape(shop(r))}">{html.escape(short_title(r["title"], 60))}</a>\n'
                      f'    {STORE_LABELS.get(r["store"], r["store"])}: مكتوب <b>خصم {f["claimed"]:.0f}%</b> '
                      f'(<s>{egp(f["was"])}</s> ← {egp(r["last_price"])})\n'
-                     f'    بس في <a href="{html.escape(f["other_url"])}">{STORE_LABELS.get(f["other_store"], f["other_store"])}</a>'
+                     f'    بس في <a href="{html.escape(shop(f["other_url"]))}">{STORE_LABELS.get(f["other_store"], f["other_store"])}</a>'
                      f' بـ <b>{egp(f["other_price"])}</b> من غير "خصم"')
     if by_store:
         lines += ["", "🏪 <b>نسبة الخصومات الكبيرة (20%+) اللي طلعت وهمية في كل متجر</b>:"]
@@ -530,7 +531,7 @@ def market_text(idx: dict, limit: int = 4) -> str:
         if group:
             lines += ["", title]
             for r, old, new in group:
-                lines.append(f'   • <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 50))}</a> '
+                lines.append(f'   • <a href="{html.escape(shop(r))}">{html.escape(short_title(r["title"], 50))}</a> '
                              f'{egp(old)} ← <b>{egp(new)}</b> ({(new / old - 1) * 100:+.0f}%) · '
                              f'{STORE_LABELS.get(r["store"], r["store"])}')
     if idx["since"] and time.time() - idx["since"] < 7 * 86400:
@@ -547,7 +548,7 @@ def installment_map_text(tiers, bank: str | None = None) -> str:
         lines.append(f"💳 <b>لحد {egp(tier)} في الشهر</b>")
         for m in models:
             r = m["row"]
-            lines.append(f'   • <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 55))}</a>\n'
+            lines.append(f'   • <a href="{html.escape(shop(r))}">{html.escape(short_title(r["title"], 55))}</a>\n'
                          f'      {m["monthly"]:,.0f} × {installments._months_word(m["months"])} = {egp(r["last_price"])}'
                          f' · {STORE_LABELS.get(r["store"], r["store"])}')
     lines.append("")
@@ -568,7 +569,7 @@ def monthly_text(words: str, monthly: float, models: list[dict], plan_of, bank: 
         r = m["row"]
         plan = plan_of(r)
         months = installments.bank_months(plan, bank) or plan[1]
-        lines.append(f'{n}. <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 70))}</a>\n'
+        lines.append(f'{n}. <a href="{html.escape(shop(r))}">{html.escape(short_title(r["title"], 70))}</a>\n'
                      f'    <b>{r["last_price"] / months:,.0f} ج.م × {installments._months_word(months)}</b>'
                      f' = {egp(r["last_price"])} (نفس الكاش) · {STORE_LABELS.get(r["store"], r["store"])}')
     if not bank:
@@ -583,12 +584,12 @@ def keyword_alert_text(keyword: str, rows, previous: float | None, target: float
     lines = [head, "",
              f'💰 <b>{egp(best["last_price"])}</b> في {STORE_LABELS.get(best["store"], best["store"])}'
              + (f" (كان أرخص حاجة بـ {egp(previous)})" if previous else ""),
-             f'<a href="{html.escape(best["url"])}">{html.escape(short_title(best["title"], 90))}</a>'
+             f'<a href="{html.escape(shop(best))}">{html.escape(short_title(best["title"], 90))}</a>'
              + what_is(best["title"], _cat(best))]
     if len(rows) > 1:
         lines.append("\nوبعده:")
         for r in rows[1:4]:
-            lines.append(f'• <a href="{html.escape(r["url"])}">{html.escape(short_title(r["title"], 60))}</a> — '
+            lines.append(f'• <a href="{html.escape(shop(r))}">{html.escape(short_title(r["title"], 60))}</a> — '
                          f'{egp(r["last_price"])} · {STORE_LABELS.get(r["store"], r["store"])}')
     return "\n".join(lines)
 
@@ -649,7 +650,7 @@ def upgrade_text(pairs: list[dict], limit: int = 10) -> str:
         how = (f"أرخص بـ {-x['d']:,.0f}" if x["d"] < 0 else "بنفس السعر" if x["d"] == 0
                else f"بـ {x['d']:,.0f} زيادة بس")
         lines.append(f"• بدل {html.escape(short_title(x['old'], 40))} ({x['op']:,.0f})\n"
-                     f"  ← <a href=\"{html.escape(x['u'], quote=True)}\">{html.escape(short_title(x['new'], 40))}</a> "
+                     f"  ← <a href=\"{html.escape(shop(x['u']), quote=True)}\">{html.escape(short_title(x['new'], 40))}</a> "
                      f"{x['np']:,.0f} في {html.escape(store)} <i>({how})</i>")
     return "\n".join(lines)
 
@@ -661,7 +662,7 @@ def drops_digest_text(drops: list[dict], limit: int = 6) -> str | None:
     lines = [f"📉 <b>نزلت النهارده</b> — المتجر الأرخص نزّل سعره هو نفسه عن امبارح ({len(drops)} موبايل):", ""]
     for x in drops[:limit]:
         store = STORE_LABELS.get(x["s"], x["s"])
-        lines.append(f"• <a href=\"{html.escape(x['u'], quote=True)}\">{html.escape(short_title(x['t'], 40))}</a>\n"
+        lines.append(f"• <a href=\"{html.escape(shop(x['u']), quote=True)}\">{html.escape(short_title(x['t'], 40))}</a>\n"
                      f"  {x['now']:,.0f} ج.م في {html.escape(store)} <i>(كان {x['before']:,.0f}، −{x['pct']:.0f}%)</i>")
     if len(drops) > limit:
         lines.append(f"\nوالباقي في تبويب العروض ← 📉 نزلت النهارده في التطبيق.")

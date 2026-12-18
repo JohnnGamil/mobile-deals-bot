@@ -2609,6 +2609,31 @@ def test_threads_sharing_the_database_never_step_on_each_other():
     cur = db.con.execute("UPDATE products SET title=title WHERE key LIKE 'jumia:1%'")
     assert cur.rowcount == 111 and [r["key"] for r in db.con.execute("SELECT key FROM products LIMIT 2")]
 
+
+def test_jumia_links_carry_the_owners_jumia_force_code():
+    from pricebot.links import jumia_link, shop
+    page = "https://www.jumia.com.eg/ar/samsung-galaxy-a26-5g-6gb-ram-128gb-black-135131502.html"
+    # exactly where the link Jumia Force's own dashboard made for this phone (jmia.io/EWsyfdE) redirects
+    assert jumia_link(page, "SA024MP1ZR0JLNAFAMZ") == (
+        "https://aal4.adj.st/eg/d/SA024MP1ZR0JLNAFAMZ?adjust_t=1hao9f64_1heefw7z&adjust_campaign=JF_Affiliate_EG"
+        "&adjust_deeplink=jumia%3A%2F%2Feg%2Fd%2FSA024MP1ZR0JLNAFAMZ%3Fadj_label%3Dcasid%2Aa644b2dc-85e3-4c7a-a7c9-2e6c1fe1b3ef"
+        "%5Etype%2Ajforce&adjust_redirect=https%3A%2F%2Fwww.jumia.com.eg%2Far%2Fsamsung-galaxy-a26-5g-6gb-ram-128gb-black-"
+        "135131502.html%3Futm_source%3DJFORCE%26utm_medium%3DJF_Affiliate%26utm_campaign%3DJF_Affiliate_EG%26adj_label%3D"
+        "casid%2Aa644b2dc-85e3-4c7a-a7c9-2e6c1fe1b3ef%5Etype%2Ajforce")
+    # no Jumia SKU (an old numeric id): the product page itself with the code; an old query is dropped
+    plain = jumia_link(page + "?foo=1", "135131502")
+    assert plain.startswith(page + "?utm_source=JFORCE&") and "foo" not in plain and "a644b2dc" in plain
+    for other in ("https://btech.com/ar/x.html", "https://www.amazon.eg/dp/B0CZ38KQQH", "https://www.jumia.com.eg/ar/phones/"):
+        assert jumia_link(other, "SA024MP1ZR0JLNAFAMZ") == other
+    # rows, products and plain links all work
+    row = {"url": page, "sku": "SA024MP1ZR0JLNAFAMZ", "store": "jumia"}
+    assert shop(row).startswith("https://aal4.adj.st/eg/d/SA024MP1ZR0JLNAFAMZ?")
+    assert shop(Product(store="jumia", sku="SA024MP1ZR0JLNAFAMZ", title="A26", price=10000.0, url=page)) == shop(row)
+    assert shop(page).startswith(page + "?utm_source=JFORCE")
+    assert shop({"url": "https://btech.com/x.html"}) == "https://btech.com/x.html"
+    from pricebot.stores.base import Store
+    assert Store.affiliate_url(None, Product(store="jumia", sku="SA024MP1ZR0JLNAFAMZ", title="A26", price=1.0, url=page)) == shop(row)
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

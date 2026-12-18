@@ -16,6 +16,7 @@ HISTORY_DAYS = 30
 
 
 from .verify import ram_gb  # noqa: E402
+from .links import JFORCE_ID  # noqa: E402
 
 
 def build(db, now: int | None = None) -> dict:
@@ -103,6 +104,7 @@ def build(db, now: int | None = None) -> dict:
         "at": now,
         "stores": stores,
         "bot": os.getenv("BOT_USERNAME", "MobileDealsEG_bot"),
+        "jf": JFORCE_ID,          # Jumia links in the app carry the owner's Jumia Force code
         "labels": STORE_LABELS,
         "banks": list(installments.BANKS),
         "models": out_models,

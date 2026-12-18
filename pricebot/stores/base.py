@@ -168,7 +168,8 @@ class Store:
         raise NotImplementedError
 
     def affiliate_url(self, product: Product) -> str:
-        return product.url
+        from ..links import shop      # Jumia links carry the owner's Jumia Force code
+        return shop(product)
 
 
 try:  # lxml is faster; phones (Termux) may not have it, html.parser works too

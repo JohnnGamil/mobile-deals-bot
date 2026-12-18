@@ -274,7 +274,14 @@ function agoWords(mins) {
 }
 const digits = s => s.replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
 
-function openLink(u) { if (tg && tg.openLink) tg.openLink(u); else window.open(u, "_blank", "noopener"); }
+// Jumia product pages get the owner's Jumia Force code (same query the Jumia Force dashboard's links land with)
+function shopLink(u) {
+  const m = D && D.jf && /^https:\/\/www\.jumia\.com\.eg\/[^?#]+\.html/.exec(u || "");
+  if (!m) return u;
+  return m[0] + "?utm_source=JFORCE&utm_medium=JF_Affiliate&utm_campaign=JF_Affiliate_EG&adj_label="
+    + encodeURIComponent("casid*" + D.jf + "^type*jforce").replace(/\*/g, "%2A");
+}
+function openLink(u) { u = shopLink(u); if (tg && tg.openLink) tg.openLink(u); else window.open(u, "_blank", "noopener"); }
 
 // ---- installments: same rules as the bot (installments.py / db.card_months)
 function decode(v) {
