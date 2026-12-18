@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import json
 import re
+import logging
 import sqlite3
+import threading
 import html
 import time
 
@@ -95,10 +97,106 @@ def same_model_only(rows, query: str):
     return out
 
 
+log = logging.getLogger(__name__)
+SLOW_HOLD = 2.0          # seconds: a query that keeps the others waiting this long gets logged
+
+
+class _Rows:
+    """A query's whole answer, read while the lock was held: rows, rowcount and lastrowid, like a cursor."""
+    __slots__ = ("_rows", "_at", "rowcount", "lastrowid", "description")
+
+    def __init__(self, rows, rowcount, lastrowid, description):
+        self._rows, self._at = rows or [], 0
+        self.rowcount, self.lastrowid, self.description = rowcount, lastrowid, description
+
+    def fetchone(self):
+        if self._at >= len(self._rows):
+            return None
+        self._at += 1
+        return self._rows[self._at - 1]
+
+    def fetchall(self):
+        rest, self._at = self._rows[self._at:], len(self._rows)
+        return rest
+
+    def fetchmany(self, size=1):
+        part = self._rows[self._at:self._at + size]
+        self._at += len(part)
+        return part
+
+    def __iter__(self):
+        while (r := self.fetchone()) is not None:
+            yield r
+
+
+class LockedConnection:
+    """One sqlite connection shared by the event loop and the worker threads (/top, the web export, the sync).
+    sqlite3 keeps one cache of prepared statements per connection, so two threads running the same query at the same
+    moment step on each other's statement ("bad parameter or other API misuse"). Every query, with reading its rows,
+    now runs alone; anything else (backup, row_factory, total_changes...) goes straight to the connection."""
+
+    def __init__(self, con: sqlite3.Connection):
+        object.__setattr__(self, "_con", con)
+        object.__setattr__(self, "_lock", threading.RLock())
+
+    def _run(self, fn, *args):
+        with self._lock:
+            t = time.monotonic()
+            cur = fn(*args)
+            rows = cur.fetchall() if cur.description else None
+            took = time.monotonic() - t
+        if took > SLOW_HOLD:
+            log.warning("database: one query held the others for %.1f s: %s", took, str(args[0])[:80])
+        return _Rows(rows, cur.rowcount, cur.lastrowid, cur.description)
+
+    def execute(self, sql, params=()):
+        return self._run(self._con.execute, sql, params)
+
+    def executemany(self, sql, seq):
+        return self._run(self._con.executemany, sql, seq)
+
+    def executescript(self, script):
+        return self._run(self._con.executescript, script)
+
+    def commit(self):
+        with self._lock:
+            self._con.commit()
+
+    def rollback(self):
+        with self._lock:
+            self._con.rollback()
+
+    def __getattr__(self, name):
+        return getattr(self._con, name)
+
+    def __setattr__(self, name, value):
+        setattr(self._con, name, value)
+
+    def __enter__(self):
+        self._lock.acquire()
+        return self._con.__enter__()
+
+    def __exit__(self, *exc):
+        try:
+            return self._con.__exit__(*exc)
+        finally:
+            self._lock.release()
+
+
 class DB:
+    def reader(self):
+        """A connection of its own for one long read in a worker thread (the whole catalogue for the web export), so it
+        never keeps the bot waiting on the shared one. It sees what was committed; an in-memory database has only
+        the shared connection."""
+        if not self.path or self.path == ":memory:" or self.path.startswith("file::memory:"):
+            return self.con
+        con = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, check_same_thread=False)
+        con.row_factory = sqlite3.Row
+        return con
+
     def __init__(self, path: str):
         self.path = path
-        self.con = sqlite3.connect(path, check_same_thread=False)
+        self.con = LockedConnection(sqlite3.connect(path, check_same_thread=False))
         self.con.row_factory = sqlite3.Row
         self.con.executescript(SCHEMA)
         cols = {r["name"] for r in self.con.execute("PRAGMA table_info(products)")}
@@ -596,7 +694,12 @@ class DB:
                       (SELECT price FROM prices WHERE key=p.key AND ts<=? ORDER BY ts DESC LIMIT 1) AS before
                FROM products p JOIN prices h ON h.key=p.key AND h.ts>=?
                WHERE p.last_seen>=? AND p.last_price>=300 GROUP BY p.key"""
-        rows = self.con.execute(q, (month, week, week, now - 2 * 86400)).fetchall()
+        con = self.reader()                 # a few seconds over the whole week: on its own connection, nobody waits
+        try:
+            rows = con.execute(q, (month, week, week, now - 2 * 86400)).fetchall()
+        finally:
+            if con is not self.con:
+                con.close()
         if stores:
             rows = [r for r in rows if r["store"] in stores]
         from .catalog import is_part

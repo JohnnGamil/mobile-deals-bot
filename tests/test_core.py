@@ -2583,6 +2583,32 @@ def test_arabic_line_under_english_titles_on_the_kind_pages():
     assert describe("JBL Go 4 | Portable Bluetooth Speaker", "audio") == "سبيكر جي بي إل · بلوتوث"
     assert describe("ثلاجة ميني بار فريش ، سعة 50 لتر", "fridge") == ""        # already Arabic: nothing to add
 
+
+def test_threads_sharing_the_database_never_step_on_each_other():
+    import threading, tempfile, os
+    from pricebot.db import DB
+    path = os.path.join(tempfile.mkdtemp(), "t.db")
+    db = DB(path)
+    for i in range(300):
+        db.record(_prod("jumia", str(i), f"Galaxy A{i} 128GB", 10000 + i))
+    db.con.commit()
+    errors = []
+
+    def reader():
+        try:
+            for i in range(400):
+                row = db.con.execute("SELECT * FROM products WHERE key=?", (f"jumia:{i % 300}",)).fetchone()
+                assert row is not None
+                assert len(db.con.execute("SELECT key FROM products WHERE last_price>?", (10100,)).fetchall()) == 199
+        except Exception as e:          # the old shared connection: "bad parameter or other API misuse"
+            errors.append(repr(e))
+    ts = [threading.Thread(target=reader) for _ in range(6)]
+    for t in ts: t.start()
+    for t in ts: t.join()
+    assert not errors, errors[:2]
+    cur = db.con.execute("UPDATE products SET title=title WHERE key LIKE 'jumia:1%'")
+    assert cur.rowcount == 111 and [r["key"] for r in db.con.execute("SELECT key FROM products LIMIT 2")]
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

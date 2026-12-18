@@ -166,9 +166,14 @@ def build_search(db, now: int | None = None, offers: list | None = None) -> tupl
     [[store, price, link], ...] cheapest first (the browse lists show them; the search chunks stay small without)."""
     from .stores import STORE_LABELS
     now = now or int(time.time())
-    rows = db.con.execute(
-        "SELECT store, title, url, last_price, last_list_price, category, norm FROM products "
-        "WHERE last_seen>=? AND last_price>0 ORDER BY last_price", (now - 2 * 86400,)).fetchall()
+    con = db.reader()                      # the whole catalogue: on its own connection, the bot never waits on it
+    try:
+        rows = con.execute(
+            "SELECT store, title, url, last_price, last_list_price, category, norm FROM products "
+            "WHERE last_seen>=? AND last_price>0 ORDER BY last_price", (now - 2 * 86400,)).fetchall()
+    finally:
+        if con is not db.con:
+            con.close()
     stores = sorted(STORE_LABELS)
     bases: dict[str, str] = {}
     for r in rows:                         # each store's usual link start, cut from every link
