@@ -228,17 +228,25 @@ def codes_text(codes, title: str = "🎟️ <b>أكواد الخصم الشغا�
     return "\n".join(lines)
 
 
-def coupon_digest_text(store_label: str, coupon: str, phones, favorites=()) -> str:
+def coupon_digest_text(store_label: str, coupon: str, phones, favorites=(), everywhere: int = 0, start: int = 0) -> str:
+    """A coupon and the phones it works on, 10 at a time from `start`. everywhere=N: the code was on N of the
+    store's products (most of what it sells), so it is a code for the whole store and the phones are examples."""
     fav = [p for p in phones if (p.brand or "") in favorites]
     text, _, code = coupon.partition(" — الكود: ")
     code_txt = f"\n🔑 الكود: <code>{html.escape(code)}</code> (دوس عليه تنسخه)" if code else ""
-    lines = [f"🎟️ <b>{html.escape(text)}</b> — {store_label}{code_txt}",
-             f"شغال على {len(phones)} منتج" + (f"، منهم {len(fav)} سامسونج ⭐" if fav else ""), ""]
-    for n, p in enumerate(phones[:10], 1):
+    if start:
+        lines = [f"🎟️ <b>{html.escape(text)}</b> — {store_label}: الموبايلات من {start + 1} لـ {min(start + 10, len(phones))}"
+                 f" من {len(phones)}{code_txt}", ""]
+    elif everywhere:
+        lines = [f"🎟️ <b>{html.escape(text)}</b> — {store_label}{code_txt}",
+                 f"✅ كود عام: شغال على أي حاجة تقريبًا في {store_label} (لقيناه على {everywhere:,} منتج)، مش الموبايلات دي بس",
+                 "", "📱 أرخص موبايلات بيه:"]
+    else:
+        lines = [f"🎟️ <b>{html.escape(text)}</b> — {store_label}{code_txt}",
+                 f"شغال على {len(phones)} منتج" + (f"، منهم {len(fav)} سامسونج ⭐" if fav else ""), ""]
+    for n, p in enumerate(phones[start:start + 10], start + 1):
         after = f" ← <b>{egp(p.coupon_price)}</b> بعد الكوبون" if p.coupon_price else ""
         lines.append(f'{n}. <a href="{html.escape(shop(p))}">{html.escape(short_title(p.title, 60))}</a>\n    {egp(p.price)}{after}')
-    if len(phones) > 10:
-        lines.append(f"\n... و{len(phones) - 10} منتج كمان")
     return "\n".join(lines)
 
 
@@ -298,10 +306,18 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 6, ver
     planned = [(r, p) for r, p in planned if p]
     if planned:
         months = lambda p: installments.bank_months(p, bank) or p[1]
-        r, p = min(planned, key=lambda x: (x[0]["last_price"] / months(x[1]), x[0]["last_price"]))
+        # the cheapest phone you can pay for without interest first: a longer plan on a dearer price
+        # costs more in total, so it only gets a short "or" line after it
+        r, p = min(planned, key=lambda x: (x[0]["last_price"], -months(x[1])))
         mine = " بكارتك" if bank and installments.bank_months(p, bank) else f" ({html.escape(p[0])})"
-        lines.append(f'💳 {months(p)} شهر بدون فوايد{mine}: <b>{egp(r["last_price"] / months(p))}</b> في الشهر في '
-                     f'<a href="{html.escape(shop(r))}">{STORE_LABELS.get(r["store"], r["store"])}</a>')
+        lines.append(f'💳 أرخص تقسيط بدون فوايد: <b>{egp(r["last_price"])}</b> في '
+                     f'<a href="{html.escape(shop(r))}">{STORE_LABELS.get(r["store"], r["store"])}</a> ← '
+                     f'<b>{egp(r["last_price"] / months(p))}</b> في الشهر × {months(p)} شهر{mine}')
+        r2, p2 = min(planned, key=lambda x: (x[0]["last_price"] / months(x[1]), x[0]["last_price"]))
+        if r2["last_price"] / months(p2) < r["last_price"] / months(p) - 1:
+            lines.append(f'    أو قسط أقل: {egp(r2["last_price"] / months(p2))} × {months(p2)} شهر في '
+                         f'<a href="{html.escape(shop(r2))}">{STORE_LABELS.get(r2["store"], r2["store"])}</a>، '
+                         f'بس الإجمالي أغلى بـ {egp(r2["last_price"] - r["last_price"])}')
     cheapest_by_model: dict[str, list] = {}          # [(price, store)] per model, tax-paid offers only
     for r in rows[:300]:
         if r["model_key"] and not re.search(r"\|0(\||$)", r["model_key"]) and (r["tax"] or "") != "unpaid":

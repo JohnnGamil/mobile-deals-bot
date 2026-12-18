@@ -1033,8 +1033,11 @@ def test_interest_free_installments():
     plans = {r["store"]: db.installment(r) for r in rows}
     assert plans == {"jumia": None, "twob": ("فرصة", 6, (6,), ()), "mobilaty": ("بنك مصر", 12, (6, 12), ())}
     text = price_text("A57", rows, {}, {}, plan_of=db.installment)
-    assert "💳 12 شهر بدون فوايد (بنك مصر): <b>2,500 ج.م</b> في الشهر" in text   # the lowest monthly payment first
-    assert ">Mobilaty</a>" in text and len(text.split("\n")) <= 12
+    # the cheapest total you can pay without interest first (2B 29,000 over 6 months), not the longest plan
+    assert "💳 أرخص تقسيط بدون فوايد: <b>29,000 ج.م</b> في" in text and ">2B</a> ← <b>4,833 ج.م</b> في الشهر × 6 شهر (فرصة)" in text
+    # the lower monthly payment on a dearer price is one short line, with what it costs more
+    assert "أو قسط أقل: 2,500 ج.م × 12 شهر في" in text and ">Mobilaty</a>، بس الإجمالي أغلى بـ 1,000 ج.م" in text
+    assert len(text.split("\n")) <= 13
 
 
 def test_vodafone_phones_first():
@@ -2633,6 +2636,23 @@ def test_jumia_links_carry_the_owners_jumia_force_code():
     assert shop({"url": "https://btech.com/x.html"}) == "https://btech.com/x.html"
     from pricebot.stores.base import Store
     assert Store.affiliate_url(None, Product(store="jumia", sku="SA024MP1ZR0JLNAFAMZ", title="A26", price=1.0, url=page)) == shop(row)
+
+
+def test_a_coupon_for_the_whole_store_says_so_and_the_rest_come_10_at_a_time():
+    from pricebot.messages import coupon_digest_text
+    phones = []
+    for i in range(23):
+        p = Product("noon", f"n{i}", f"Samsung Galaxy A{i:02d}", 9000.0 + i * 100, "https://www.noon.com/egypt-ar/x", brand="Samsung")
+        p.coupon_price = p.price - 50
+        phones.append(p)
+    coupon = "كوبون من نون: خصم 10% (أقصى توفير 50 ج.م) — الكود: 33AA"
+    whole = coupon_digest_text("Noon", coupon, phones, ("Samsung",), everywhere=3116)
+    assert "كود عام: شغال على أي حاجة تقريبًا في Noon (لقيناه على 3,116 منتج)" in whole
+    assert "<code>33AA</code>" in whole and "شغال على 23 منتج" not in whole and "منتج كمان" not in whole
+    some = coupon_digest_text("Noon", coupon, phones, ("Samsung",))
+    assert "شغال على 23 منتج" in some and "كود عام" not in some and some.count("\n1") >= 1
+    nxt = coupon_digest_text("Noon", coupon, phones, ("Samsung",), start=20)
+    assert "الموبايلات من 21 لـ 23 من 23" in nxt and "21. " in nxt and "23. " in nxt and "\n20. " not in nxt
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):

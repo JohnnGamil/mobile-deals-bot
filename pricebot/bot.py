@@ -920,10 +920,39 @@ class PriceBot:
             except Exception:
                 log.exception("daily digest failed for %s", u["chat_id"])
 
-    async def send_coupons(self, chat_id, store, coupon, phones, paced: bool = False) -> None:
-        text = coupon_digest_text(STORE_LABELS.get(store, store), coupon, phones, self.cfg.favorite_brands)
+    def coupon_reach(self, store: str, coupon: str) -> int:
+        """How many of the store's products carry this coupon, when that is most of them (a code for the whole
+        store, like noon's 33AA on 3,000+ products); 0 for a code on some products only. Counted once an hour."""
+        cache = self.__dict__.setdefault("_coupon_reach", {})
+        hit = cache.get((store, coupon))
+        if hit and time.time() - hit[0] < 3600:
+            return hit[1]
+        con = self.db.reader()
+        try:
+            on, total = con.execute("SELECT SUM(coupon = ?), COUNT(*) FROM products WHERE store = ? AND oos_at IS NULL",
+                                    (coupon, store)).fetchone()
+        finally:
+            if con is not self.db.con:
+                con.close()
+        n = int(on or 0) if on and total and on >= 100 and on >= total * 0.5 else 0
+        cache[(store, coupon)] = (time.time(), n)
+        return n
+
+    @staticmethod
+    def coupon_id(store: str, coupon: str) -> str:
+        import hashlib
+        return hashlib.md5(f"{store}|{coupon}".encode()).hexdigest()[:10]
+
+    async def send_coupons(self, chat_id, store, coupon, phones, paced: bool = False, start: int = 0) -> None:
+        reach = await asyncio.to_thread(self.coupon_reach, store, coupon) if not start else 0
+        text = coupon_digest_text(STORE_LABELS.get(store, store), coupon, phones, self.cfg.favorite_brands,
+                                  everywhere=reach, start=start)
         rows = [[Btn(f"{n}. 🛒 {short_title(p.title, 30)}", url=self.stores[store].affiliate_url(p))]
-                for n, p in enumerate(phones[:5], 1)]
+                for n, p in enumerate(phones[start:start + 5], start + 1)]
+        if len(phones) > start + 10:                     # the rest, 10 at a time, when asked
+            nxt = start + 10
+            rows.append([Btn(f"👀 الموبايلات اللي بعدهم ({nxt + 1}–{min(nxt + 10, len(phones))} من {len(phones)})",
+                             callback_data=f"cpm:{self.coupon_id(store, coupon)}:{nxt}")])
         await self.deliver(chat_id, text, Kb(rows), paced=paced, prio=30)
 
     def top_message(self, brand: str | None, section: str | None = "mobiles") -> tuple[str, Kb | None]:
@@ -1477,6 +1506,15 @@ class PriceBot:
         if action == "help":
             await q.answer()
             await c.bot.send_message(chat, HELP_ALL, parse_mode=ParseMode.HTML)
+        elif action == "cpm":                      # the next 10 phones a coupon works on
+            cid, _, start = arg.partition(":")
+            groups = await asyncio.to_thread(self.scanner.coupon_groups)
+            hit = next(((st, cp, ph) for (st, cp), ph in groups.items() if self.coupon_id(st, cp) == cid), None)
+            if not hit or not start.isdigit() or int(start) >= len(hit[2]):
+                await q.answer("الكوبون ده خلص أو اتغير. اكتب /coupons تشوف الشغال دلوقتي", show_alert=True)
+                return
+            await q.answer()
+            await self.send_coupons(chat, hit[0], hit[1], hit[2], start=int(start))
         elif action == "tw":
             self.db.ensure_user(chat)
             self.db.add_watch(chat, arg, None)
