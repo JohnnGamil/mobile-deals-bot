@@ -43,6 +43,11 @@ DROP_CHOICES = [10, 15, 20, 30, 40, 50]
 # the stores whose 0% installment plans the bot knows (the others sell cash only, as far as it can tell)
 INSTALLMENT_STORES = ("orange", "vodafone", "mobilaty", "twob", "dream2000")
 
+def bold_only(text: str | None) -> str:
+    """A saved alert reason ('سعره نزل <b>36%</b>'): escaped, but its own <b> bold kept."""
+    return html.escape(text or "").replace("&lt;b&gt;", "<b>").replace("&lt;/b&gt;", "</b>")
+
+
 class PriceBot:
     def __init__(self, cfg: Config):
         self.cfg = cfg
@@ -89,11 +94,25 @@ class PriceBot:
         from datetime import datetime
         return (now or datetime.now(ZoneInfo("Africa/Cairo"))).hour < 8
 
+    SNIPE_DROP = 40           # a real drop this big is sent even at night (silently): it may be gone by morning
+
+    @classmethod
+    def snipe(cls, d: DealInfo) -> bool:
+        return d.has_history and not d.fake_discount and max(d.drop_vs_avg, d.drop_vs_prev) >= cls.SNIPE_DROP
+
     async def send_deal(self, chat_id, p: Product, d: DealInfo, reason: str = "") -> None:
         if isinstance(chat_id, int) and chat_id > 0 and self.is_night():
             u = self.db.con.execute("SELECT night FROM users WHERE chat_id=?", (chat_id,)).fetchone()
             if u is not None and (u["night"] is None or u["night"]):
-                self.db.hold(chat_id, p.key, p.best_price, reason)    # sent with the morning summary
+                if not self.snipe(d):
+                    self.db.hold(chat_id, p.key, p.best_price, reason)    # sent with the morning summary
+                    return
+                # a really big real drop sells out before morning: sent now, without a sound
+                row = self.db.con.execute("SELECT key, model_key FROM products WHERE key=?", (p.key,)).fetchone()
+                verdict = self.db.price_verdict(self.db.model_keys(row), p.price) if row else None
+                text = "⚡ <b>عرض قوي ممكن يخلص قبل الصبح</b>، فبعتناهولك دلوقتي من غير صوت\n\n" + deal_text(p, d, reason, verdict)
+                await self._send_now(chat_id, text, self.deal_keyboard(p), p.image if len(text) <= 1000 else None,
+                                     silent=True)
                 return
         row = self.db.con.execute("SELECT key, model_key FROM products WHERE key=?", (p.key,)).fetchone()
         verdict = self.db.price_verdict(self.db.model_keys(row), p.price) if row else None
@@ -115,15 +134,16 @@ class PriceBot:
             log.info("outbox full for %s: alert dropped", chat_id)
         await self.drain_outbox()
 
-    async def _send_now(self, chat_id, text: str, kb: Kb | None, photo: str | None) -> None:
+    async def _send_now(self, chat_id, text: str, kb: Kb | None, photo: str | None, silent: bool = False) -> None:
         if photo:
             try:
-                await self.app.bot.send_photo(chat_id, photo, caption=text, parse_mode=ParseMode.HTML, reply_markup=kb)
+                await self.app.bot.send_photo(chat_id, photo, caption=text, parse_mode=ParseMode.HTML, reply_markup=kb,
+                                              disable_notification=silent)
                 return
             except Exception as e:  # bad image URL etc. -> plain text
                 log.info("photo failed, sending text: %s", e)
         await self.app.bot.send_message(chat_id, text, parse_mode=ParseMode.HTML, reply_markup=kb,
-                                        disable_web_page_preview=True)
+                                        disable_web_page_preview=True, disable_notification=silent)
 
     async def drain_outbox(self, c=None) -> int:
         """Every chat whose pause is over gets its oldest waiting alert. Runs every 15 s and after each new alert."""
@@ -611,7 +631,7 @@ class PriceBot:
                 now_p = r["coupon_price"] or r["last_price"]
                 ended = now_p > r["held_price"] * 1.03
                 lines.append(f'{len(lines) + 1}. <a href="{html.escape(shop(r))}">{html.escape(short_title(r["title"], 70))}</a>\n'
-                             f'    {html.escape(r["reason"] or "")}\n'
+                             f'    {bold_only(r["reason"])}\n'
                              f'    💰 <b>{now_p:,.0f} ج.م</b> في {STORE_LABELS.get(r["store"], r["store"])}'
                              + (f" ⚠️ رجع غلي (كان {r['held_price']:,.0f})" if ended else ""))
                 if len(lines) >= 12:

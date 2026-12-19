@@ -18,6 +18,7 @@ from typing import Awaitable, Callable
 
 from .config import Config
 from .db import DB
+from .links import BANK_ONLY
 from .deals import DealInfo, analyze
 from .stores import Product, Store, StoreBlocked, StoreUnavailable
 from .verify import product_key
@@ -320,7 +321,8 @@ class Scanner:
         import re
         m = re.search(r"(\d+)\s*%", coupon_text or "")
         for c in self.db.codes():
-            if c["store"] == store and (m is None or re.search(rf"\b{m.group(1)}\s*%", c["details"])):
+            if c["store"] == store and not BANK_ONLY.search(c["details"]) and (
+                    m is None or re.search(rf"\b{m.group(1)}\s*%", c["details"])):
                 from .messages import code_cap
                 return c["code"], code_cap(c["details"])
         return None, None
@@ -330,7 +332,8 @@ class Scanner:
         import re
         m = re.search(r"(\d+)\s*%", coupon_text or "")
         for c in self.db.codes():
-            if c["store"] == store and (m is None or re.search(rf"\b{m.group(1)}\s*%", c["details"])):
+            if c["store"] == store and not BANK_ONLY.search(c["details"]) and (
+                    m is None or re.search(rf"\b{m.group(1)}\s*%", c["details"])):
                 return c["code"]
         return None
 

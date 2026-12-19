@@ -2697,6 +2697,34 @@ def test_the_owners_noon_coupon_stands_in_for_other_affiliates_everyday_codes():
     assert db.own_noon_codes() == 1 and db.own_noon_codes() == 0
     assert db.con.execute("SELECT coupon FROM products").fetchone()[0].endswith("— الكود: MOBEG")
 
+
+def test_alert_mixups_found_on_18_dec_stay_fixed():
+    from pricebot.stores.mobilaty import mobilaty_sku
+    assert mobilaty_sku("رمز المنتج 8806099") == "8806099" and mobilaty_sku("SKU: 194644213954") == "194644213954"
+    for box in ("رمز المنتج XIAOMI-BAND-11", "SKU: Y500", "رمز المنتج 11", "Redmi-Note-17-5G", ""):
+        assert mobilaty_sku(box) == "", box          # 'Band 11' and 'Band 10' were both 'mobilaty:11'...
+    from pricebot.stores.amazon import parse_coupon
+    assert parse_coupon("تسجيل الدخول للاستفادة من الكوبون. 25% discount with CIB SWYPE بطاقات.", 70000) == (None, None)
+    assert parse_coupon("وفّر 5% مع القسيمة", 1000)[1] == 950
+    from pricebot.bot import bold_only
+    assert bold_only("📉 سعره نزل <b>73%</b> نزول حقيقي") == "📉 سعره نزل <b>73%</b> نزول حقيقي"
+    assert bold_only("<i>x</i> & <b>1</b>") == "&lt;i&gt;x&lt;/i&gt; &amp; <b>1</b>"
+    # a one-reading spike is not a drop
+    db = DB(":memory:")
+    now = int(time.time())
+    p = Product("noon", "pump", "Breast Pump", 2499.0, "https://www.noon.com/egypt-ar/x")
+    for i, price in enumerate((2499.0, 2499.0, 2499.0, 7500.0)):
+        db.con.execute("INSERT INTO prices VALUES(?,?,?)", (p.key, price, now - (10 - i) * DAY))
+    db.con.execute("INSERT INTO prices VALUES(?,?,?)", (p.key, 2499.0, now))
+    d = analyze(db, p, now)
+    assert d.drop_vs_prev == 0 and d.drop_vs_avg == 0, (d.drop_vs_prev, d.drop_vs_avg)
+    from pricebot.bot import PriceBot
+    from pricebot.deals import DealInfo
+    big = DealInfo(price=1, avg30=None, min30=None, max30=None, prev=None, all_time_low=None, points=20, drop_vs_avg=55)
+    assert PriceBot.snipe(big) == big.has_history
+    big.drop_vs_avg = 20
+    assert PriceBot.snipe(big) is False
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

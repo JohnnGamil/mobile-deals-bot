@@ -11,6 +11,7 @@ from .base import PARSER, Product, Store, looks_like_phone, parse_price
 BASE = "https://www.amazon.eg"
 _ASIN_RE = re.compile(r"/(?:dp|gp/product|gp/aw/d)/([A-Z0-9]{10})")
 _COUPON_RE = re.compile(r"(قسيمة|القسيمة|كوبون|coupon|رمز الخصم|promo code|promotion)", re.I)
+_CARD_ONLY = re.compile(r"بطاق|كارت|card|cib|nbe|qnb|hsbc|aaib|بنك|bank|visa|master|signature|swype|valu|فاليو", re.I)
 _PCT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[%٪]")
 BRANDS = {
     "samsung": r"samsung|سامسونج|جالاكسي|جلاكسي|galaxy",
@@ -36,8 +37,8 @@ def guess_brand(title: str) -> str | None:
 
 def parse_coupon(text: str, price: float) -> tuple[str | None, float | None]:
     """'وفّر 5% مع القسيمة' -> ('وفّر 5% مع القسيمة', price*0.95)"""
-    if not _COUPON_RE.search(text):
-        return None, None
+    if not _COUPON_RE.search(text) or _CARD_ONLY.search(text):
+        return None, None      # '25% discount with CIB SWYPE cards': only for that bank's card holders
     snippet = text.strip()[:80]
     m = _PCT_RE.search(text)
     if m and 0 < float(m.group(1)) < 90:

@@ -29,6 +29,15 @@ _LD = re.compile(r'<script[^>]*application/ld\+json[^>]*>(.*?)</script>', re.S)
 _LAST_PAGE = re.compile(r"/page/(\d+)/")
 
 
+def mobilaty_sku(text: str) -> str:
+    """The shop's SKU box: a barcode ('194644213954') is the product's id. Anything else ('XIAOMI-BAND-11',
+    'SKU: Y500') is not: its digits alone ('11', '500') are shared by other products and mixed their prices
+    (Band 11 at 2,799 'down 78%'). Those go by the product's link instead."""
+    codes = re.findall(r"[A-Za-z0-9][A-Za-z0-9._/-]*", text or "")   # the label ('رمز المنتج', 'SKU:') aside
+    code = codes[-1] if codes else ""
+    return code if code.isdigit() and len(code) >= 5 else ""
+
+
 class Mobilaty(Store):
     name = "mobilaty"
     label = "Mobilaty"
@@ -101,10 +110,10 @@ class Mobilaty(Store):
                     image = None
             gw = it.select_one(".be-loop-gw-info")
             plan = installments.mobilaty_plan(gw.get("aria-label") or gw.get_text(" ") if gw else "")
-            sku_box = it.select_one(".wd-product-sku")
-            sku = re.sub(r"\D", "", sku_box.get_text(strip=True)) if sku_box else ""
+            sku = mobilaty_sku(it.select_one(".wd-product-sku").get_text(strip=True)
+                               if it.select_one(".wd-product-sku") else "")
             out.append(Product(
-                store=self.name, sku=sku or str(it.get("data-id") or a["href"]), title=title, price=price,
+                store=self.name, sku=sku or a["href"].split("?", 1)[0], title=title, price=price,
                 url=a["href"].split("?", 1)[0],
                 list_price=list_price if list_price and list_price > price else None,
                 image=image, brand=guess_brand(title),
@@ -143,7 +152,7 @@ class Mobilaty(Store):
                 if isinstance(image, dict):
                     image = image.get("url")
                 return Product(
-                    store=self.name, sku=str(n.get("sku") or url), title=title, price=price, url=url,
+                    store=self.name, sku=mobilaty_sku(str(n.get("sku") or "")) or url, title=title, price=price, url=url,
                     list_price=max(listed) if listed and max(listed) > price else None,
                     image=image if isinstance(image, str) else None, brand=guess_brand(title),
                     category="mobiles" if looks_like_phone(title, price) else None,

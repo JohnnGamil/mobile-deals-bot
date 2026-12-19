@@ -112,6 +112,11 @@ def analyze(db: DB, p: Product, now: int | None = None) -> DealInfo:
     if recent and p.price > min(recent) * 1.005:
         info.drop_vs_avg = 0.0     # it fell earlier and is going back up now: that drop isn't today's deal
     info.drop_vs_prev = max(0.0, pct(info.prev, p.price))
+    if len(past) >= 2 and p.price >= past[-2]["price"] * 0.98:
+        info.drop_vs_prev = 0.0    # back where it was before one high reading: a blip, not a drop
+    if prices30:
+        mid = sorted(prices30)[len(prices30) // 2]
+        info.drop_vs_avg = min(info.drop_vs_avg, max(0.0, pct(mid, p.price)))   # one odd high reading can't make a drop
     info.is_all_time_low = info.all_time_low is not None and p.best_price < info.all_time_low
     if p.coupon_price and p.coupon_price < p.price:
         info.drop_with_coupon = max(0.0, pct(info.avg30 or info.prev or p.price, p.coupon_price))

@@ -85,6 +85,7 @@ def noon_link(url: str) -> str:
 # the commission over a link, so where a code of exactly that kind would be shown, the owner's is shown
 # instead: same saving for the user. A code that saves more (a bank offer, a bigger percent, a higher cap)
 # is still shown as it is. Set NOON_COUPON empty to turn it off.
+BANK_ONLY = re.compile(r"بنك|بكارت|بطاق|bank|card|cib|nbe|qnb|hsbc|aaib|visa|master|valu|فاليو", re.I)
 NOON_COUPON = os.getenv("NOON_COUPON", "MOBEG")
 NOON_COUPON_DETAILS = "خصم 10% حتى 50 جنيه لأول طلب، و5% للعميل القديم"
 _NOT_EVERYDAY = re.compile(r"بنك|bank|cib|qnb|nbe|فيزا|visa|master|valu|فاليو|سوبر ?ماركت|supermarket|grocery|بقالة|منتجات", re.I)

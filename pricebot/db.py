@@ -252,6 +252,17 @@ class DB:
             self.con.executemany("UPDATE products SET url=? WHERE key=?",
                                  [(direct_url(r[1], r[2], r[3]), r[0]) for r in rows])
             self.meta_set("direct_links", "1")
+        if self.meta_get("mobilaty_keys") != "1":
+            # Mobilaty products were once saved under the digits of their name ('Band 11' -> mobilaty:11), so
+            # different products shared a key and their prices mixed into fake 80% drops. They come back under
+            # their own key; the mixed ones stop counting as current prices, and their history goes.
+            bad = [r[0] for r in self.con.execute(
+                "SELECT key FROM products WHERE store='mobilaty' AND length(sku) < 5 AND sku NOT GLOB '*[^0-9]*'")]
+            for k in bad:
+                self.con.execute("DELETE FROM prices WHERE key=?", (k,))
+                self.con.execute("UPDATE products SET last_seen=MIN(last_seen, ?) WHERE key=?",
+                                 (int(time.time()) - 30 * 86400, k))
+            self.meta_set("mobilaty_keys", "1")
         if self.meta_get("keys_version") != KEYS_VERSION:
             self._rekey()
             self.meta_set("keys_version", KEYS_VERSION)
