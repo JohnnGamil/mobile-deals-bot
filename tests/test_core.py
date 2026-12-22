@@ -2747,6 +2747,36 @@ def test_a_storage_size_written_against_its_unit_is_found():
     assert len(rows) == 8 and all(f"\n{n}. " in out for n in range(1, 9)), out     # every store is listed
     assert [ln for ln in out.splitlines() if "🕒" in ln] == [ln for ln in out.splitlines() if "Raya" in ln], out
 
+
+def test_a_page_with_several_versions_never_mixes_their_prices():
+    import asyncio, tempfile
+    from pricebot.scanner import Scanner
+    with tempfile.TemporaryDirectory() as tmp:
+        db = DB(os.path.join(tmp, "t.db"))
+        url = "https://eshop.orange.eg/ar/smart-phones/p/redmi-note-15-pro-5g"
+        v = lambda gb, price: Product(store="orange", sku=f"238-{gb}", title=f"Redmi Note 15 Pro 5G 12/{gb} GB", price=price,
+                                      url=url, brand="xiaomi", category="mobiles")
+        for p in (v(256, 26999), v(512, 29999)):
+            db.record(p, time.time() - 20 * 3600)
+
+        class Page:
+            name, label, blocked = "orange", "Orange", False
+            found = [v(256, 26500), v(512, 29500)]
+            def owns(self, u): return True
+            async def fetch_versions(self, u): return self.found
+        sc = Scanner.__new__(Scanner)
+        sc.db, sc.stores = db, {"orange": Page()}
+        # a watch on the 512 gets the 512's price, not the page's cheapest
+        p, _ = asyncio.run(sc.check_product(url, "orange:238-512"))
+        assert p.price == 29500 and db.product("orange:238-512")["last_price"] == 29500
+        assert db.product("orange:238-256")["last_price"] == 26999
+        p, _ = asyncio.run(sc.check_product(url, "orange:238-512"))          # read a moment ago: still the 512
+        assert p.key == "orange:238-512" and p.price == 29500
+        # the page shows only another version: the saved price stays as it was
+        Page.found = [v(256, 26000)]
+        assert asyncio.run(sc.fetch_same(Page(), db.product("orange:238-512"))) is None
+        db.con.close()
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

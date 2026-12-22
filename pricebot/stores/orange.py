@@ -228,13 +228,16 @@ class Orange(Store):
 
     async def fetch(self, url: str) -> Product | None:
         """A pasted link: https://eshop.orange.eg/ar/<name> (or .../p/<name>)."""
-        se = url.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1]
-        if not se:
-            return None
-        d = (json.loads(await self._get(f"{API}/Products/GetProductDetails?seName={quote(se)}")) or {}).get("Data") or {}
-        found = self.parse_details(d)
+        found = await self.fetch_versions(url)
         live = [p for p in found if p.in_stock] or found
         return min(live, key=lambda p: p.price) if live else None
+
+    async def fetch_versions(self, url: str) -> list[Product]:
+        se = url.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1]
+        if not se:
+            return []
+        d = (json.loads(await self._get(f"{API}/Products/GetProductDetails?seName={quote(se)}")) or {}).get("Data") or {}
+        return self.parse_details(d)
 
     def parse_product(self, html: str, url: str) -> Product | None:
         try:

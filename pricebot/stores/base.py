@@ -167,6 +167,11 @@ class Store:
     async def fetch(self, url: str) -> Product | None:
         raise NotImplementedError
 
+    async def fetch_versions(self, url: str) -> list[Product]:
+        """Every version (storage, colour) on a product page; stores whose pages hold several override it."""
+        p = await self.fetch(url)
+        return [p] if p is not None else []
+
     def affiliate_url(self, product: Product) -> str:
         from ..links import shop      # Jumia links carry the owner's Jumia Force code
         return shop(product)

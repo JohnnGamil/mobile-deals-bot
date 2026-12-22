@@ -1054,7 +1054,7 @@ class DB:
         can be a day old and wrong. Oldest first."""
         now = now or time.time()
         rows = self.con.execute(
-            "SELECT key, store, sku, url, title, model_key, last_price, last_seen FROM products "
+            "SELECT key, store, sku, url, title, brand, category, model_key, last_price, last_seen FROM products "
             "WHERE category='mobiles' AND model_key IS NOT NULL AND oos_at IS NULL AND last_seen > ?",
             (now - window,)).fetchall()
         best: dict = {}

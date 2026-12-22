@@ -133,10 +133,13 @@ class Vodafone(Store):
         return self.apply_plans(self.parse_products(await self._get(url), url))
 
     async def fetch(self, url: str) -> Product | None:
+        found = await self.fetch_versions(url)
+        return min(found, key=lambda p: p.price) if found else None
+
+    async def fetch_versions(self, url: str) -> list[Product]:
         if "?" in url:
             url = url.split("?", 1)[0]   # colour/storage pages are disallowed: read the main page
-        found = self.apply_plans(self.parse_products(await self._get(url), url))
-        return min(found, key=lambda p: p.price) if found else None
+        return self.apply_plans(self.parse_products(await self._get(url), url))
 
     def parse_product(self, html: str, url: str) -> Product | None:
         found = self.parse_products(html, url)

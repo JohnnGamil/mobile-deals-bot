@@ -430,6 +430,29 @@ class Scanner:
     # (Kimo answered 429 to a refresh right after its crawl); noon/phones7 pages are never fetched
     NO_PAGE_REFRESH = frozenset({"kimo", "tradeline", "dream2000", "alsheikh", "noon", "phones7", "btech", "xprs"})
 
+    @staticmethod
+    async def fetch_same(store, row) -> Product | None:
+        """The page's price for exactly this saved product. A page can hold several versions (Orange, Vodafone,
+        Mobilaty): the 256 GB price must never be written on the 512 GB one. None when it isn't there."""
+        import dataclasses
+        from .verify import ram_gb
+        many = getattr(store, "fetch_versions", None)
+        if many is not None:
+            found = [p for p in await many(row["url"]) if p is not None]
+        else:
+            p = await store.fetch(row["url"])
+            found = [p] if p is not None else []
+        same = next((p for p in found if p.key == row["key"]), None)
+        if same is not None or len(found) != 1:
+            return same
+        p = found[0]                           # one version, named differently on its page than in the listing
+        if row["model_key"] and product_key(row["brand"], p.title, row["category"]) != row["model_key"]:
+            return None
+        a, b = ram_gb(p.title), ram_gb(row["title"])
+        if a and b and a != b:
+            return None
+        return dataclasses.replace(p, sku=row["sku"])
+
     async def refresh_stale_best(self, per_store: int = 6) -> list[Product]:
         """Open the product page of each cheapest-of-its-model offer the crawl didn't reach for 6+ hours (a few
         per store per crawl, at the store's usual pace), so an old price never shows as today's cheapest."""
@@ -452,15 +475,12 @@ class Scanner:
                 if n:
                     await asyncio.sleep(getattr(store, "SHOPIFY_GAP", 0) or 4.0)   # the store's own pace
                 try:
-                    p = await store.fetch(r["url"])
+                    p = await self.fetch_same(store, r)
                 except Exception as e:
                     log.info("refresh %s: %s", name, type(e).__name__)
                     continue
                 if p is None:
                     continue
-                if p.key != r["key"]:          # the page names it differently: update the listing's row
-                    import dataclasses
-                    p = dataclasses.replace(p, sku=r["sku"])
                 if not p.in_stock:
                     self.db.mark_out_of_stock(p)
                     continue
@@ -533,10 +553,25 @@ class Scanner:
             return None
         return row
 
-    async def check_product(self, url: str) -> tuple[Product | None, DealInfo | None]:
+    async def check_product(self, url: str, key: str | None = None) -> tuple[Product | None, DealInfo | None]:
+        """key: a saved product (a watch). Versions of a phone share one page, so its link alone isn't enough."""
         store = self.store_for_url(url)
         if store is None:
             return None, None
+        known = self.db.product(key) if key else None
+        if known is not None:
+            from .links import is_made_link as made
+            if made(url) or store.name in self.FEED_ONLY or known["last_seen"] >= time.time() - self.FRESH_LINK:
+                p = self._from_row(known)
+            else:
+                p = await self.fetch_same(store, known)
+                if p is None:
+                    return None, None
+                if not p.in_stock:
+                    self.db.record_sold_out(p)
+                    return p, None
+                self.db.record(p)
+            return p, (analyze(self.db, p) if p.in_stock else None)
         from .links import is_made_link
         if is_made_link(url):                    # a store search / noon link we made: what we know, no request
             row = self.db.con.execute("SELECT * FROM products WHERE url=? ORDER BY oos_at IS NOT NULL, last_price "
@@ -570,7 +605,7 @@ class Scanner:
             before = self.db.product(key)
             months_before = (self.db.installment(before) or (None, 0))[1] if before is not None else 0
             try:
-                p, d = await self.check_product(ws[0]["url"])
+                p, d = await self.check_product(ws[0]["url"], key)
             except (StoreBlocked, StoreUnavailable):
                 continue
             except Exception as e:
