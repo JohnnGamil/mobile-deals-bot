@@ -426,6 +426,23 @@ class DB:
             return self.con.execute("SELECT COUNT(*) FROM outbox").fetchone()[0]
         return self.con.execute("SELECT COUNT(*) FROM outbox WHERE chat_id=?", (str(chat_id),)).fetchone()[0]
 
+    def _maybe(self, terms, max_age: int) -> list[sqlite3.Row]:
+        """Products seen lately that hold the query's most specific word: the few worth checking word by word."""
+        # narrow down in SQL with the most specific word, then check every word in Python
+        anchor = max(terms, key=lambda g: (not getattr(g, "rx", None), max(len(x) for x in g)))
+        anchor = {a.split("&")[0] for a in anchor}
+        anchor = [a for a in anchor if not any(b != a and b in a for b in anchor)]    # "فريزر" covers "ديب فريزر"
+        likes = " OR ".join("instr(norm, ?)" for _ in anchor)
+        ids = [r[0] for r in self.con.execute(
+            f"SELECT rowid FROM products INDEXED BY idx_products_seen_norm WHERE last_seen>=? AND ({likes})",
+            [int(time.time()) - max_age, *anchor])]
+        rows = []
+        for i in range(0, len(ids), 500):              # then the whole rows, for the matches only
+            chunk = ids[i:i + 500]
+            rows += self.con.execute(f"SELECT * FROM products WHERE rowid IN ({','.join('?' * len(chunk))})",
+                                     chunk).fetchall()
+        return rows
+
     def search(self, query: str, max_age: int = 3 * 86400, limit: int = 400) -> list[sqlite3.Row]:
         """Products seen lately whose title contains every word of the query (any spelling)."""
         from .catalog import PHONE_BRANDS, is_part, matches, normalize_brand, normalize_text, query_terms
@@ -461,19 +478,7 @@ class DB:
         if not terms:
             return []
         by_model = self._phone_rows(query, max_age)
-        # narrow down in SQL with the most specific word, then check every word in Python
-        anchor = max(terms, key=lambda g: (not getattr(g, "rx", None), max(len(x) for x in g)))
-        anchor = {a.split("&")[0] for a in anchor}
-        anchor = [a for a in anchor if not any(b != a and b in a for b in anchor)]    # "فريزر" covers "ديب فريزر"
-        likes = " OR ".join("instr(norm, ?)" for _ in anchor)
-        ids = [r[0] for r in self.con.execute(
-            f"SELECT rowid FROM products INDEXED BY idx_products_seen_norm WHERE last_seen>=? AND ({likes})",
-            [int(time.time()) - max_age, *anchor])]
-        rows = []
-        for i in range(0, len(ids), 500):              # then the whole rows, for the matches only
-            chunk = ids[i:i + 500]
-            rows += self.con.execute(f"SELECT * FROM products WHERE rowid IN ({','.join('?' * len(chunk))})",
-                                     chunk).fetchall()
+        rows = self._maybe(terms, max_age)
         rows = [r for r in rows if matches(r["title"], terms, r["norm"])]
         if by_model:                                   # a phone was named: that phone, however its title is written
             text = [r for r in rows if r["category"] == "mobiles"]
@@ -685,7 +690,12 @@ class DB:
                     and (not stores or r["store"] in stores)]
             terms = []
         else:
-            rows = [r for r in self.con.execute(sql, args) if not terms or matches(r["title"], terms)]
+            if terms and not section:                # one word of it in the index first, not all 170,000 titles
+                rows = [r for r in self._maybe(terms, max_age) if (low is None or r["last_price"] >= low)
+                        and (high is None or r["last_price"] <= high) and (not stores or r["store"] in stores)]
+            else:
+                rows = self.con.execute(sql, args)
+            rows = [r for r in rows if not terms or matches(r["title"], terms, r["norm"])]
         if terms:
             rows = same_model_only(rows, rest_text)
         wanted = self._brand_in(re.sub(r"\d\s*hp\b", " ", rest_text, flags=re.I))      # "2.25 hp" isn't the maker HP
@@ -714,6 +724,12 @@ class DB:
         if not rows and not named and words.strip():     # the plain search knows more ways to write it ("شاومي redmi 6.77 inch")
             rows = [r for r in self.search(words, max_age, limit=100000) if (low is None or r["last_price"] >= low)
                     and (high is None or r["last_price"] <= high) and (not stores or r["store"] in stores)]
+        if not section and not named and any(r["category"] != "mobiles" for r in rows):
+            from .query import asks_for_an_add_on
+            if not asks_for_an_add_on(words):            # "A57 تحت 15000": the phone, not its cases
+                top = self.search(words, max_age, limit=5)
+                if top and all(r["category"] == "mobiles" for r in top):
+                    rows = [r for r in rows if r["category"] == "mobiles"]
         scored = {}
         if score:            # e.g. the monthly payment: rows without one drop out, the lowest one stands for the model
             scored = {r["key"]: score(r) for r in rows}

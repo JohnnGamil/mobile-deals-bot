@@ -1342,8 +1342,13 @@ class PriceBot:
                 return
             rows = with_plan
         if not rows and budget.any:
+            near = [r for r in self.db.search(query) if r["store"] in user["stores"].split(",")] if budget.high else []
+            near = min((r for r in near if r["last_price"] > budget.high), key=lambda r: r["last_price"], default=None)
             await u.message.reply_text(
                 f"مش لاقي \"{html.escape(query)}\" في الميزانية دي من اللي البوت شافه في آخر 3 أيام 🤔\n"
+                + (f"أرخص سعر ليه دلوقتي <b>{near['last_price']:,.0f} ج.م</b> في "
+                   f"{html.escape(STORE_LABELS.get(near['store'], near['store']))}.\n" if near else "")
+                +
                 "جرب توسّع النطاق، أو قوله يتابعلك ويبعتلك أول ما توصل للسعر ده:\n"
                 f"<code>/watch {html.escape(query)} {int(budget.high or budget.low)}</code>",
                 parse_mode=ParseMode.HTML)

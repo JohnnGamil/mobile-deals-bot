@@ -3069,3 +3069,13 @@ def test_a_round_price_after_a_name_is_a_budget():
         assert (b.words, b.high) == (words, high), (text, b)
     for text in ["ثلاجة 512", "S26 512", "RTX 4070", "15000", "ايفون 17", "بنطلون 501"]:
         assert bare_budget(text) is None, text
+
+
+def test_a_phone_over_the_budget_is_not_answered_with_its_cases():
+    db = DB(":memory:")
+    for i, (t, cat, p) in enumerate([("Samsung Galaxy A57 5G 256GB 8GB RAM", "mobiles", 21000), ("Samsung Galaxy A57 128GB", "mobiles", 19000),
+                                     ("جراب ظهر لهاتف سامسونج جالاكسي A57 - شفاف", "إكسسوارات موبايل", 219)]):
+        db.record(Product(store="twob", sku=str(i), title=t, price=p, url=f"https://x/{i}", category=cat))
+    assert db.budget_search("A57", None, 15000)[1] == []
+    assert [r["row"]["last_price"] for r in db.budget_search("جراب A57", None, 15000)[1]] == [219]
+    assert {r["row"]["last_price"] for r in db.budget_search("A57", None, 20000)[1]} == {19000}
