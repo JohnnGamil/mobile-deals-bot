@@ -335,3 +335,83 @@ def is_main_item(title: str, query: str) -> bool | None:
         return False
     pos = head.index(q[0])
     return not any(w in _ACCESSORY_WORDS or _bare(w) in {_bare(a) for a in _ACCESSORY_WORDS} for w in head[:pos])
+
+
+_APPLIANCES = {"ثلاجه", "مكنسه", "مكواه", "خلاط", "غساله", "ميكروويف", "بوتاجاز", "قلايه هوائيه", "مفرمه", "عجانه",
+               "غلايه", "توستر", "فرن", "كاميرا", "لابتوب", "تابلت"}
+_FOR_KIDS = re.compile(r"للأطفال|للاطفال|لعبه|لعبة|(?<![a-z])(?:toys?|kids)(?![a-z])", re.I)
+_AR_FOR = re.compile(r"(?<![\u0621-\u064a])(?:مع|يناسب|متوافق|متوافقه|لاجهزه|من اجل|مناسب)(?![\u0621-\u064a])")
+# a word after the English name that makes it another thing: "keyboard cleaning kit", "laptop housing"
+_PART_AFTER = re.compile(r"(?<![a-z])(?:kits?|cases?|covers?|housing|batter(?:y|ies)|chargers?|stands?|bags?|backpacks?|sleeves?|"
+                         r"cables?|straps?|bands?|cleaners?|cleaning|skins?|stickers?|parts?|hinges?|heads?|trolley|boards?|bowls?|"
+                         r"faucets?|toys?|holders?|brackets?|filters?|printheads?|adapters?|docks?|docking|tables?|cups?|pads?|"
+                         r"organi[sz]ers?|racks?|shelf|shelves|feet|mats?|diffusers?|atomi[sz]ers?|safe|flat|memory|ram|games?|"
+                         r"locks?|mirrors?|goggles|helmets?|gloves?|pumps?|legs?|keyboard cover|screen protector|remote)(?![a-z])")
+
+
+def is_kind(title: str, kind, query: str) -> bool:
+    """Is this product the kind of thing asked for (a group from spellings.py), or something FOR it?"""
+    from .catalog import _group_in, _has, normalize_text
+    from .spellings import GROUPS, _PHRASE, _WHERE
+    if _FOR_KIDS.search(title or "") and kind & _APPLIANCES and not _FOR_KIDS.search(query):
+        return False                                  # a toy vacuum is not a vacuum
+    if _SPARE.search(title or "") and not _SPARE.search(query):
+        return False
+    t = normalize_text(title)
+
+    def place(text: str) -> int | None:               # where this kind is first named
+        at = [min(text.find(p) for p in a.split("&")) for a in kind if _has(text, a, True)]
+        return min(at) if at else None
+
+    def others(text: str) -> list[tuple[int, int]]:   # the other things it names: (where, end)
+        return [(m.start(1), m.end()) for m in _PHRASE.finditer(text)
+                if GROUPS[_WHERE[m.group(1)]][2] and m.group(1) not in kind]
+    if len(_AR_WORD.findall(t)) < 2:                  # an English title: its first part names it, last word first
+        head = _CUT.split(t, maxsplit=1)[0]
+        named = [m for m in _PHRASE.finditer(head) if m.group(1) in kind]
+        if named:
+            after = " ".join(head[named[-1].end():].split()[:3])
+            if not _PART_AFTER.search(after) and not any(a < 2 for a, _ in others(after) if not after.startswith("oven")):
+                return True
+            return False
+        name = arabic_name(title)
+        if name:
+            return not name.startswith("إكسسوار") and _group_in(normalize_text(name), kind)
+        return _group_in(head, kind) and not _PART_AFTER.search(head)
+    # an Arabic one: the first thing it names is what it is ("مبرد مياه مع ثلاجة" is a cooler with a fridge)
+    head = _AR_FOR.split(t, maxsplit=1)[0]
+    ends = [m.end() for m in _AR_WORD.finditer(head)][:7]
+    head = head[:ends[-1]] if ends else head
+    mine = place(head)
+    if mine is None:
+        return False
+    for start, end in others(head):
+        if start == mine:                             # "غساله اطباق" begins with "غساله": a dishwasher all the same
+            return False
+        # side by side they are one thing ("فرن ميكروويف"), unless the first is an add-on ("شاحن لاب توب")
+        if start < mine and (mine - end > 1 or _bare(head[start:end]) in _ACCESSORY_BARE or
+                             any(_bare(w) in _ACCESSORY_BARE for w in _AR_WORD.findall(head[start:end]))):
+            return False
+    return not any(_bare(w) in _ACCESSORY_BARE and w not in kind for w in _AR_WORD.findall(head[:mine]))
+
+
+def asks_for_the_kind(query: str, kind) -> bool:
+    """Does the search want the thing itself? "دراع بلايستيشن 5" and "ps5 controller" want what is for it: a word
+    we don't know before the name in Arabic, or after it in English."""
+    from .catalog import normalize_text
+    from .spellings import _PHRASE
+    q = normalize_text(query)
+    at = [m for m in _PHRASE.finditer(q) if m.group(1) in kind]
+    if not at:
+        return True
+    rest = q[at[-1].end():] if kind.asked.isascii() else q[:at[0].start()]
+    if kind.asked.isascii() and _PART_AFTER.search(rest):
+        return False
+    known = _PHRASE.sub(" ", rest)
+    return not any(len(w) > 2 and w not in _FREE_WORDS for w in re.findall(r"(?<![0-9a-z])[a-z]+(?![0-9a-z])|[\u0621-\u064a]+", known))
+
+
+_FREE_WORDS = {"inch", "gaming", "smart", "watt", "burners", "burner", "liter", "liters", "foot", "feet", "with", "ram", "ssd",
+               "core", "intel", "ryzen", "black", "white", "silver", "grey", "gray", "red", "blue", "inverter", "front", "load",
+               "احسن", "افضل", "ارخص", "اسعار", "سعر", "عروض", "جهاز", "عايز", "عاوز"}
+_ACCESSORY_BARE = {_bare(w).replace("ة", "ه") for w in _ACCESSORY_WORDS}

@@ -21,7 +21,7 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from telegram.error import Conflict, TimedOut
+from telegram.error import Conflict, NetworkError, TimedOut
 
 from .config import Config
 
@@ -42,12 +42,16 @@ def meta_set(db, key: str, value) -> None:
     db.con.commit()
 
 
-async def pump_updates(bot, seconds: float) -> int:
-    """Fetch and handle Telegram updates for `seconds` (0 = just the pending ones)."""
+async def pump_updates(bot, seconds: float, until: asyncio.Event | None = None) -> int:
+    """Fetch and handle Telegram updates for `seconds` (0 = just the pending ones), or until the event is set."""
     app, db = bot.app, bot.db
     handled = 0
     deadline = time.time() + seconds
     while True:
+        if until is not None:
+            if until.is_set():
+                return handled
+            deadline = time.time() + 10           # short polls: the crawl may be done any moment
         offset = int(meta_get(db, "update_offset", "0") or 0)
         left = deadline - time.time()
         try:
@@ -60,6 +64,10 @@ async def pump_updates(bot, seconds: float) -> int:
         except TimedOut as e:
             log.warning("get_updates: %s", e)
             updates = []
+        except NetworkError as e:                 # a dropped connection isn't the end of the run
+            log.warning("get_updates: %s", e)
+            updates = []
+            await asyncio.sleep(3)
         for u in updates:
             try:
                 await app.process_update(u)
@@ -67,7 +75,7 @@ async def pump_updates(bot, seconds: float) -> int:
                 log.exception("update %s failed", u.update_id)
             meta_set(db, "update_offset", u.update_id + 1)
             handled += 1
-        if time.time() >= deadline:
+        if until is None and time.time() >= deadline:
             return handled
 
 
@@ -100,7 +108,16 @@ async def main() -> None:
     owner = os.getenv("OWNER_CHAT_ID", "").strip()
     if owner.lstrip("-").isdigit():
         bot.db.ensure_user(int(owner))   # the owner stays subscribed even on a fresh database
-    await app.initialize()            # no polling loop, no job queue: we drive everything here
+    for attempt in range(4):          # Telegram didn't answer once: a whole run was lost over it
+        try:
+            await app.initialize()
+            break
+        except NetworkError as e:
+            if attempt == 3:
+                raise
+            log.warning("starting: %s, trying again", e)
+            await asyncio.sleep(5 * (attempt + 1))
+    # no polling loop, no job queue: we drive everything here
     try:
         await app.bot.delete_webhook()
         if meta_get(bot.db, "menu_set") != "2":
@@ -119,7 +136,17 @@ async def main() -> None:
             await bot.scanner.crawl_all()
             await bot.sync_job()
         else:
-            await bot.crawl_job(None)
+            # the crawl takes about 10 minutes: people are answered meanwhile, not after it
+            crawled = asyncio.Event()
+            answering = asyncio.create_task(pump_updates(bot, 0, crawled))
+            try:
+                await bot.crawl_job(None)
+            finally:
+                crawled.set()
+                try:
+                    log.info("answered %d messages during the crawl", await answering)
+                except Exception:
+                    log.exception("answering during the crawl failed")
         if bot.scanner.last_run:
             meta_set(bot.db, "last_run", json.dumps(bot.scanner.last_run))
 

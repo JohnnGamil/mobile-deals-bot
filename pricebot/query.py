@@ -118,8 +118,34 @@ MAIN_ITEM.update({"لاب توب": MAIN_ITEM["لابتوب"], "laptop": MAIN_ITE
 
 
 def main_item_pattern(words: str) -> str | None:
-    t = " " + " ".join((words or "").lower().split()) + " "
+    t = " " + " ".join((known_words(words) or "").lower().split()) + " "
     return next((rx for name, rx in MAIN_ITEM.items() if f" {name} " in t), None)
+
+
+def known_words(words: str) -> str:
+    """'تكيف شارب' -> 'تكييف شارب', 'fridge' -> 'ثلاجة': the spelling the section lists here use (spellings.py knows the rest)."""
+    global _KNOWN
+    from .catalog import normalize_text
+    from .spellings import GROUPS, _PHRASE, _WHERE
+    if _KNOWN is None:
+        listed = {}
+        for names in [*SECTION_WORDS.values(), MAIN_ITEM]:
+            for n in names:
+                listed.setdefault(normalize_text(n), n)
+        _KNOWN = (listed, {i: next((listed[a] for a in own if a in listed), None)
+                           for i, (own, _, thing) in enumerate(GROUPS) if thing})
+    listed, by_group = _KNOWN
+    text = " " + " ".join((words or "").lower().split()) + " "
+    if any(f" {n} " in text for n in listed.values()):
+        return words
+    norm = " " + " ".join(normalize_text(words or "").split()) + " "
+    for m in _PHRASE.finditer(norm):
+        if name := by_group.get(_WHERE[m.group(1)]):
+            return " ".join((norm[:m.start(1)] + name + norm[m.end(1):]).split())
+    return words
+
+
+_KNOWN = None
 
 
 def split_section(words: str) -> tuple[str | None, str]:
@@ -127,6 +153,7 @@ def split_section(words: str) -> tuple[str | None, str]:
     if _IPHONE.search(words or ""):                 # iPhones are Apple phones: not iPads or Macs
         rest = _IPHONE.sub(" ", words)
         return "mobiles", " ".join(("apple " + rest).split())
+    words = known_words(words)
     text = " " + " ".join((words or "").lower().split()) + " "
     for section, names in SECTION_WORDS.items():
         for name in sorted(names, key=len, reverse=True):

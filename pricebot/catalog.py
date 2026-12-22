@@ -20,15 +20,15 @@ BRANDS: dict[str, list[str]] = {
     "oppo": ["oppo", "اوبو", "أوبو"],
     "realme": ["realme", "ريلمي", "ريل مي"],
     "vivo": ["vivo", "فيفو"],
-    "honor": ["honor", "هونر", "اونر", "هونور"],
+    "honor": ["honor", "هونر", "اونر", "أونر", "هونور"],
     "huawei": ["huawei", "هواوي"],
-    "infinix": ["infinix", "انفينكس", "انفنكس", "إنفينيكس", "انفينيكس"],
+    "infinix": ["infinix", "انفينكس", "انفنكس", "إنفينيكس", "انفينيكس", "انفنيكس", "إنفنيكس", "إنفينكس"],
     "tecno": ["tecno", "تكنو", "تيكنو"],
     "itel": ["itel", "ايتل", "آيتل"],
     "nokia": ["nokia", "نوكيا"],
     "motorola": ["motorola", "موتورولا"],
-    "oneplus": ["oneplus", "ون بلس"],
-    "google": ["google", "pixel", "جوجل", "بكسل"],
+    "oneplus": ["oneplus", "ون بلس", "وان بلس"],
+    "google": ["google", "pixel", "جوجل", "بكسل", "بيكسل"],
     "lg": ["lg", "ال جي", "إل جي"],
     "sony": ["sony", "playstation", "سوني", "بلايستيشن", "بلاي ستيشن"],
     "microsoft": ["microsoft", "xbox", "مايكروسوفت", "اكس بوكس"],
@@ -279,19 +279,6 @@ def find_section(word: str) -> str | None:
 # ---------- search ----------
 _TOKEN = re.compile(r"[\w؀-ۿ+]+")
 _AR_NORMAL = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ة": "ه", "ى": "ي"})
-_SYNONYMS: dict[str, set[str]] = {}
-for _words in BRANDS.values():
-    _group = {w.lower().translate(_AR_NORMAL) for w in _words if " " not in w}
-    for _w in _group:
-        _SYNONYMS.setdefault(_w, set()).update(_group)
-for _a, _b in [("لابتوب", "laptop"), ("تلفزيون", "tv"), ("تليفزيون", "tv"), ("شاشه", "tv"), ("موبايل", "phone"),
-               ("ثلاجه", "refrigerator"), ("غساله", "washing"), ("تكييف", "air conditioner"), ("سماعه", "headphones"),
-               ("ساعه", "watch"), ("جيجا", "gb"), ("قلايه", "fryer"), ("مكنسه", "vacuum"),
-               # model words: "ايفون 17 برو ماكس" finds "iPhone 17 Pro Max"
-               ("برو", "pro"), ("ماكس", "max"), ("الترا", "ultra"), ("بلس", "plus"), ("لايت", "lite"),
-               ("ميني", "mini"), ("فولد", "fold"), ("فليب", "flip"), ("نوت", "note"), ("ايدج", "edge")]:
-    _SYNONYMS.setdefault(_a, set()).update({_a, _b})
-    _SYNONYMS.setdefault(_b, set()).update({_a, _b})
 
 
 def normalize_text(text: str) -> str:
@@ -301,18 +288,15 @@ def normalize_text(text: str) -> str:
 _LETTER_NAMES = {"ايه": "a", "اي": "a", "اس": "s", "ام": "m", "زد": "z", "اكس": "x"}
 
 
+_PLACED = re.compile(r"\x00(\d+)\x00|\x01(\d+)\x01|([\w\u0600-\u06ff+]+)")
+
+
 def query_terms(query: str) -> list[set[str]]:
-    """'سامسونج A55 256' -> [{'samsung','سامسونج',...}, {'a55'}, {'256'}]: every group must match."""
+    """'سامسونج A55 256' -> [{'samsung','سامسونج',...}, {'a55'}, {'256'}]: every group must match.
+    Spellings, translations and sizes with their units come from spellings.py."""
+    from .spellings import Alts, sizes, split_glued, things
     terms = []
-    text = " " + " ".join(normalize_text(query).split()) + " "
-    # brand names of several words ("تي سي ال", "جي بي ال", "ال جي") are one word: the brand, any spelling
-    for words in BRANDS.values():
-        names = [normalize_text(w) for w in words]
-        for name in sorted((n for n in names if " " in n), key=len, reverse=True):
-            if f" {name} " in text:
-                text = text.replace(f" {name} ", " ", 1)
-                terms.append(set(names))
-                break
+    text = " " + " ".join(split_glued(normalize_text(query)).split()) + " "
     # FE first: in "اس 26 اف اي 512" the "اي 512" is not an A512
     if re.search(r"(?<!\S)اف\s?اي(?!\S)", text):
         terms.append({"fe", "اف اي", "افاي"})
@@ -323,16 +307,28 @@ def query_terms(query: str) -> list[set[str]]:
         lat = _LETTER_NAMES[ar]
         terms.append({lat + num, ar + num, f"{ar} {num}"} | ({"اي" + num, f"اي {num}"} if lat == "a" else set()))
     text = re.sub(r"(?<!\S)(ايه|اي|اس|ام|زد|اكس)\s*\d{1,3}(?!\d)", " ", text)
-    # "512gb", "512 جيجا" = 512: stores write the unit every way, and the number alone finds them all
-    text = re.sub(r"(?<![0-9a-z])(\d{2,4})\s*(?:gb|جيجا\s?بايت|جيجا)(?![0-9a-z\u0621-\u064a])",
-                  lambda m: m.group(1) if int(m.group(1)) >= 32 else m.group(0), text)
-    for tok in _TOKEN.findall(text):
-        if len(tok) < 2 and not tok.isdigit():
-            continue
-        group = _SYNONYMS.get(tok, {tok}) | {tok}
-        if tok.isdigit() and terms and not any(w.isdigit() for w in terms[-1]):
-            group |= {w + tok for w in terms[-1] if " " not in w}   # "فولد 8" also finds "Fold8"
-        terms.append(group)
+    text = re.sub(r"(?<!\S)([asmfzx]) (\d{1,3})(?![\d.])", r"\1\2", text)            # "s 26" = S26
+    # "ريدمي 15 سي" = 15C, "رينو 15 اف" = 15F: glued to the number, or the letter said in Arabic
+    text = re.sub(r"(?<![\d.])(\d{1,2}) ?(سي|اف)(?![\u0621-\u064a])",
+                  lambda m: m.group(1) + {"سي": "c", "اف": "f"}[m.group(2)], text)
+    size, text = sizes(text)                      # sizes first: the "hp" of "1.5 hp" isn't the brand
+    found, text = things(text)
+    for place, sized, tok in _PLACED.findall(text):
+        if place:
+            terms.append(found[int(place)])
+        elif sized:
+            terms.append(size[int(sized)])
+        elif len(tok) >= 2 or tok.isdigit():
+            group = {tok}
+            if m := re.fullmatch(r"(\d{1,2})([cf])", tok):
+                group |= {f"{m.group(1)} {w}" for w in {"c": ("c", "سي"), "f": ("f", "اف")}[m.group(2)]}
+                group |= {m.group(1) + w for w in {"c": ("سي",), "f": ("اف",)}[m.group(2)]}
+            if m := re.fullmatch(r"([asmz])(\d{2})", tok):      # "s22" in a title that says "اس 22" / "إس 22"
+                group |= {f"{ar}{gap}{m.group(2)}" for ar, lat in _LETTER_NAMES.items() if lat == m.group(1) for gap in ("", " ")}
+            last = terms[-1] if terms else None
+            if tok.isdigit() and last and not any(w.isdigit() for w in last):
+                group |= {w + tok for w in last if " " not in w}      # "فولد 8" also finds "Fold8"
+            terms.append(group)
     return terms
 
 
@@ -340,26 +336,43 @@ _UNITS = r"(?:kg|l|ml|w|hz|mah|mm|cm|inch|in|tb)?"
 _UNITS_GB = r"(?:kg|l|ml|w|hz|mah|mm|cm|inch|in|tb|gb)?"
 
 
-def _has(t: str, alt: str) -> bool:
+def _has(t: str, alt: str, bound: bool = False) -> bool:
     if alt.isdigit():
         # numbers are whole numbers: "55" is not the "55" inside "g55c" or "1550". A unit written against it is
         # fine: "512" is in "512GB" (Alsheikh, XPRS, Kimo... write it so). Small GB numbers are RAM, not what
         # "iphone 16" or "fold 8" asks for, so "16gb" and "8gb" don't count.
         units = _UNITS_GB if int(alt) >= 32 else _UNITS
         return re.search(r"(?<![0-9a-z])" + alt + units + r"(?![0-9a-z])", t) is not None
+    if "&" in alt:
+        return all(_has(t, part, bound) for part in alt.split("&"))
+    if alt not in t:
+        return False
+    if bound and alt.isascii():      # the dictionary's words start a word: "iron" isn't in "environment"
+        end = r"(?![a-z])" if len(alt) <= 4 else ""
+        return re.search(r"(?<![a-z])" + re.escape(alt) + (r"s?" if end else "") + end, t) is not None
+    if bound and len(alt) == 4 and " " not in alt:      # "كاتل" (a kettle) isn't in "ديكاتلون" (Decathlon)
+        return re.search(r"(?<![\u0621-\u064a])(?:وال|بال|لل|ال|و|ب|ل)?" + re.escape(alt), t) is not None
     if " " in alt:      # a brand of several words: as a phrase
-        return alt in t
+        return True
     if len(alt) <= 3:   # short words are whole words: "ديل" (Dell) is not inside "موديل", "lg" not in "lgbt"
         if alt.isascii():
             return re.search(r"(?<![0-9a-z])" + re.escape(alt) + r"(?![0-9a-z])", t) is not None
         return re.search(r"(?<![\u0621-\u064a])(?:ال|و)?" + re.escape(alt) + r"(?![\u0621-\u064a])", t) is not None
-    return alt in t
+    return True
+
+
+def _group_in(t: str, group: set[str]) -> bool:
+    rx = getattr(group, "rx", None)
+    if rx is not None:
+        return rx.search(t) is not None
+    bound = getattr(group, "bound", False)
+    return any(_has(t, alt, bound) for alt in group)
 
 
 def matches(title: str, terms: list[set[str]], norm: str | None = None) -> bool:
     """norm: the title already normalized (the products table keeps it), to skip doing it again."""
     t = norm if norm is not None else normalize_text(title)
-    return all(any(_has(t, alt) for alt in group) for group in terms)
+    return all(_group_in(t, group) for group in terms)
 
 
 # parts and add-ons that share the name of what they fit ("رف ثلاجة توشيبا", "حامل شاشة 55 بوصة")
@@ -391,15 +404,63 @@ _ACCESSORY_FIRST = re.compile(r"^\W*(?:\w+\s+)?(?:ميكروفون|مايك|شا
 _COMPUTER = re.compile(r"ماك\b|\bmac\b|imac|macbook|ماك بوك|ماكبوك|آي ماك", re.I)
 
 
+# "iPhone 18 Pro Silicone Case with MagSafe": what it is ends the name, before any gift ("... 256GB with Free Buds")
+_GIFT = re.compile(r"\bwith\b|\bfree\b|\bfor\b|\+|\bgift|هدي|(?<![\u0600-\u06ff])مع(?![\u0600-\u06ff])", re.I)
+_ADD_ON = re.compile(r"(?<![a-z])(?:case|cover|folio|protector|strap|charger|cable|dock|buds|earbuds|lens|housing)(?![a-z])|"
+                     r"(?<![\u0600-\u06ff])(?:بادز|ايربودز)(?![\u0600-\u06ff])", re.I)
+# filed with phones by a store, or named after them, and never one
+_NEVER_PHONE = re.compile(r"(?<![\u0600-\u06ff])(?:لهاتف|لهواتف|لموبايل|لأجهزة|لاجهزة)(?![\u0600-\u06ff])|بديلة|"
+                          r"قطع غيار|زجاج(?:ي)? خلفي|مجموعة حماية|مجموعه حمايه|مجموعة متعددة الوظائف|كاسبرسكي|kaspersky|(?:بطاقة|كارت) موبايل|"
+                          r"موبايل ليجند|mobile legends|(?:تليفون|هاتف|تلفون) (?:أرضي|ارضي|لاسلكي)|cordless phone|"
+                          r"واي فاي موبايل|mobile wifi|^\W*(?:شنطة|شنطه|حقيبة|هارد|خلاط|تانك|فلتر|ساعة|ساعه)", re.I)
+
+
+# other things stores file with their phones; before any gift, so "+ Watch 5 free" is still a phone
+_OTHER_THING = re.compile(r"ميكروفون|microphone|راوتر|(?<![a-z])router|smart speaker|nest mini|خلاط|شنط[ةه]|"
+                          r"(?:واتش|watch) ?\d|^\W*(?:\w+\s+)?كاميرا|شاشة تعمل باللمس محمولة|(?<![a-z])(?:holder|adapt[eo]r)(?![a-z])", re.I)
+
+
 def is_accessory_title(title: str) -> bool:
-    """Not a phone, even when a store lists it with phones: an accessory, or a Mac."""
-    return bool(_ACCESSORY_FIRST.search(title or "") or _COMPUTER.search(title or ""))
+    """Not a phone, even when a store lists it with phones: an accessory, a Mac, a landline, a program."""
+    t = title or ""
+    if _ACCESSORY_FIRST.search(t) or _COMPUTER.search(t) or _NEVER_PHONE.search(t):
+        return True
+    name = _GIFT.split(t, maxsplit=1)[0]
+    size = min((m.start() for m in (_STORAGE.search(name), _RAM_STORAGE.search(name)) if m), default=len(name))
+    if _OTHER_THING.search(name[:size]):              # what follows the size is a gift: "256GB (واتش 5)"
+        return True
+    return bool(_ADD_ON.search(_GIFT.split(t, maxsplit=1)[0])) and not _STORAGE.search(t) and not _RAM_STORAGE.search(t)
+
+
+# "(8/256)", "6+128 جيجا", "12 * 512", "256/8+8": RAM and storage without a unit
+_RAM_STORAGE = re.compile(r"(?<![\d./+-])(?:\d{1,2}\s*(?:gb)?\s*[/+*x-]\s*(?:64|128|256|512)|(?:64|128|256|512)\s*/\s*\d{1,2})(?![\d.])", re.I)
+_PHONE_WORD = re.compile(r"smart\s?phone|mobile phone|هاتف|موبايل|بشريحتين|ثنائي الشريحة|شريحتين|dual sim", re.I)
+# makers whose cheapest phone costs well over this: a "Galaxy Note10 Plus" for 100 is a cover
+_SMART_BRANDS = {"samsung", "apple", "xiaomi", "oppo", "realme", "vivo", "honor", "huawei", "infinix", "tecno", "google"}
+
+
+def too_cheap_for_a_phone(brand: str | None, price: float) -> bool:
+    return (brand or "") in _SMART_BRANDS and price < 500
 
 
 def looks_like_brand_phone(brand: str | None, title: str, price: float) -> bool:
     """A phone a store didn't label: a phone maker's name, a storage size, and none of the other things they make."""
-    return ((brand or "") in PHONE_BRANDS and price >= 1500 and bool(_STORAGE.search(title))
-            and not _NOT_PHONE.search(title))
+    if (brand or "") not in PHONE_BRANDS or price < 1500:
+        return False
+    head = _GIFT.split(title, maxsplit=1)[0]                 # "... (6/128) - Black + Honor X7e Earbuds": a phone
+    if is_accessory_title(title) or _NOT_PHONE.search(head):
+        return False
+    if _STORAGE.search(title) and not _NOT_PHONE.search(title):
+        return True
+    from .verify import model_key
+    key = model_key(brand, title)
+    if not key or key.split("|")[0] != brand and brand != "xiaomi":
+        return False
+    # "Vivo Y31D 4G Smart Phone (8/256)", or the bare name: "Tecno Spark Go 3", "Infinix Note 60 Pro"
+    return bool(_RAM_STORAGE.search(head)) or bool(_PHONE_WORD.search(head)) or \
+        (price >= 4000 and len(title.split()) <= 6 and not re.search(r"[\u0600-\u06ff]", title)
+         and re.search(r"(?<![a-z])(note|spark|smart|hot|camon|pova|nova|reno|poco|redmi|gt|honor|galaxy|iphone|pura|mate|find|magic|edge|pixel)"
+                       r"\s*(?:go|edge|air|[a-z]?\d)", title, re.I) is not None)
 
 
 # words stores pad titles with that say nothing about which product it is

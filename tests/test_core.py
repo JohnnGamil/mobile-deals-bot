@@ -2204,7 +2204,7 @@ def test_type_search_finds_the_thing_not_its_accessories():
                        ("k4", "Logitech K120 Wired Keyboard", 350), ("k5", "كيبورد جيمنج مضيء", 400)):
         db.record(_prod("jumia", sku, t, pr))
     found = [r["sku"] for r in db.search("كيبورد")]
-    assert found[:3] == ["k2", "k3", "k5"] and "k1" not in found
+    assert found == ["k2", "k3", "k4", "k5"]                 # the English one too, not the cleaning kit
 
 
 def test_alerts_are_paced_one_at_a_time():
@@ -2776,6 +2776,161 @@ def test_a_page_with_several_versions_never_mixes_their_prices():
         Page.found = [v(256, 26000)]
         assert asyncio.run(sc.fetch_same(Page(), db.product("orange:238-512"))) is None
         db.con.close()
+
+
+def test_every_way_to_write_a_thing_finds_the_same_products():
+    db = DB(":memory:")
+    for i, (t, pr, cat) in enumerate((
+            ("ثلاجة سامسونج 18 قدم نوفروست", 30000, None), ("Samsung Refrigerator 420 Liters Silver", 31000, None),
+            ("مبرد مياه مع ثلاجة 3 حنفيات", 6000, None), ("LG غسالة 8 كجم فول اوتوماتيك", 20000, None),
+            ("LG Washing Machine 8 KG Silver", 21000, None), ("LG غسالة أطباق 14 فرد 8 برامج", 25000, None),
+            ("تكييف شارب 1.5 حصان بارد", 26000, None), ("Sharp Split Air Conditioner 1.5 HP Cool", 25500, None),
+            ("تكييف شارب 2.25 حصان بارد", 36000, None), ("ديكاتلون نظارة سباحة", 350, None),
+            ("كاتل كهربائي 1.7 لتر", 600, None), ("Dell Inspiron 5590 Laptop i5", 16500, None),
+            ("مكواة بخار فيليبس", 1500, None), ("Apple iPad 11 128GB", 20000, None), ("Uniq Case for iPhone 17", 999, None),
+            ("حذاء نايكي الرياضي", 2000, None), ("سماعة رأس للألعاب ريدراجون", 900, None))):
+        db.record(_prod("jumia", f"s{i}", t, pr, category=cat))
+    got = lambda q: {r["title"] for r in db.search(q)}
+    for group in (["ثلاجة سامسونج", "تلاجة سامسونج", "samsung fridge", "samsung refrigerator"],
+                  ["غسالة lg 8 كيلو", "غسالة ال جي 8 كجم", "lg washing machine 8kg"],
+                  ["تكييف شارب 1.5 حصان", "تكيف شارب 1.5hp", "sharp air conditioner 1.5 hp"],
+                  ["كاتل", "غلاية", "kettle"], ["ايباد", "ipad", "اي باد"], ["كوتشي نايكي", "حذاء رياضي نايكي"]):
+        assert len({frozenset(got(q)) for q in group}) == 1 and got(group[0]), (group, [got(q) for q in group])
+    assert len(got("تلاجة سامسونج")) == 2 and len(got("تكيف شارب 1.5 حصان")) == 2
+    assert not any("أطباق" in t for t in got("غسالة ال جي"))
+    assert got("kettle") == {"كاتل كهربائي 1.7 لتر"}              # not Decathlon ("ديـكاتل‌ـون")
+    assert got("ipad") == {"Apple iPad 11 128GB"}                  # not everything Apple makes
+    assert not any("Dell" in t for t in got("مكواة"))              # "iron" isn't in "Inspiron"
+    assert got("سماعة") == {"سماعة رأس للألعاب ريدراجون"}          # gaming isn't a toy
+
+
+def test_phones_written_any_way_are_phones_and_found():
+    from pricebot.catalog import is_accessory_title, looks_like_brand_phone, normalize_brand
+    from pricebot.verify import model_key
+    phone = lambda t, p: looks_like_brand_phone(normalize_brand(None, t), t, p) and not is_accessory_title(t)
+    for t, p in (("انفنيكس Hot 70 - رامات 8 جيجا - 256 جيجا بايت - برتقالي", 13999), ("Oppo Find X10", 77999),
+                 ("HONOR 600 5G Smart Phone (8/256) - Black", 28899), ("OPPO A6X 4G Smart Phone 4/64 - Ice Blue", 9999),
+                 ("Infinix Note 60 Pro", 24999), ("Infinix Note 60، سعة 8 جيجابايت، سعة تخزين 256 جيجابايت (واتش 5)", 20490), ("Samsung Galaxy A57 8/256GB + Watch 9 free", 33000), ("Honor X7e Plus 5G Smart Phone (6/128) - Black + Honor X7e Earbuds", 16299)):
+        assert phone(t, p), t
+    for t, p in (("Apple Original iPhone 18 Pro Silicone Case with MagSafe - Olive", 3799), ("ريدمي Buds 8 لايت - أسود", 1649),
+                 ("ظهر زجاجي خلفي عالي الجودة لهاتف سامسونج Galaxy S22 Ultra 5G", 1500), ("بطاقة موبايل ليجند 1783 ماسة", 2311),
+                 ("شاومي خلاط ذكي BHR5961GB - أبيض", 7450), ("سامسونج جالاكسي واتش 9 – 40mm, كريمي", 14050),
+                 ("تي بي لينك M7350  4G LTE موبايل راوتر واي فاي - أسود", 3999),
+                 ("كاسبرسكي Small اوفيس سيكيورتي 6 أجهزه موبايل", 8999), ("iPhone Duo Folio with Kickstand - Taupe", 15500)):
+        assert not phone(t, p), t
+    assert model_key("apple", "iPhone 18 Pro 2TB Black") == "apple|iphone18pro|2048"
+    assert model_key("samsung", "Samsung Galaxy S26 Ultra 12-256") == "samsung|s26ultra|256"
+    assert model_key("samsung", "سامسونج S26 Ultra 5G - 1T/16 / أسود") == "samsung|s26ultra|1024"
+    assert model_key("oppo", "Oppo Reno15 F") != model_key("oppo", "Oppo Reno15")
+    db = DB(":memory:")
+    for i, t in enumerate(("iPhone 17 Pro Max 256GB Blue", "ابل ايفون 17 برو ماكس - 256 جيجا بايت - فضي", "ابل ايفون 17 - 256 جيجا - اسود",
+                           "iPhone 17 Pro Max 512GB Blue")):
+        db.record(_prod("jumia", f"p{i}", t, 60000 + i, category="mobiles"))
+    db.record(_prod("jumia", "c", "Uniq Case iPhone 17 Pro Max 256", 999))
+    for q in ("ايفون17 بروماكس 256", "iphone 17 promax 256gb", "موبايل ايفون 17 برو ماكس 256 جيجا"):
+        assert [r["sku"] for r in db.search(q)] == ["p0", "p1"], q
+
+
+def test_a_phone_search_never_answers_with_a_cover_or_another_maker():
+    db = DB(":memory:")
+    db.record(_prod("noon", "a", "Huawei nova 15 Max", 18241, category="mobiles"))
+    db.record(_prod("jumia", "b", "جراب هاتف شفاف مغناطيسي لجهاز Huawei Nova 15 Max", 180))
+    db.record(_prod("amazon", "c", "موبايل سبارك جو 3 بشاشة 120 هرتز، بديل سامسونج، 4 جيجا 64 جيجا", 7990, category="mobiles"))
+    db.record(_prod("twob", "d", "Samsung Galaxy A08 4/64 GB", 8000, category="mobiles"))
+    assert [r["sku"] for r in db.search("huawei nova 15")] == ["a"]
+    assert [r["sku"] for r in db.search("موبايل سامسونج")] == ["d"]
+    assert [r["sku"] for r in db.search("جراب nova 15 max")] == ["b"]
+    db.record(_prod("jumia", "e", "شاحن سريع لهواتف ايفون", 200))
+    db.record(_prod("jumia", "f", "ابل ايفون 17 - 256 جيجا - ازرق", 60000, category="mobiles"))
+    assert [r["sku"] for r in db.search("ايفون")] == ["f"]
+    assert {r["sku"] for r in db.search("موبايل")} == {"a", "c", "d", "f"}
+    assert [r["sku"] for r in db.search("ايفون 17 احمر")] == ["f"]          # not in red: the phone all the same
+    db.record(_prod("amazon", "g", "بطارية بديلة عامة لهاتف سامسونج جالاكسي إس 22 ألترا", 1800))
+    assert [r["sku"] for r in db.search("بطارية سامسونج s22")] == ["g"]
+
+
+def test_a_budget_understands_every_spelling_of_the_section():
+    from pricebot.query import main_item_pattern, split_section
+    for group in (("تكييف", "تكيف", "مكيف", "air conditioner"), ("ثلاجة", "تلاجة", "ثلاجه", "fridge"), ("لابتوب", "لاب توب", "laptop"),
+                  ("غسالة", "غساله", "washing machine"), ("تابلت", "tablet")):
+        got = {split_section(w + " سامسونج")[0] for w in group}
+        assert len(got) == 1 and None not in got, (group, got)
+        assert len({main_item_pattern(w) for w in group}) == 1, group
+    db = DB(":memory:")
+    for i, (t, pr) in enumerate((("Dell Inspiron 5400", 16000), ("لابتوب لينوفو V15", 17000), ("HP Laptop 15 i3", 18000),
+                                 ("Canon MAXIFY BX110 Compact Printer", 15000), ("شنطة لابتوب ضهر", 900),
+                                 ("Elago Slim Hard Case for MacBook Air 13", 2299))):
+        db.record(_prod("jumia", f"b{i}", t, pr))
+    db.con.execute("UPDATE products SET category='لابتوب وكمبيوتر'")
+    assert {m["row"]["sku"] for m in db.budget_search("لاب توب", None, 20000)[1]} == {"b0", "b1", "b2"}
+    assert db.budget_search("ماك بوك", None, 20000)[1] == []
+    assert split_section("مناديل") == (None, "مناديل")
+
+
+def test_a_new_process_goes_on_with_the_phones_where_the_last_one_stopped():
+    import time, types
+    from pricebot.health import StoreRun
+    from pricebot.scanner import Scanner
+    from pricebot.stores.vodafone import Vodafone
+    db = DB(":memory:")
+
+    def process():
+        store = Vodafone(None, "")
+        store._pages = [f"/ar/prod/samsung-galaxy-a{i}-5g-smart-phone-256gb" for i in range(100, 200)]
+        run = StoreRun(tried=1, products=5)
+        return store, types.SimpleNamespace(db=db, stores={"vodafone": store}, store_runs={"vodafone": run},
+                                            PHONES_FRESH=Scanner.PHONES_FRESH)
+    now = time.time()
+    store, sc = process()
+    Scanner._load_phone_cursors(sc, now)
+    assert len(store.priority()) == 100                             # nothing read yet: all of them
+    Scanner._save_phone_cursors(sc, now)
+    seen = set()
+    for _ in range(12):
+        store, sc = process()                                       # the next cloud run is a new process
+        Scanner._load_phone_cursors(sc, now + 700)
+        share = store.priority()
+        assert 0 < len(share) == store.PHONES_PER_RUN < 100
+        seen |= {p for p, _ in share}
+        Scanner._save_phone_cursors(sc, now + 700)
+    assert len(seen) == 100                                         # and every phone gets its turn
+    store, sc = process()
+    Scanner._load_phone_cursors(sc, now + 86400)
+    assert len(store.priority()) == 100                             # off for a day: read them all
+
+
+def test_the_cloud_answers_people_while_it_crawls():
+    import asyncio, types
+    from pricebot import cloud
+    db = DB(":memory:")
+    seen = []
+
+    async def main():
+        done = asyncio.Event()
+
+        async def get_updates(**kw):
+            await asyncio.sleep(0.01)
+            return [types.SimpleNamespace(update_id=len(seen) + 1)] if len(seen) < 3 else []
+
+        async def process_update(u):
+            seen.append(u.update_id)
+            assert not done.is_set()                                # answered before the crawl ended
+        bot = types.SimpleNamespace(db=db, app=types.SimpleNamespace(
+            bot=types.SimpleNamespace(get_updates=get_updates), process_update=process_update))
+        task = asyncio.create_task(cloud.pump_updates(bot, 0, done))
+        await asyncio.sleep(0.3)                                    # the crawl
+        done.set()
+        return await task
+    assert asyncio.run(main()) == 3 and seen == [1, 2, 3]
+
+
+def test_made_up_was_prices_and_misread_coupons_are_dropped():
+    db = DB(":memory:")
+    p = _prod("jumia", "x", "LG مكيف هواء هيرو 1.5 حصان", 18799, list_price=100000)
+    p.coupon, p.coupon_price = "100%", 3000
+    db.record(p)
+    row = db.product(p.key)
+    assert row["last_list_price"] is None and row["coupon_price"] is None
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):

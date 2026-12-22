@@ -109,7 +109,7 @@ class Vodafone(Store):
         phones = [p for p in self._pages or [] if is_phone_page(p)]
         if not phones:
             return []
-        if self._phone_cursor == 0 and not getattr(self, "_read_all", False):
+        if not getattr(self, "_read_all", False):
             self._read_all = True              # the first run after a start reads every phone once
             return [(p, 1) for p in phones]
         start = self._phone_cursor % len(phones)

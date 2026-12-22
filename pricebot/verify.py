@@ -23,10 +23,10 @@ _IPHONE = re.compile(r"(?:iphone|ايفون|آيفون)\s*(\d{1,2})\s*(pro max|p
 _MODEL = re.compile(r"\b([a-z]{1,2}\d{1,3}[a-z]{0,2})\b")
 _NOT_MODEL = re.compile(r"^(\d|[45]g$|gb$|mah$|hz$|ip\d|usb|nfc|lte|sim|esim)")
 _STORAGE = re.compile(r"(\d{2,4})\s*(?:gb|g\b|جيجا|جيجابايت|جيجا بايت)")
-_TB = re.compile(r"\b1\s*(?:tb|تيرا)")
-_RAM_SLASH = re.compile(r"\b\d{1,2}\s*[/+]\s*(\d{2,4})\b")
+_TB = re.compile(r"(?<![\d.])([12])\s*-?\s*(?:tb|t\b|تيرا)")
+_RAM_SLASH = re.compile(r"\b\d{1,2}\s*(?:gb\s*)?(?:[/+]\s*(\d{2,4})|[*x-]\s*(64|128|256|512))\b")
 _STORAGE_SLASH = re.compile(r"\b(\d{2,4})\s*/\s*\d{1,2}\b")   # '256/8' (storage/RAM)
-_STORAGE_SIZES = {32, 64, 128, 256, 512, 1024}
+_STORAGE_SIZES = {32, 64, 128, 256, 512, 1024, 2048}
 
 TAX_PAID = re.compile(r"مدفوع(?:ة)?\s*ال?ضريب|ضريبة مدفوعة|الضرائب المدفوعة|ضرائب مدفوعة|tax[\s-]*paid|customs[\s-]*paid|مدفوع الجمارك", re.I)
 TAX_UNPAID = re.compile(r"غير مدفوع|بدون ضريب|نسخة دولية|إصدار دولي|نسخة صينية|إصدار صيني|إصدار جلوبال|نسخة جلوبال|international version|global version|not tax", re.I)
@@ -91,6 +91,7 @@ def model_key(brand: str | None, title: str) -> str | None:
     t = _ascii_names(t.lower().translate(_ARABIC_DIGITS).replace("ى", "ي"))
     t = re.sub(r"\b(honor|realme|xiaomi|oppo|vivo|tecno|infinix)\s+(?:(?:هاتف|جوال|موبايل|ذكي)\s+)+(?=\d)", r"\1 ", t)
     t = re.sub(r"\b([a-z]+)\s+([45]g)\s+(\d{1,3}[a-z]?)\b(?!\s*(?:gb|g\b|tb|جيجا|تيرا|[/+]))", r"\1 \3 \2", t)   # "رينو 5G 15F" (2B) = Reno 15F 5G
+    t = re.sub(r"\b(reno\s*\d{2})\s+f\b", r"\1f", t)          # "Oppo Reno15 F" is the 15F, not the 15
     model, end = None, 0
     m = _IPHONE.search(t)
     if m:
@@ -132,9 +133,9 @@ def model_key(brand: str | None, title: str) -> str | None:
         if v:
             var = re.sub(r"\s+", "", v.group(1)).replace("+", "plus")
             model += var
-    sizes = [int(s) for s in _STORAGE.findall(t) + _RAM_SLASH.findall(t) + _STORAGE_SLASH.findall(t) if int(s) in _STORAGE_SIZES and int(s) >= 32]
-    if _TB.search(t):
-        sizes.append(1024)
+    sizes = [int(s) for s in _STORAGE.findall(t) + [a or b for a, b in _RAM_SLASH.findall(t)] + _STORAGE_SLASH.findall(t) if int(s) in _STORAGE_SIZES and int(s) >= 32]
+    if tb := _TB.search(t):
+        sizes.append(int(tb.group(1)) * 1024)
     storage = max(sizes) if sizes else 0
     b = brand.lower()
     one_version = b in ("apple", "google") or model.startswith(("fold", "flip", "pixel", "iphone")) or \

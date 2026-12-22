@@ -168,6 +168,7 @@ def key_of(word: str) -> str:
 def build_search(db, now: int | None = None, offers: list | None = None) -> tuple[dict, list[list], dict[str, dict[str, list[int]]]]:
     """offers, when given, is filled in step with the records: each product's cheapest price at every store that sells it,
     [[store, price, link], ...] cheapest first (the browse lists show them; the search chunks stay small without)."""
+    from .spellings import for_app, size_tokens
     from .stores import STORE_LABELS
     now = now or int(time.time())
     con = db.reader()                      # the whole catalogue: on its own connection, the bot never waits on it
@@ -205,13 +206,14 @@ def build_search(db, now: int | None = None, offers: list | None = None) -> tupl
             offers.append([[stores.index(st) if st in stores else -1, round(o["last_price"]),
                             o["url"][len(bases.get(st, "")):] if bases.get(st) and o["url"].startswith(bases[st]) else o["url"]]
                            for st, o in g["o"].items()][:8])
-        for w in set(words(r["title"])):
+        for w in {*words(r["title"]), *size_tokens(r["title"])}:
             index.setdefault(key_of(w), {}).setdefault(w, []).append(i)
     for shard in index.values():           # delta-coded: smaller files
         for w, ids in shard.items():
             shard[w] = [ids[0]] + [b - a for a, b in zip(ids, ids[1:])]
     starts = [next(i for i, r in enumerate(records) if r[5] == c) for c in range(len(cats))]
-    meta = {"chunk": CHUNK, "n": len(records), "stores": stores, "bases": bases, "cats": cats, "starts": starts}
+    meta = {"chunk": CHUNK, "n": len(records), "stores": stores, "bases": bases, "cats": cats, "starts": starts,
+            "syn": for_app()}
     return meta, records, index
 
 

@@ -343,6 +343,24 @@ class Scanner:
             self.db.meta_set(f"blockstreak:{name}", streak)
         return save
 
+    # Vodafone and Orange read a share of their phones each crawl. The place lived in memory only, so every cloud run
+    # (a new process) read all of them again: 5-10 of its 11 minutes, and the rest of those stores never got a turn.
+    PHONES_FRESH = 3 * 3600
+
+    def _load_phone_cursors(self, now: float) -> None:
+        for name, store in self.stores.items():
+            if hasattr(store, "_phone_cursor") and not getattr(store, "_read_all", False) \
+                    and now - float(self.db.meta_get(f"phonesread:{name}", "0") or 0) < self.PHONES_FRESH:
+                store._read_all = True             # read lately by the process before this one: go on from there
+                store._phone_cursor = int(self.db.meta_get(f"phonecursor:{name}", "0") or 0)
+
+    def _save_phone_cursors(self, now: float) -> None:
+        for name, store in self.stores.items():
+            run = self.store_runs.get(name)
+            if hasattr(store, "_phone_cursor") and getattr(store, "_read_all", False) and run and run.products:
+                self.db.meta_set(f"phonecursor:{name}", store._phone_cursor)
+                self.db.meta_set(f"phonesread:{name}", now)
+
     async def crawl_all(self) -> dict:
         started = time.time()
         self.store_runs = {}
@@ -350,6 +368,7 @@ class Scanner:
             store.blocked_until = max(store.blocked_until, float(self.db.meta_get(f"blocked:{name}", "0") or 0))
         self.new_codes = await self.refresh_codes()
         await self.refresh_installments()
+        self._load_phone_cursors(started)
         jobs = []
         seen: set[str] = set()
         for name, store in self.stores.items():
@@ -375,6 +394,7 @@ class Scanner:
         # the very first crawl only builds history: no "new item" alerts from an empty database
         warm = self.db.stats()["points"] > 0
         results = await asyncio.gather(*jobs)
+        self._save_phone_cursors(started)
         try:
             refreshed = await self.refresh_stale_best()
         except Exception:
