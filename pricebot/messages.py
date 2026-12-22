@@ -323,7 +323,7 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 6, ver
         if r["model_key"] and not re.search(r"\|0(\||$)", r["model_key"]) and (r["tax"] or "") != "unpaid":
             cheapest_by_model.setdefault(r["model_key"], []).append((r["last_price"], r["store"]))
     if one_model:
-        shown = sorted(stores.values(), key=lambda r: r["last_price"])[:limit]
+        shown = sorted(stores.values(), key=lambda r: r["last_price"])[:max(limit, 10)]   # every store, one line each
         rams = {r["store"]: ram_gb(r["title"] or "") for r in shown}
         mixed = len({x for x in rams.values() if x}) > 1
     else:
@@ -350,6 +350,8 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 6, ver
             was = f" <s>{egp(lp)}</s>"
         if r["tax"] == "unpaid":
             notes.append("🧾 ضريبة مش مدفوعة")
+        if r is not best and time.time() - (r["last_seen"] or 0) > 86400:    # the first line already says its own age
+            notes.append(seen_ago(r).strip(" ()").replace("السعر ده ", ""))
         if installments_only and plan_of(r):
             notes.append(installments.line(plan_of(r), r["last_price"], short=True, bank=bank))
         tail = f" · {' · '.join(notes)}" if notes else ""

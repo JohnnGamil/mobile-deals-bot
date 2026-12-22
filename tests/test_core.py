@@ -2725,6 +2725,28 @@ def test_alert_mixups_found_on_18_dec_stay_fixed():
     big.drop_vs_avg = 20
     assert PriceBot.snipe(big) is False
 
+
+def test_a_storage_size_written_against_its_unit_is_found():
+    from pricebot.catalog import matches, query_terms
+    from pricebot.messages import price_text
+    has = lambda q, t: matches(t, query_terms(q))
+    # Alsheikh's S26 FE 512 at 44,000 was missing from the list: "512" didn't match "512GB"
+    t = "سامسونج S26 FE 5G - ثنائي الشريحة مع eSIM - ضمان محلي - 512GB / 8GB RAM / جرافيت"
+    assert has("s26 fe 512", t) and has("s26 fe 512gb", t) and has("s26 fe 512 جيجا", t) and not has("s26 fe 256", t)
+    assert has("سامسونج اس 26 اف اي 512 جيجابايت", t)
+    assert has("غسالة 7", "غسالة توشيبا 7kg") and has("شاحن 45", "شاحن سامسونج 45W")
+    assert not has("iphone 16", "Apple iPhone 15 Pro 16GB") and not has("شاشة 55", "شاشة G55C") and not has("fold 8", "Galaxy Fold 7 8GB")
+    db = DB(":memory:")
+    names = ("alsheikh", "jumia", "raya", "orange", "vodafone", "dream2000", "twob", "mobilaty")
+    for i, st in enumerate(names):
+        db.record(Product(store=st, sku=f"X{i}", title="Samsung Galaxy S26 FE 5G 512GB / 8GB RAM", price=44000.0 + i * 1000,
+                          url=f"https://x/{i}", brand="samsung", category="mobiles"))
+    db.con.execute("UPDATE products SET last_seen=last_seen-? WHERE store='raya'", (30 * 3600,))
+    rows = db.search("s26 fe 512")
+    out = price_text("s26 fe 512", rows, {}, {})
+    assert len(rows) == 8 and all(f"\n{n}. " in out for n in range(1, 9)), out     # every store is listed
+    assert [ln for ln in out.splitlines() if "🕒" in ln] == [ln for ln in out.splitlines() if "Raya" in ln], out
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

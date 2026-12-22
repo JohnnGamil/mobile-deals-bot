@@ -313,15 +313,19 @@ def query_terms(query: str) -> list[set[str]]:
                 text = text.replace(f" {name} ", " ", 1)
                 terms.append(set(names))
                 break
+    # FE first: in "اس 26 اف اي 512" the "اي 512" is not an A512
+    if re.search(r"(?<!\S)اف\s?اي(?!\S)", text):
+        terms.append({"fe", "اف اي", "افاي"})
+        text = re.sub(r"(?<!\S)اف\s?اي(?!\S)", " ", text)
     # a model letter said in Arabic, then its number: "اي 57" = A57, "اس 26" = S26, "اف اي" = FE (any spelling)
     for m in list(re.finditer(r"(?<!\S)(ايه|اي|اس|ام|زد|اكس)\s*(\d{1,3})(?!\d)", text)):
         ar, num = m.group(1), m.group(2)
         lat = _LETTER_NAMES[ar]
         terms.append({lat + num, ar + num, f"{ar} {num}"} | ({"اي" + num, f"اي {num}"} if lat == "a" else set()))
     text = re.sub(r"(?<!\S)(ايه|اي|اس|ام|زد|اكس)\s*\d{1,3}(?!\d)", " ", text)
-    if re.search(r"(?<!\S)اف\s?اي(?!\S)", text):
-        terms.append({"fe", "اف اي", "افاي"})
-        text = re.sub(r"(?<!\S)اف\s?اي(?!\S)", " ", text)
+    # "512gb", "512 جيجا" = 512: stores write the unit every way, and the number alone finds them all
+    text = re.sub(r"(?<![0-9a-z])(\d{2,4})\s*(?:gb|جيجا\s?بايت|جيجا)(?![0-9a-z\u0621-\u064a])",
+                  lambda m: m.group(1) if int(m.group(1)) >= 32 else m.group(0), text)
     for tok in _TOKEN.findall(text):
         if len(tok) < 2 and not tok.isdigit():
             continue
@@ -332,9 +336,17 @@ def query_terms(query: str) -> list[set[str]]:
     return terms
 
 
+_UNITS = r"(?:kg|l|ml|w|hz|mah|mm|cm|inch|in|tb)?"
+_UNITS_GB = r"(?:kg|l|ml|w|hz|mah|mm|cm|inch|in|tb|gb)?"
+
+
 def _has(t: str, alt: str) -> bool:
-    if alt.isdigit():   # numbers are whole numbers: "55" is not the "55" inside "g55c" or "1550"
-        return re.search(r"(?<![0-9a-z])" + alt + r"(?![0-9a-z])", t) is not None
+    if alt.isdigit():
+        # numbers are whole numbers: "55" is not the "55" inside "g55c" or "1550". A unit written against it is
+        # fine: "512" is in "512GB" (Alsheikh, XPRS, Kimo... write it so). Small GB numbers are RAM, not what
+        # "iphone 16" or "fold 8" asks for, so "16gb" and "8gb" don't count.
+        units = _UNITS_GB if int(alt) >= 32 else _UNITS
+        return re.search(r"(?<![0-9a-z])" + alt + units + r"(?![0-9a-z])", t) is not None
     if " " in alt:      # a brand of several words: as a phrase
         return alt in t
     if len(alt) <= 3:   # short words are whole words: "ديل" (Dell) is not inside "موديل", "lg" not in "lgbt"
