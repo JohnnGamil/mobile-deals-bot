@@ -84,6 +84,8 @@ def normalize_brand(brand: str | None, title: str = "") -> str | None:
     # Asus's Vivobook laptops: "فيفو بوك" / "Vivobook" in the brand or the title is Asus, never the phone maker Vivo
     if _VIVOBOOK.search(f"{brand or ''} {title or ''}"):
         return "asus"
+    if re.search(r"black ?(?:\+|&|_|-|and|&amp;) ?decker|blackdecker|بلاك ?(?:اند|أند|آند|و|&|\+) ?(?:ديكر|ديكور)", brand or title or "", re.I):
+        return "black+decker"                     # each store spells it its own way
     for i, text in enumerate((brand or "", title or "")):
         text = text.replace("ى", "ي")          # "شاومى", "ريلمى": the same names
         found = []
@@ -302,11 +304,12 @@ def query_terms(query: str) -> list[set[str]]:
         terms.append({"fe", "اف اي", "افاي"})
         text = re.sub(r"(?<!\S)اف\s?اي(?!\S)", " ", text)
     # a model letter said in Arabic, then its number: "اي 57" = A57, "اس 26" = S26, "اف اي" = FE (any spelling)
-    for m in list(re.finditer(r"(?<!\S)(ايه|اي|اس|ام|زد|اكس)\s*(\d{1,3})(?!\d)", text)):
+    text = re.sub(r"(?<!\S)ام اس اي(?!\S)", "msi", text)      # its last letter and "13 inch" aren't an A13
+    for m in list(re.finditer(r"(?<!\S)(ايه|اي|اس|ام|زد|اكس)\s*(\d{1,3})(?!\.?\d)", text)):
         ar, num = m.group(1), m.group(2)
         lat = _LETTER_NAMES[ar]
         terms.append({lat + num, ar + num, f"{ar} {num}"} | ({"اي" + num, f"اي {num}"} if lat == "a" else set()))
-    text = re.sub(r"(?<!\S)(ايه|اي|اس|ام|زد|اكس)\s*\d{1,3}(?!\d)", " ", text)
+    text = re.sub(r"(?<!\S)(ايه|اي|اس|ام|زد|اكس)\s*\d{1,3}(?!\.?\d)", " ", text)
     text = re.sub(r"(?<!\S)([asmfzx]) (\d{1,3})(?![\d.])", r"\1\2", text)            # "s 26" = S26
     # "ريدمي 15 سي" = 15C, "رينو 15 اف" = 15F: glued to the number, or the letter said in Arabic
     text = re.sub(r"(?<![\d.])(\d{1,2}) ?(سي|اف)(?![\u0621-\u064a])",
@@ -343,13 +346,15 @@ def _has(t: str, alt: str, bound: bool = False) -> bool:
         # "iphone 16" or "fold 8" asks for, so "16gb" and "8gb" don't count.
         units = _UNITS_GB if int(alt) >= 32 else _UNITS
         return re.search(r"(?<![0-9a-z])" + alt + units + r"(?![0-9a-z])", t) is not None
-    if "&" in alt:
+    if "&" in alt and " & " not in alt:
         return all(_has(t, part, bound) for part in alt.split("&"))
     if alt not in t:
         return False
     if bound and alt.isascii():      # the dictionary's words start a word: "iron" isn't in "environment"
         end = r"(?![a-z])" if len(alt) <= 4 else ""
-        return re.search(r"(?<![a-z])" + re.escape(alt) + (r"s?" if end else "") + end, t) is not None
+        if alt[-1].isdigit():         # "ps4" isn't the scale "PS470"
+            end = r"(?!\d)"
+        return re.search(r"(?<![a-z])" + re.escape(alt) + (r"s?" if end and not alt[-1].isdigit() else "") + end, t) is not None
     if bound and len(alt) == 4 and " " not in alt:      # "كاتل" (a kettle) isn't in "ديكاتلون" (Decathlon)
         return re.search(r"(?<![\u0621-\u064a])(?:وال|بال|لل|ال|و|ب|ل)?" + re.escape(alt), t) is not None
     if " " in alt:      # a brand of several words: as a phrase
@@ -376,9 +381,9 @@ def matches(title: str, terms: list[set[str]], norm: str | None = None) -> bool:
 
 
 # parts and add-ons that share the name of what they fit ("رف ثلاجة توشيبا", "حامل شاشة 55 بوصة")
-PARTS = re.compile(r"^\W*(?:[a-z]+\s+){0,2}(?:طقم\s+)?(رف|رفوف|طقم رفوف|حامل|ستاند|قاعدة|ريموت|جراب|كفر|غطاء|واقي|اسكرينة|لاصق|فلتر|"
+PARTS = re.compile(r"^\W*(?:[a-z]+\s+){0,2}(?:طقم\s+)?(رف|رفوف|طقم رفوف|حامل|ستاند|قاعدة|ريموت|جراب|كفر|غطاء|واقي(?! شمس)|اسكرينة|لاصق|فلتر|"
                    r"قطعة غيار|قطع غيار|كابل|وصلة|شاحن|خرطوم|سلة|درج|جوان|موتور|مروحة تبريد|ترابيزة|تربيزه|طاولة|"
-                   r"سوار ساعة|سوار ساعه|استيك|حزام ساعة|mount|bracket|remote|cover|case|filter|shelf|stand|holder|strap|band for)\b",
+                   r"سوار ساعة|سوار ساعه|استيك|حزام ساعة|mount|bracket|(?<!with )remote(?! (?:wall|stand|ceiling|desk|table|floor|fan|car))|cover|case|filter|shelf|stand(?! (?:electric )?(?:fan|mixer|blender))|holder|strap|band for)\b",
                    re.I)
 
 

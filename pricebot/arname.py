@@ -6,6 +6,9 @@ The head noun of an English title is usually the LAST product word before ' for 
 from __future__ import annotations
 
 import re
+from functools import lru_cache
+
+from .arnouns import FACTS, NOUNS, WHICH
 
 # (English words, Arabic). Longer phrases are listed before the words inside them.
 _NOUNS: list[tuple[str, str]] = [
@@ -172,7 +175,7 @@ _NOUNS: list[tuple[str, str]] = [
     # clothes & bags
     ("puffer jacket|jacket|coat|parka", "جاكيت"), ("hoodie|sweatshirt", "هودي"), ("pullover|sweater|cardigan|jumper", "بلوفر"),
     ("t-?shirt|tee|polo shirt|polo", "تيشيرت"), ("shirt|blouse", "قميص"), ("jeans|trousers|pants|joggers|sweatpants|leggings", "بنطلون"),
-    ("shorts?|bottom short", "شورت"), ("dress|abaya", "فستان / عباية"), ("skirt", "جيبة"), ("pajamas?|pyjamas?|sleepwear", "بيجامة"),
+    ("shorts|bottom short|short(?=\\s*(?:$|[-,|(/]))", "شورت"), ("dress|abaya", "فستان / عباية"), ("skirt", "جيبة"), ("pajamas?|pyjamas?|sleepwear", "بيجامة"),
     ("socks", "شرابات"), ("underwear|boxers?|briefs", "ملابس داخلية"), ("sneakers|trainers|running shoes|shoes|boots|sandals|slippers|flip flops", "جزمة / شوز"),
     ("backpacks?|daypacks?|handbags?|rucksacks?", "شنطة"), ("wallets?|purses?|card holders?", "محفظة"),
     ("luggage|suitcases?|trolley bags?|carry-on", "شنطة سفر بعجل"), ("sunglasses|eyeglasses", "نضارة"),
@@ -194,7 +197,7 @@ _NOUNS: list[tuple[str, str]] = [
 # spec words ("16GB RAM 512GB SSD" in a laptop's title) name the thing only when nothing else does
 _WEAK = {"هارد", "رامات", "بروسيسور", "كارت شاشة", "بطارية", "كابل", "زيت", "شاي", "قهوة", "باب", "كورة", "مايك", "توب / بادي",
          "جهاز ألعاب"}   # "Game Pad DualSense PlayStation 5": a controller; the console only says what it's for
-_PATTERNS = [(re.compile(rf"(?<![a-z0-9])(?:{words})(?![a-z0-9])", re.I), ar) for words, ar in _NOUNS]
+_PATTERNS = [(re.compile(rf"(?<![a-z0-9])(?:{words})(?![a-z0-9])", re.I), ar) for words, ar in [*NOUNS, *_NOUNS]]
 _WEAK_RX = {rx for rx, ar in _PATTERNS if ar.startswith("~")}     # spec words: "PoE Switch ... Desktop"
 _PATTERNS = [(rx, ar.lstrip("~")) for rx, ar in _PATTERNS]
 _CUT = re.compile(r"\s(?:for|with|compatible|fits|-|–|\||\+)\s|[,(\[+]", re.I)
@@ -204,9 +207,40 @@ _PERSON = re.compile(r"(?:kids|children|child|men|women|man|woman|ladies|baby|ba
                      r"teens?|toddlers?|infants?|unisex|home|everyone|business|office use)(?![a-z])", re.I)
 
 
+def _starts(words: str) -> set[str]:
+    """How a match of this pattern may begin: the first three letters of every run of letters in it. A match starts at
+    a word's start, so only the patterns that share a beginning with one of the title's words need trying."""
+    out = set()
+    for m in re.finditer(r"(\\[a-z.])|([a-z]+)(\??)", words):
+        if m.group(1):
+            if m.group(1) == "\\d":
+                out.add("#")
+            continue
+        run = m.group(2)[:-1] if m.group(3) else m.group(2)
+        out |= {run[:3], m.group(2)[:3]}
+    if re.search(r"(?:^|[|(: ])\d", words):
+        out.add("#")
+    return {s or "*" for s in out}
+
+
+_BY_START: dict[str, list[int]] = {}
+for _i, (_words, _) in enumerate([*NOUNS, *_NOUNS]):
+    for _s in _starts(_words):
+        _BY_START.setdefault(_s, []).append(_i)
+
+
+def _candidates(part: str) -> list[int]:
+    at = set(_BY_START.get("*", ()))
+    for w in set(re.findall(r"[a-z]+|\d", part.lower())):
+        for k in ({w[:1], w[:2], w[:3]} if w.isalpha() else {"#"}):
+            at.update(_BY_START.get(k, ()))
+    return sorted(at)
+
+
 def _head_noun(part: str, strong_only: bool = False) -> str | None:
     found = []                                       # (end, -start, weak, arabic)
-    for rx, ar in _PATTERNS:
+    for i in _candidates(part):
+        rx, ar = _PATTERNS[i]
         for m in rx.finditer(part):
             found.append((m.end(), -m.start(), ar in _WEAK or rx in _WEAK_RX, ar))
     weak_spans = [(-f[1], f[0]) for f in found if f[2]]
@@ -234,6 +268,7 @@ _BAG_NAME_ONLY = {"شنطة مدرسة / أطفال", "شنطة إيد / كتف"
 _BAG_RX = [(re.compile(rf"(?<![a-z])(?:{w})(?![a-z])", re.I), ar) for w, ar in _BAG_KINDS]
 
 
+@lru_cache(maxsize=50000)
 def arabic_name(title: str | None, category: str | None = None) -> str | None:
     """What an English-named product is, in Arabic, or None (Arabic title, a phone, or no idea)."""
     name = _arabic_name(title, category)
@@ -242,6 +277,118 @@ def arabic_name(title: str | None, category: str | None = None) -> str | None:
         first = re.split(r"\s[-–|]\s|,|\(", t, maxsplit=1)[0]
         return next((ar for rx, ar in _BAG_RX if rx.search(first if ar in _BAG_NAME_ONLY else t)), "شنطة")
     return name
+
+
+_WHICH_RX = {name: [(re.compile(rf"(?<![a-z])(?:{w})(?![a-z])", re.I) if w else None, ar) for w, ar in ways] for name, ways in WHICH.items()}
+_FITS_ONLY = re.compile(r"\b(?:uniq|skinarma|pipetto|dbramante\d*|laut|spigen|uag|coehl)\b", re.I)      # they make cases, and don't say so
+
+
+@lru_cache(maxsize=150000)
+def exact_name(title: str | None, category: str | None = None) -> str | None:
+    """arabic_name for people to read: one thing, not a pair to choose from ("مقص / كتر / دباسة")."""
+    name, t = arabic_name(title, category), title or ""
+    if category == "mobiles" or len(_ARABIC.findall(t)) >= 3:
+        return None
+    if _FITS_ONLY.search(t) and re.search(r"iphone|ipad|galaxy", t, re.I) and (name in (None, "تابلت", category) or name.startswith("إكسسوار")):
+        return "جراب تابلت" if re.search(r"ipad|galaxy tab", t, re.I) else "جراب موبايل"
+    if not name:
+        return None
+    if (name in ("رامات", "هارد", "كارت شاشة", "شاشة") and re.search(r"(?:\bcore\b|ryzen|celeron|\bi[3579]\b)", t, re.I)
+            and re.search(r"inspiron|latitude|vostro|thinkpad|ideapad|loq|legion|vivobook|zenbook|pavilion|victus|omen|modern|katana|thin|aspire|nitro|laptop|notebook", t, re.I)):
+        return "لابتوب"                               # "DELL Inspiron 3530 Intel Core i7 1TB SSD 16GB DDR4"
+    pre, base = ("إكسسوار لـ ", name[11:]) if name.startswith("إكسسوار لـ ") else ("", name)
+    for rx, ar in _WHICH_RX.get(base, ()):
+        if rx is None or rx.search(t):
+            return pre + ar
+    return name
+
+
+_FACT_RX = [(sort, re.compile(rf"(?<![a-z0-9-])(?:{w})(?![a-z0-9])", re.I), ar) for sort, w, ar in FACTS]
+_FACT_WORDS = {ar.split()[0]: rx for _, rx, ar in reversed(_FACT_RX) if " " not in ar}
+_FACT_WORDS.update({w: next(rx for _, rx, ar in _FACT_RX if ar == of) for w, of in {
+    "رجالى": "رجالي", "نسائي": "حريمي", "حريمى": "حريمي", "اطفال": "للأطفال", "بيبي": "للبيبي", "جلد": "جلد", "سودا": "أسود", "بيضا": "أبيض",
+    "ازرق": "أزرق", "احمر": "أحمر", "ستانلس": "ستانلس", "لاسلكيه": "لاسلكي"}.items()})
+
+
+def _plain(text: str) -> list[str]:
+    from .catalog import normalize_text
+    return [_bare(w).replace("ة", "ه") for w in _AR_WORD.findall(normalize_text(text))]
+
+
+@lru_cache(maxsize=1)
+def _names() -> list[tuple[tuple[str, ...], str, str]]:
+    """Every name exact_name can give: (its words, it, the pair it comes from)."""
+    out = []
+    for raw in dict.fromkeys(ar for _, ar in _PATTERNS):
+        for shown in [ar for _, ar in WHICH.get(raw, ())] or [raw]:
+            out += [(tuple(_plain(part)), shown, raw) for part in re.split(r"\s/\s", shown)]
+    return out
+
+
+def titles_called(query: str):
+    """(test, beginnings): the English titles an Arabic search means, for things the dictionary of spellings doesn't have:
+    "زعانف" -> a test that passes "SPURT Silicon Swimming Fins". The beginnings
+    are of the English words that can name it, for a first quick look. None when it names nothing we know."""
+    asked, latin = _plain(query), re.findall(r"[a-z0-9]{2,}", (query or "").lower())
+    if not asked:
+        return None
+    asked = {w for w in asked if w not in ("احسن", "افضل", "ارخص", "عايز", "عاوز", "سعر", "اسعار")}
+    facts = [(_bare(w).replace("ة", "ه"), rx) for w, rx in _FACT_WORDS.items()]
+    all_names = _names()
+    hit = [(shown, raw) for ws, shown, raw in all_names if ws and ws[0] in asked and asked <= set(ws)]
+    also = []                                         # "شبشب رجالي": and who it's for, its colour, what it's made of
+    if not hit:
+        also = [(w, rx) for w, rx in facts if w in asked]
+        asked = asked - {w for w, _ in also}
+        hit = [(shown, raw) for ws, shown, raw in all_names if asked and ws and ws[0] in asked and asked <= set(ws)]
+    if not hit:
+        return None
+    shown, raws = {h[0] for h in hit}, {h[1] for h in hit}
+    rx = [r for r, ar in _PATTERNS if ar in raws]
+    begin = set().union(*(_starts(w) for w, ar in [*NOUNS, *_NOUNS] if ar.lstrip("~") in raws)) - {"*", "#"}
+    words = asked - set(latin)
+
+    def test(title: str) -> bool:
+        if len(_ARABIC.findall(title)) >= 3:          # an Arabic title is that thing when it begins with it
+            first = _plain(title)[:5]
+            every = _plain(title)
+            return (all(any(w == f or (len(w) > 3 and f.startswith(w)) for f in first) for w in words)
+                    and all(any(w in f for f in every) for w, _ in also))
+        low = title.lower()
+        return (all(w in low for w in latin) and all(rx_.search(title) for _, rx_ in also) and any(r.search(title) for r in rx) and exact_name(title) in shown)
+    return test, sorted(b for b in begin if not any(b != c and b.startswith(c) for c in begin))
+
+
+_PIECES = re.compile(r"(?<![\w.])(\d{1,4})\s?-?\s?(?:pcs?|pieces?|piece set)(?![a-z])|(?:set|pack) of (\d{1,4})(?!\d)", re.I)
+_AMOUNT = re.compile(r"(?<![\w.])(\d{1,4}(?:\.\d{1,2})?)\s?(ml|gm|grams?|g|kg|l|liters?|litres?|watts?|w|mah|inch(?:es)?|servings|capsules|tablets|hp)(?![a-z0-9])", re.I)
+_UNIT_AR = {"ml": "مل", "gm": "جرام", "gram": "جرام", "grams": "جرام", "g": "جرام", "kg": "كيلو", "l": "لتر", "liter": "لتر", "liters": "لتر",
+            "litre": "لتر", "litres": "لتر", "watt": "وات", "watts": "وات", "w": "وات", "mah": "مللي أمبير", "inch": "بوصة", "inches": "بوصة",
+            "servings": "جرعة", "capsules": "كبسولة", "tablets": "قرص", "hp": "حصان"}
+
+
+def arabic_line(title: str | None, category: str | None = None, most: int = 3) -> str | None:
+    """What it is, then the few things the title says about it: "زعانف سباحة · سيليكون · قصير · أسود"."""
+    name = exact_name(title, category)
+    if not name or name == category:
+        return name
+    t, facts, had = title or "", [], set()
+    if m := _PIECES.search(t):
+        n = int(m.group(1) or m.group(2))
+        if 1 < n <= 1000:
+            facts.append(f"{n} قطع" if n <= 10 else f"{n} قطعة")
+    if m := _AMOUNT.search(t):
+        n, unit = m.group(1), m.group(2)
+        if not (unit.lower() == "g" and (float(n) < 10 or n in ("16", "32", "64", "128", "256", "512"))):      # "4G", "256G"
+            facts.append(f"{n} {_UNIT_AR[unit.lower()]}")
+    said = name
+    for sort, rx, ar in _FACT_RX:
+        if (sort in had and sort != "how") or ar in said or len(facts) >= most:
+            continue
+        if rx.search(t):
+            had.add(sort)
+            facts.append(ar)
+            said += " " + ar
+    return " · ".join([name, *facts[:most]])
 
 
 def _arabic_name(title: str | None, category: str | None = None) -> str | None:
@@ -280,6 +427,8 @@ _ACCESSORY_WORDS = {"جراب", "كفر", "غطاء", "اسكرينه", "اسك�
                     "بطاريه", "بطارية", "حمايه", "حماية", "واقي", "ستيكر", "ملصق", "مفرش", "منظم", "ريموت",
                     "سير", "فلتر", "خرطوم", "رف", "قاعده", "قاعدة", "مسند", "علبه", "علبة", "بديل", "غيار",
                     "وحده", "وحدة", "محول", "طاوله", "طاولة", "ترابيزه", "ترابيزة", "باسكيت"}
+_FOR_A = {"اكسسوار", "اكسسوارات", "قطعة", "قطعه", "غيار", "لوازم", "مستلزمات", "منظف", "ترابيزة", "علبة", "حامل", "فرشة", "فرشاة", "راس", "ورق",
+          "جراب", "غطا", "شاحن", "سنون", "ماسك", "مبرد", "مروحة", "كيس", "شنطة", "حماية", "استيك", "ماكينة", "صبغة", "مفرش", "واقي"}
 _TOY = re.compile(r"للأطفال|للاطفال|لعبه|لعبة|العاب|ألعاب|toy|kids", re.I)
 _SPARE = re.compile(r"بديله|بديلة|بديل ل|replacement|spare part|قطع غيار|قطعة غيار", re.I)
 _AR_WORD = re.compile(r"[\u0621-\u064A]+")
@@ -328,8 +477,9 @@ def is_main_item(title: str, query: str) -> bool | None:
         return False                                  # "شاشة LCD بديلة لأجهزة Huawei" is a spare part
     words = [_bare(w) for w in _AR_WORD.findall(title or "")]
     if len(words) < 2:                                # an English title: what it is, in Arabic
-        name = arabic_name(title)
-        return bool(name) and q[0] in {_bare(w) for w in _AR_WORD.findall(name)}
+        name = arabic_name(title) or ""
+        return any(q[0] in ws and not any(w in _FOR_A for w in ws[:ws.index(q[0])])
+                   for ws in ([_bare(w) for w in _AR_WORD.findall(part)] for part in re.split(r"\s/\s|\(", name)))
     head = words[:3]                                  # the kind of thing comes first in an Arabic title
     if q[0] not in head:
         return False
@@ -342,7 +492,7 @@ _APPLIANCES = {"ثلاجه", "مكنسه", "مكواه", "خلاط", "غساله
 _FOR_KIDS = re.compile(r"للأطفال|للاطفال|لعبه|لعبة|(?<![a-z])(?:toys?|kids)(?![a-z])", re.I)
 _AR_FOR = re.compile(r"(?<![\u0621-\u064a])(?:مع|يناسب|متوافق|متوافقه|لاجهزه|من اجل|مناسب)(?![\u0621-\u064a])")
 # a word after the English name that makes it another thing: "keyboard cleaning kit", "laptop housing"
-_PART_AFTER = re.compile(r"(?<![a-z])(?:kits?|cases?|covers?|housing|batter(?:y|ies)|chargers?|stands?|bags?|backpacks?|sleeves?|"
+_PART_AFTER = re.compile(r"(?<![a-z])(?:kits?|sockets?|hard ?shells?|shells?|cases?|covers?|housing|batter(?:y|ies)|chargers?|stands?|bags?|backpacks?|sleeves?|"
                          r"cables?|straps?|bands?|cleaners?|cleaning|skins?|stickers?|parts?|hinges?|heads?|trolley|boards?|bowls?|"
                          r"faucets?|toys?|holders?|brackets?|filters?|printheads?|adapters?|docks?|docking|tables?|cups?|pads?|"
                          r"organi[sz]ers?|racks?|shelf|shelves|feet|mats?|diffusers?|atomi[sz]ers?|safe|flat|memory|ram|games?|"
@@ -352,12 +502,16 @@ _PART_AFTER = re.compile(r"(?<![a-z])(?:kits?|cases?|covers?|housing|batter(?:y|
 def is_kind(title: str, kind, query: str) -> bool:
     """Is this product the kind of thing asked for (a group from spellings.py), or something FOR it?"""
     from .catalog import _group_in, _has, normalize_text
-    from .spellings import GROUPS, _PHRASE, _WHERE
+    from .spellings import GROUPS, _PHRASE, _WHERE, is_console, something_else
     if _FOR_KIDS.search(title or "") and kind & _APPLIANCES and not _FOR_KIDS.search(query):
         return False                                  # a toy vacuum is not a vacuum
     if _SPARE.search(title or "") and not _SPARE.search(query):
         return False
     t = normalize_text(title)
+    if something_else(t, kind, normalize_text(query)):
+        return False
+    if is_console(kind):                              # its title said so ("بلايستيشن 5 سليم" is also a "بلايستيشن")
+        return True
 
     def place(text: str) -> int | None:               # where this kind is first named
         at = [min(text.find(p) for p in a.split("&")) for a in kind if _has(text, a, True)]
@@ -369,14 +523,20 @@ def is_kind(title: str, kind, query: str) -> bool:
     if len(_AR_WORD.findall(t)) < 2:                  # an English title: its first part names it, last word first
         head = _CUT.split(t, maxsplit=1)[0]
         named = [m for m in _PHRASE.finditer(head) if m.group(1) in kind]
+        name = arabic_name(title) or ""
+        own = any(normalize_text(x).strip().startswith(a.split("&")[0]) for x in re.split(r"\s/\s|\(", name) for a in kind)
+        if named and name and not own and (name.startswith(("قطعة غيار", "إكسسوار ")) or name.split()[0] in _FOR_A):
+            return False                              # "Laptop Socket DC Power Dell", "Laptop Business Waterproof Bag"
         if named:
-            after = " ".join(head[named[-1].end():].split()[:3])
+            after = " ".join(re.split(r"\bwith\b", head[named[-1].end():])[0].split()[:3])
             if not _PART_AFTER.search(after) and not any(a < 2 for a, _ in others(after) if not after.startswith("oven")):
                 return True
             return False
         name = arabic_name(title)
         if name:
-            return not name.startswith("إكسسوار") and _group_in(normalize_text(name), kind)
+            # the name begins with it: "قطعة غيار لابتوب" isn't a laptop, "طقم حلل" is pots
+            parts = [re.sub(r"^(?:طقم|جهاز) ", "", normalize_text(x).strip()) for x in re.split(r"\s/\s|\(", name)]
+            return any(_group_in(x, kind) and any(x.startswith(a.split("&")[0]) for a in kind) for x in parts)
         return _group_in(head, kind) and not _PART_AFTER.search(head)
     # an Arabic one: the first thing it names is what it is ("مبرد مياه مع ثلاجة" is a cooler with a fridge)
     head = _AR_FOR.split(t, maxsplit=1)[0]
@@ -385,6 +545,8 @@ def is_kind(title: str, kind, query: str) -> bool:
     mine = place(head)
     if mine is None:
         return False
+    if head[max(0, mine - 2):mine] == "لل" and head[:max(0, mine - 2)].strip():
+        return False                                  # "ضوء للدراجة": for one, not one
     for start, end in others(head):
         if start == mine:                             # "غساله اطباق" begins with "غساله": a dishwasher all the same
             return False
@@ -395,11 +557,21 @@ def is_kind(title: str, kind, query: str) -> bool:
     return not any(_bare(w) in _ACCESSORY_BARE and w not in kind for w in _AR_WORD.findall(head[:mine]))
 
 
+@lru_cache(maxsize=150000)
+def kinds_of(title: str, name: str | None = None) -> list[int]:
+    """The rows of the dictionary of spellings this product is (not is for)."""
+    from .catalog import normalize_text
+    from .spellings import GROUPS, _PHRASE, _WHERE, kind_of
+    text = normalize_text(title) + " | " + normalize_text(name or "")
+    rows = {_WHERE[m.group(1)] for m in _PHRASE.finditer(text)}
+    return sorted(i for i in rows if GROUPS[i][2] and is_kind(title, kind_of(i), ""))
+
+
 def asks_for_the_kind(query: str, kind) -> bool:
     """Does the search want the thing itself? "دراع بلايستيشن 5" and "ps5 controller" want what is for it: a word
     we don't know before the name in Arabic, or after it in English."""
     from .catalog import normalize_text
-    from .spellings import _PHRASE
+    from .spellings import _PHRASE, sizes
     q = normalize_text(query)
     at = [m for m in _PHRASE.finditer(q) if m.group(1) in kind]
     if not at:
@@ -407,7 +579,7 @@ def asks_for_the_kind(query: str, kind) -> bool:
     rest = q[at[-1].end():] if kind.asked.isascii() else q[:at[0].start()]
     if kind.asked.isascii() and _PART_AFTER.search(rest):
         return False
-    known = _PHRASE.sub(" ", rest)
+    known = _PHRASE.sub(" ", sizes(rest)[1])          # "55 بوصة شاشة" asks for the screen
     return not any(len(w) > 2 and w not in _FREE_WORDS for w in re.findall(r"(?<![0-9a-z])[a-z]+(?![0-9a-z])|[\u0621-\u064a]+", known))
 
 

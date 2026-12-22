@@ -217,8 +217,8 @@ class PriceBot:
                          job_kwargs={"max_instances": 1, "coalesce": True})
         jq.run_once(self.warm_top, 90, name="warm_top")          # /top ready from memory soon after a start
         jq.run_daily(self.morning_digest, dtime(8, 0, tzinfo=ZoneInfo("Africa/Cairo")), name="morning")
-        jq.run_daily(self.daily_digest, dtime(20, 0, tzinfo=ZoneInfo("Africa/Cairo")), name="daily")
-        jq.run_daily(self.weekly_report, dtime(20, 5, tzinfo=ZoneInfo("Africa/Cairo")), days=(5,), name="weekly")
+        jq.run_daily(self._unless_server(self.daily_digest), dtime(20, 0, tzinfo=ZoneInfo("Africa/Cairo")), name="daily")
+        jq.run_daily(self._unless_server(self.weekly_report), dtime(20, 5, tzinfo=ZoneInfo("Africa/Cairo")), days=(5,), name="weekly")
         jq.run_repeating(self.crawl_job, self.cfg.crawl_minutes * 60, first=15,
                          name="crawl", job_kwargs={"max_instances": 1, "coalesce": True})
         jq.run_repeating(lambda c: self.scanner.scan_watches(), self.cfg.watch_minutes * 60, first=60,
@@ -495,6 +495,15 @@ class PriceBot:
                                    f"{html.escape(str(err)[:200])}</code>\nالتفاصيل في bot.log"])
 
     # ---------- jobs ----------
+    @staticmethod
+    def _unless_server(job):
+        """The evening summary comes from one copy only: the always-on server when there is one."""
+        async def run(c) -> None:
+            from . import handoff
+            if not handoff.SERVER_ON:
+                await job(c)
+        return run
+
     async def heartbeat(self, c) -> None:
         """Tell the GitHub Actions copy we are on, so it stays quiet (needs GH_TOKEN + GH_REPO)."""
         import os
@@ -503,15 +512,27 @@ class PriceBot:
         token, repo = os.getenv("GH_TOKEN", ""), os.getenv("GH_REPO", "")
         if not (token and repo):
             return
+        headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+        api = f"https://api.github.com/repos/{repo}/actions/variables"
+        names = ["LAPTOP_SEEN"]
         try:
-            r = await self.http.patch(
-                f"https://api.github.com/repos/{repo}/actions/variables/LAPTOP_SEEN",
-                headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
-                json={"name": "LAPTOP_SEEN", "value": str(int(time.time()))}, timeout=30)
-            if r.status_code == 404:   # variable not created yet
-                await self.http.post(f"https://api.github.com/repos/{repo}/actions/variables",
-                                     headers={"Authorization": f"Bearer {token}"},
-                                     json={"name": "LAPTOP_SEEN", "value": str(int(time.time()))}, timeout=30)
+            if os.getenv("RUNNER") == "server":
+                # the laptop reads every store, so while it is on it sends the alerts (never both: people would get
+                # each one twice). While it is off the server writes its heartbeat too: the cloud runs stay quiet
+                r = await self.http.get(f"{api}/LAPTOP_SEEN", headers=headers, timeout=30)
+                seen = float(r.json().get("value") or 0) if r.status_code == 200 else 0.0
+                laptop = seen != self.__dict__.get("_wrote_seen") and time.time() - seen < 15 * 60
+                self.scanner.quiet = laptop
+                names = ["SERVER_SEEN"] if laptop else ["SERVER_SEEN", "LAPTOP_SEEN"]
+            for name in names:
+                body = {"name": name, "value": str(int(time.time()))}
+                r = await self.http.patch(f"{api}/{name}", headers=headers, json=body, timeout=30)
+                if r.status_code == 404:   # variable not created yet
+                    r = await self.http.post(api, headers=headers, json=body, timeout=30)
+                if name == "LAPTOP_SEEN":
+                    self._wrote_seen = float(body["value"])
+                if r.status_code >= 400:
+                    log.warning("heartbeat: GitHub said %s for %s", r.status_code, name)
         except Exception as e:
             log.info("heartbeat failed: %s", e)
 
@@ -527,7 +548,7 @@ class PriceBot:
             sync.apply(self.db, await asyncio.to_thread(sync.fetch, merged_at))
             if sync.push_due(self.db):
                 snap, at = await asyncio.to_thread(sync.snapshot, self.db)   # never on the main thread
-                if await asyncio.to_thread(sync.upload, snap, at, "laptop"):
+                if await asyncio.to_thread(sync.upload, snap, at, os.getenv("RUNNER", "laptop")):
                     sync.mark_pushed(self.db, at)
         except Exception:
             log.exception("sync failed")
@@ -1065,6 +1086,8 @@ class PriceBot:
         if os.getenv("RUNNER") == "cloud":
             lines.append("☁️ شغال دلوقتي من: <b>السحابة (GitHub)</b> لأن اللابتوب مقفول: جوميا وبي تك ودريم 2000 "
                          "كاملين، ونون وأمازون جزئياً، والرد على الرسايل كل ربع ساعة.")
+        elif os.getenv("RUNNER") == "server":
+            lines.append("🖥️ شغال دلوقتي من: <b>السيرفر</b>: الرد فوري 24 ساعة، واللابتوب بيكمّل المتاجر اللي بترفض السيرفرات.")
         else:
             lines.append("💻 شغال دلوقتي من: <b>اللابتوب</b>: كل المتاجر كاملة والرد فوري.")
         await u.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
@@ -1224,7 +1247,7 @@ class PriceBot:
             await u.message.reply_text("اكتب اسم الحاجة اللي عايز تعرف سعرها، زي: <code>ثلاجة توشيبا</code>",
                                        parse_mode=ParseMode.HTML)
             return
-        from .query import names_something, parse_budget, parse_monthly, small_talk, strip_question
+        from .query import bare_budget, names_something, parse_budget, parse_monthly, small_talk, strip_question
         talk = small_talk(query)
         if talk == "help":
             await u.message.reply_text(HELP, parse_mode=ParseMode.HTML,
@@ -1246,6 +1269,9 @@ class PriceBot:
             query = re.sub(r"(?:^|\s)(?:بال)?(?:تقسيط|قسط|اقساط|أقساط)(?=\s|$)|installments?", " ", query, flags=re.I).strip()
             query = re.sub(r"\s*(?:بدون|من غير)\s+(?:فوايد|فوائد)\s*", " ", query).strip() or query
         budget = parse_budget(query)
+        if not budget.any and bare_budget(query) and not self.db.search(query):     # "ثلاجة 20000"
+            query = bare_budget(query)
+            budget = parse_budget(query)
         if budget.any and budget.words:
             section, models = self.db.budget_search(budget.words, budget.low, budget.high, user["stores"].split(","))
             fixed_words = None if models or section else self.db.corrected(budget.words)
@@ -1666,6 +1692,12 @@ class PriceBot:
                 if time.time() >= next_check:
                     if outage:              # back after a long outage: claim the bot before polling
                         await handoff.heartbeat()
+                    if await handoff.server_is_on():
+                        if answering or not waiting_logged:
+                            log.info("handoff: the server answers Telegram, the laptop only crawls and alerts")
+                        answering, waiting_logged = False, True
+                        await asyncio.sleep(60)
+                        continue
                     if await handoff.cloud_is_answering():
                         answering = False
                         if not waiting_logged:
@@ -1674,7 +1706,7 @@ class PriceBot:
                         await asyncio.sleep(20)
                         continue
                     if waiting_logged:
-                        log.info("handoff: cloud run finished, the laptop answers Telegram again")
+                        log.info("handoff: nobody else is answering, the laptop answers Telegram again")
                         waiting_logged = False
                     next_check = time.time() + 60
                 try:

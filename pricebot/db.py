@@ -183,6 +183,9 @@ class LockedConnection:
             self._lock.release()
 
 
+_AR3 = re.compile(r"[\u0621-\u064a]")
+
+
 class DB:
     def reader(self):
         """A connection of its own for one long read in a worker thread (the whole catalogue for the web export), so it
@@ -441,6 +444,7 @@ class DB:
         from .spellings import split_glued
         # "موبايل سامسونج": a phone, whether or not its title says "موبايل"
         maker, phones_only = None, False
+        query = split_glued(normalize_text(query))
         rest = " ".join(self._PHONE_FILLER.sub(" ", normalize_text(query)).split())
         if rest and rest != " ".join(normalize_text(query).split()) and not self._NOT_THE_PHONE.search(rest) \
                 and re.search(r"[^\W\d_]{2}", rest):
@@ -480,17 +484,48 @@ class DB:
                 return key.split("|")[0] if key else r["brand"]
             rows = [r for r in rows if r["category"] == "mobiles" and maker in (made_by(r), None)] or rows
         out = same_model_only(rows, split_glued(normalize_text(query)))
+        if not by_model and not phones_only and not any(getattr(g, "thing", False) for g in terms):
+            from .arname import titles_called          # "زعانف" also means the "Swimming Fins" of an English title
+            if found := titles_called(query):
+                called, begin = found
+                have = {r["key"] for r in out}
+                look = re.compile(r"(?<![a-z])(?:" + "|".join(begin) + ")") if begin else None
+                con = self.reader()                          # 100,000 names to look through: the bot doesn't wait for it
+                try:
+                    names = con.execute("SELECT rowid, norm FROM products INDEXED BY idx_products_seen_norm WHERE last_seen>=?",
+                                        (int(time.time()) - max_age,)).fetchall() if look else []
+                    near = [r[0] for r in names if look.search(r[1]) and len(_AR3.findall(r[1])) < 3]
+                    ids = []
+                    for i in range(0, len(near), 500):
+                        chunk = near[i:i + 500]
+                        ids += [r[0] for r in con.execute(f"SELECT rowid, title FROM products WHERE category IS NOT 'mobiles' AND rowid IN "
+                                                          f"({','.join('?' * len(chunk))})", chunk).fetchall() if called(r[1])]
+                        if len(ids) >= 400:
+                            break
+                finally:
+                    if con is not self.con:
+                        con.close()
+                if ids:
+                    out += [r for r in self.con.execute(f"SELECT * FROM products WHERE rowid IN ({','.join('?' * len(ids))})", ids)
+                            if r["key"] not in have]
+                main = [r for r in out if called(r["title"])]        # the thing itself, not a title that only mentions it
+                out = main if len(main) >= 3 else out
         if not by_model and not any(r["category"] == "mobiles" for r in out) and self._named_phone(query):
             # no store has that exact model: its nearest ones ("nova 15" -> the Nova 15 Max), not a cover for it
             out = [r for r in rows if r["category"] == "mobiles"] or out
         kinds = [g for g in terms if getattr(g, "thing", False)]
+        if len(kinds) > 1 and (add_on := [g for g in kinds if is_part(g.asked)]):     # "ووتش كفرات": covers, either way round
+            kinds = add_on[:1]
         # unless parts are what was asked for, a fridge shelf is not "the cheapest fridge"
         if not is_part(query) and not any(is_part(a) for g in kinds for a in g):      # "charger" is "شاحن"
             whole = [r for r in out if not is_part(r["title"], r["norm"])]
             out = whole or out
         # "كيبورد": keyboards, not a cleaning kit "for laptop - headphones - keyboard" (when there are keyboards)
         from .arname import asks_for_the_kind, is_kind
+        sure = False                                   # every row was checked to be the thing itself
         if kinds and not by_model:
+            if not phones_only:                        # a phone with a "camera" or a gift charger is still a phone
+                out = [r for r in out if r["category"] != "mobiles"] or out
             # what was asked for comes first in Arabic ("شنطة لابتوب") and last in English ("laptop bag")
             kind = kinds[-1] if kinds[-1].asked.isascii() else kinds[0]
             if "تلفزيون" in kind and len(kinds) == 1:     # "شاشة": TVs, when there are any (not a phone's spare screen)
@@ -498,12 +533,12 @@ class DB:
                 out = tvs if len(tvs) >= 3 else out
             main = [r for r in out if is_kind(r["title"], kind, query)] if asks_for_the_kind(query, kind) else []
             if len(main) >= 3 or len(main) * 2 >= len(out) > 0:
-                out = main
+                out, sure = main, True
         out.sort(key=lambda r: (r["last_price"], r["key"]))     # ties in a fixed order
         if len(out) >= 6:   # and nothing at a sixth of the typical price is the same kind of product
             mid = out[len(out) // 2]["last_price"]
             exact = " ".join(normalize_text(query).split())       # its own full name was typed: never "too cheap"
-            out = [r for r in out if r["last_price"] >= mid * 0.15 or r["norm"].startswith(exact)]
+            out = [r for r in out if r["last_price"] >= mid * (0.04 if sure else 0.15) or r["norm"].startswith(exact)]
         return out[:limit]
 
     _NOT_THE_PHONE = re.compile(r"جراب|كفر|اسكرين|سكرين|حمايه|واقي|شاحن|كابل|سماع|ساعه|شاشه|بطاريه|غطاء|حامل|"
@@ -625,6 +660,10 @@ class DB:
         self._base_median = {}                   # fresh for every search
         rest = rest_text.split()
         terms = query_terms(rest_text)
+        # a kind of product was named: what a plain search for it finds, within the money. (The section alone gave
+        # oven mats and hobs for "ميكروويف تحت 5000".)
+        named = section != "mobiles" and any(getattr(g, "thing", False) for g in query_terms(words))
+        found = self.search(words, max_age, limit=100000) if named else []
         sql = "SELECT * FROM products WHERE last_seen>=?"
         args: list = [int(time.time()) - max_age]
         if low is not None:
@@ -641,28 +680,40 @@ class DB:
         if stores:
             sql += f" AND store IN ({','.join('?' for _ in stores)})"
             args += stores
-        rows = [r for r in self.con.execute(sql, args) if not terms or matches(r["title"], terms)]
+        if found:
+            rows = [r for r in found if (low is None or r["last_price"] >= low) and (high is None or r["last_price"] <= high)
+                    and (not stores or r["store"] in stores)]
+            terms = []
+        else:
+            rows = [r for r in self.con.execute(sql, args) if not terms or matches(r["title"], terms)]
         if terms:
             rows = same_model_only(rows, rest_text)
-        wanted = self._brand_in(rest_text)
+        wanted = self._brand_in(re.sub(r"\d\s*hp\b", " ", rest_text, flags=re.I))      # "2.25 hp" isn't the maker HP
         if wanted:          # "سامسونج": a Tecno in "Galaxy Black" or an Adidas "Galaxy" shoe is not Samsung
-            from .catalog import normalize_brand
-            rows = [r for r in rows if normalize_brand(r["brand"], r["title"]) in (wanted, None, "")]
+            from .catalog import BRANDS, normalize_brand, normalize_text
+            # a store's own brand field can be wrong (Raya: "tecno" on a Hisense washer) or the maker's other name
+            # (Soundcore for Anker): the name in the title is enough
+            names = [f" {normalize_text(n)} " for n in BRANDS.get(wanted, [])]
+            rows = [r for r in rows if normalize_brand(r["brand"], r["title"]) in (wanted, None, "")
+                    or any(n in " " + " ".join(normalize_text(r["title"]).split()) + " " for n in names)]
         from .query import main_item_pattern
-        main_rx = main_item_pattern(words)
+        main_rx = None if found else main_item_pattern(words)
         if main_rx:                                # "لابتوب": laptops, not the drives and mice of that section
             rows = [r for r in rows if re.search(main_rx, r["title"], re.I)]
-        if not is_part(" ".join(rest)):            # a fridge budget is for fridges, not fridge shelves
+        if not found and not is_part(" ".join(rest)):            # a fridge budget is for fridges, not fridge shelves
             rows = [r for r in rows if not is_part(r["title"])]
-        if section and section != "mobiles":       # the store filed a TV under laptops: the title says otherwise
+        if section and section != "mobiles" and not found:       # the store filed a TV under laptops: the title says otherwise
             from .query import names_other_section
             rows = [r for r in rows if not names_other_section(r["title"], section)]
         if section != "mobiles":
             rows = self._of_the_kind(rows, words)
-        if section and len(rows) >= 8:             # food bags in the fridge section
+        if section and not found and len(rows) >= 8:             # food bags in the fridge section
             prices = sorted(r["last_price"] for r in rows)
             floor = prices[len(prices) // 2] * 0.08
             rows = [r for r in rows if r["last_price"] >= floor]
+        if not rows and not named and words.strip():     # the plain search knows more ways to write it ("شاومي redmi 6.77 inch")
+            rows = [r for r in self.search(words, max_age, limit=100000) if (low is None or r["last_price"] >= low)
+                    and (high is None or r["last_price"] <= high) and (not stores or r["store"] in stores)]
         scored = {}
         if score:            # e.g. the monthly payment: rows without one drop out, the lowest one stands for the model
             scored = {r["key"]: score(r) for r in rows}

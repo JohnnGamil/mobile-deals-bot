@@ -2944,3 +2944,128 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
             print("ok", name)
+
+
+def test_the_arabic_line_says_exactly_what_a_thing_is():
+    from pricebot.arname import arabic_line, exact_name
+    from pricebot.arnouns import WHICH
+    cases = {
+        "Dolphin Silicone Swim Training Short Fins - Blue": "زعانف سباحة", "QSHOP Soft Silicone Diving Fins High Elasticity": "زعانف سباحة",
+        "Defacto Baby Boy Cotton Shorts": "شورت", "Stainless Steel Kitchen Scissors": "مقص", "Generic Fast Popcorn Machine With Hot Air": "ماكينة فشار",
+        "Deli Hidden Office Stapler": "دباسة", "DELL Inspiron 3530 Intel Core i7-1355U 1TB SSD 16GB DDR4": "لابتوب",
+        "UNIQ HYBRID IPHONE 18 PRO MAGCLICK CHARGING LINO - RED": "جراب موبايل", "Laptop Socket Dc Power Samsung Without Flat": "قطعة غيار لابتوب",
+        "Illy Intenso Capsules 100% Arabica": "كبسولات قهوة", "TP-Link AC750 RE200 Dual Band Wi-Fi Range Booster": "مقوي شبكة",
+    }
+    for title, want in cases.items():
+        assert exact_name(title) == want, (title, exact_name(title))
+    assert arabic_line("Dolphin Silicone Swim Training Short Fins - Blue") == "زعانف سباحة · سيليكون · قصير · للتمرين"
+    assert "جرام" not in arabic_line("sandisk Ultra Flair 256GB USB 3.0 Flash Drive, SDCZ73-256G-I35")
+    assert "رجالي وحريمي" in arabic_line("Kieslect Smart Watch for Men and Women")
+    assert exact_name("ثلاجة فريش 14 قدم") is None and exact_name("Samsung Galaxy A57", "mobiles") is None
+    assert all(ways[-1][0] == "" for ways in WHICH.values())          # every pair ends in a name for the rest
+
+
+def test_an_arabic_search_finds_english_titles_of_things_outside_the_dictionary():
+    db = DB(":memory:")
+    now = int(time.time())
+    for i, (t, cat, p) in enumerate([
+            ("SPURT Silicon Swimming Fins, Size 39-40 Purple", "رياضة وألعاب أطفال", 900), ("QSHOP Soft Silicone Diving Fins", None, 558),
+            ("زعانف غوص وسباحة سيليكون", None, 440), ("رفادات حذاء نيوبرين سوداء للجزء الأمامي من القدم مع زعانف", None, 57),
+            ("Laptop Socket DC Power Dell Without Flat", "لابتوب وكمبيوتر", 175), ("لابتوب ديل انسبايرون 15", "لابتوب وكمبيوتر", 20000),
+            ("Dell Vostro 3520 Laptop", "لابتوب وكمبيوتر", 21000), ("لابتوب لينوفو IdeaPad", "لابتوب وكمبيوتر", 19000)]):
+        db.record(Product(store="amazon", sku=str(i), title=t, price=p, url=f"https://x/{i}", category=cat), now=now)
+    found = {r["last_price"] for r in db.search("زعانف")}
+    assert found == {900, 558, 440}, found
+    assert {r["last_price"] for r in db.search("زعانف سباحة")} >= {900, 558}
+    assert {r["last_price"] for r in db.search("لابتوب")} == {20000, 21000, 19000}
+
+
+def test_budget_ranges_and_iphone_cases():
+    from pricebot.query import asks_for_an_add_on, parse_budget
+    b = parse_budget("10-20 الف موبايل")
+    assert (b.words, b.low, b.high) == ("موبايل", 10000, 20000)
+    b = parse_budget("ميزانية 5000 خلاط")
+    assert (b.words, b.low, b.high) == ("خلاط", None, 5000)
+    assert asks_for_an_add_on("ايفون pro جرابات") and asks_for_an_add_on("كفرات ايفون") and not asks_for_an_add_on("ايفون بشاحن")
+    from pricebot.catalog import matches, query_terms
+    assert matches("ام اس اي Prestige 13.3 inch", query_terms("ام اس اي 13.3 inch"))
+
+
+def test_the_laptop_leaves_telegram_to_an_always_on_server():
+    import asyncio
+    from pricebot import handoff
+    from pricebot.bot import PriceBot
+    real, sent = handoff._gh, []
+
+    async def job(c):
+        sent.append(c)
+
+    async def case(answer):
+        async def gh(*a, **k):
+            if isinstance(answer, Exception):
+                raise answer
+            return {"value": str(answer)}
+        handoff._gh = gh
+        on = await handoff.server_is_on()
+        await PriceBot._unless_server(job)(on)
+        return on
+    try:
+        assert asyncio.run(case(int(time.time()) - 60)) is True and sent == []
+        assert asyncio.run(case(RuntimeError("gh timed out"))) is True       # GitHub down: the server was just on
+        assert asyncio.run(case(int(time.time()) - 3600)) is False and sent == [False]
+        assert asyncio.run(case(RuntimeError("gh: Not Found (HTTP 404)"))) is False
+    finally:
+        handoff._gh, handoff.SERVER_ON, handoff._server_seen = real, False, 0.0
+
+
+def test_the_server_leaves_alerts_to_the_laptop_while_it_is_on():
+    import asyncio
+    from types import SimpleNamespace as NS
+    from pricebot import handoff
+    from pricebot.bot import PriceBot
+    values, wrote = {"LAPTOP_SEEN": str(int(time.time()) - 60)}, []
+
+    class Http:
+        async def get(self, url, **k):
+            return NS(status_code=200, json=lambda: {"value": values["LAPTOP_SEEN"]})
+
+        async def patch(self, url, json, **k):
+            values[json["name"]] = json["value"]
+            wrote.append(json["name"])
+            return NS(status_code=204)
+
+    async def nothing():
+        return None
+    keep, handoff.keep_cloud_chain = handoff.keep_cloud_chain, nothing
+    old = {k: os.environ.get(k) for k in ("RUNNER", "GH_TOKEN", "GH_REPO")}
+    os.environ.update(RUNNER="server", GH_TOKEN="x", GH_REPO="a/b")
+    bot = NS(http=Http(), scanner=NS(quiet=False))
+    try:
+        asyncio.run(PriceBot.heartbeat(bot, None))
+        assert bot.scanner.quiet and wrote == ["SERVER_SEEN"]
+        values["LAPTOP_SEEN"] = str(int(time.time()) - 3600)              # the laptop went off
+        asyncio.run(PriceBot.heartbeat(bot, None))
+        asyncio.run(PriceBot.heartbeat(bot, None))                        # its own heartbeat isn't the laptop's
+        assert not bot.scanner.quiet and wrote[1:] == ["SERVER_SEEN", "LAPTOP_SEEN"] * 2
+    finally:
+        handoff.keep_cloud_chain = keep
+        for k, v in old.items():
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+
+def test_a_wrong_brand_from_the_store_does_not_hide_a_product_in_a_budget_search():
+    db = DB(":memory:")
+    db.record(Product(store="raya", sku="1", title="غسالة ملابس هايسنس فول اوتوماتيك بتكنولوجيا الانفرتر، تحميل امامي، 10 كجم",
+                      price=22299, url="https://x/1", brand="tecno", category="غسالات"))
+    db.record(Product(store="raya", sku="2", title="غسالة ملابس زانوسي فول اوتوماتيك 7 كجم", price=18000, url="https://x/2",
+                      brand="zanussi", category="غسالات"))
+    assert [r["row"]["last_price"] for r in db.budget_search("غساله هايسنس انفرتر", None, 25000)[1]] == [22299]
+
+
+def test_a_round_price_after_a_name_is_a_budget():
+    from pricebot.query import bare_budget, parse_budget
+    for text, words, high in [("ثلاجة 20000", "ثلاجة", 20000), ("A57 ١٥٠٠٠", "A57", 15000), ("غسالة 8 كيلو 15000 جنيه", "غسالة 8 كيلو", 15000)]:
+        b = parse_budget(bare_budget(text))
+        assert (b.words, b.high) == (words, high), (text, b)
+    for text in ["ثلاجة 512", "S26 512", "RTX 4070", "15000", "ايفون 17", "بنطلون 501"]:
+        assert bare_budget(text) is None, text

@@ -10,17 +10,21 @@ import re
 from dataclasses import dataclass
 
 _DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫٬", "0123456789.,")
-_NUM = r"(\d+(?:[.,]\d+)*)\s*(ألف|الف|آلاف|الاف|k|K|ك)?(?:\s*(?:ج\.م|جنيه|جنية|ج|egp|le|pounds?))?"
+# a whole number of its own (not the "7-13620" of "i7-13620h") and not a size ("max 8 كيلو", "لحد 55 بوصة")
+_AMOUNT = (r"(\d+(?:[.,]\d+)*)(?![\d.,]*\d)\s*(ألف|الف|آلاف|الاف|k|K|ك)?(?:\s*(?:ج\.م|جنيه|جنية|ج|egp|le|pounds?))?(?!\w)"
+        r"(?!\s*(?:كيلو|كجم|كج|kg|لتر|liters?|litres?|بوص[ةه]|انش|inch|\"|حصان|hp|جيجا|gb|tb|تيرا|وات|واط|watt|قدم|mah|مللي|هرتز|hz|شعل[ةه]|"
+        r"فرد|قطع|شهر|سنين|سم|cm|mm)(?!\w))")
+_NUM = r"(?<![\w.\-])" + _AMOUNT
 _TO = r"\s*(?:لـ|ل|الى|إلى|الي|لحد|to|-|–|و|and)\s*"
 
-_RANGE = re.compile(r"(?:من|بين|between|from)?\s*" + _NUM + _TO + _NUM, re.I)
-_UNDER = re.compile(r"(?:تحت|اقل من|أقل من|اقل|أقل|لحد|لغاية|لغايه|بحد اقصى|بحد أقصى|مش اكتر من|مش أكتر من|"
+_RANGE = re.compile(r"(?:من|بين|between|from)?\s*" + _NUM + _TO + _AMOUNT, re.I)
+_UNDER = re.compile(r"(?:تحت|اقل من|أقل من|اقل|أقل|لحد|لغاية|لغايه|بميزانية|بميزانيه|ميزانيتي|ميزانية|ميزانيه|budget(?: of)?|معايا|بحد اقصى|بحد أقصى|مش اكتر من|مش أكتر من|"
                     r"ما يزيدش عن|under|below|less than|max|up to|<)\s*" + _NUM, re.I)
 _OVER = re.compile(r"(?:فوق|اكتر من|أكتر من|اكثر من|أكثر من|over|above|more than|min|>)\s*" + _NUM, re.I)
 _ABOUT = re.compile(r"(?:في حدود|فى حدود|حوالي|حوالى|تقريبا|تقريباً|around|about|~)\s*" + _NUM, re.I)
 _PLAIN = re.compile(r"(?<![\w.])" + r"(\d+(?:[.,]\d+)*)\s*(ألف|الف|آلاف|الاف|k|K)(?![\w])|"
                     r"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+)\s*(?:ج\.م|جنيه|جنية|egp)(?![\w])", re.I)
-_FILLER = re.compile(r"(?:^|\s)(?:عايز|عاوز|محتاج|ابغى|نفسي في|هات|ورّيني|وريني|اقترح|اقترحلي|رشحلي|رشح|افضل|أفضل|"
+_FILLER = re.compile(r"(?:^|\s)(?:عايز|عاوز|محتاج|ابغى|نفسي في|هات|ورّيني|وريني|اقترح|اقترحلي|رشحلي|رشح|افضل|أفضل|ارخص|أرخص|cheapest|"
                      r"احسن|أحسن|ب|بـ|في|سعر|بسعر|ميزانية|ميزانيتي|ميزانيه|budget|best|for)(?=\s|$)")
 
 
@@ -97,7 +101,7 @@ SECTION_WORDS = {
 }
 
 
-_IPHONE = re.compile(r"(?:^|\s)(ايفون|آيفون|أيفون|iphone)(?=\s|$)", re.I)
+_IPHONE = re.compile(r"(?:^|\s)(ايفون|آيفون|أيفون|[اآأ]ي فون|iphone)(?=\s|$)", re.I)
 
 
 def names_other_section(title: str, section: str) -> bool:
@@ -148,8 +152,25 @@ def known_words(words: str) -> str:
 _KNOWN = None
 
 
+_FOR_A_PHONE = re.compile(r"(?<!\w)(?:ال)?(?:جراب|جرابات|كفر|كفرات|اسكرين[ةه]?|سكرين[ةه]?|واقي|حماي[ةه]|لاصق[ةه]?|شاحن|شواحن|كابل|وصل[ةه]|سماع[ةه]|سماعات|"
+                          r"ساع[ةه]|حامل|ستاند|باور بانك|باوربانك|بطاري[ةه]|غطاء)(?!\w)")
+_FOR_A_PHONE_EN = re.compile(r"(?<![a-z])(?:cases?|covers?|chargers?|cables?|screen protectors?|holders?|stands?|earphones?|headphones?|watch|buds|"
+                             r"earbuds|power ?banks?)(?![a-z])", re.I)
+
+
+def asks_for_an_add_on(words: str) -> bool:
+    """"كفرات ايفون", "iphone case": something for a phone. ("ايفون بشاحن" is the phone.)"""
+    phone = re.search(r"ايفون|آيفون|أيفون|[اآأ]ي فون|iphone|موبايل|تليفون|تلفون|هاتف|phone|mobile", words or "", re.I)
+    if not phone:
+        return False
+    return bool(_FOR_A_PHONE.search(words, 0, phone.start()) or _FOR_A_PHONE_EN.search(words)
+                or re.search(r"(?<!\S)(?:جراب|جرابات|كفر|كفرات|كفارات|اسكرينة|اسكرينه|سكرينه)(?!\S)", words[phone.end():]))
+
+
 def split_section(words: str) -> tuple[str | None, str]:
     """'موبايل سامسونج' -> ('mobiles', 'سامسونج'); 'ديب فريزر' -> ('ثلاجات وديب فريزر', ''); 'مناديل' -> (None, 'مناديل')."""
+    if asks_for_an_add_on(words):
+        return None, words.strip()
     if _IPHONE.search(words or ""):                 # iPhones are Apple phones: not iPads or Macs
         rest = _IPHONE.sub(" ", words)
         return "mobiles", " ".join(("apple " + rest).split())
@@ -255,3 +276,14 @@ def names_something(text: str) -> bool:
     """A name has letters: 'A57', 'S26', 'ثلاجة' do; '-1', '١٢٣', '5000', '...' and 'x' don't."""
     letters = re.findall(r"[^\W\d_]", text or "")
     return len(letters) >= 2 or (len(letters) == 1 and bool(re.search(r"\d", text)))
+
+
+_BARE_PRICE = re.compile(r"\s*(.*[^\W\d_].*?)\s+([\d٠-٩]{4,6})\s*(?:جنيه|جنيها|ج|egp|le)?\s*")
+
+
+def bare_budget(text: str) -> str | None:
+    """'ثلاجة 20000' -> 'ثلاجة تحت 20000': a round amount after a name, when nothing is called that."""
+    m = _BARE_PRICE.fullmatch(text or "")
+    if m and int(m.group(2)) >= 1000 and int(m.group(2)) % 500 == 0:
+        return f"{m.group(1)} تحت {int(m.group(2))}"
+    return None

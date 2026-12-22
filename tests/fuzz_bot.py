@@ -381,6 +381,8 @@ async def main():
     # pass 1: everything; remember every button the bot offered and press those too (pass 2)
     offered = set()
     inputs = build_inputs([])
+    part, of = map(int, os.environ.get("PART", "0/1").split("/"))   # PART=0/3, 1/3, 2/3: side by side, each its own DB
+    inputs = inputs[part::of]
     silent = []
     for label, raw in inputs:
         out = await run(label, raw)

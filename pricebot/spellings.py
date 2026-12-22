@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 
 THINGS: list[tuple[str, str]] = [
+    ("نضارة شمس|نظارة شمس|نضارة شمسية|نظارة شمسية|نظارات شمس|نظارات شمسية|نضارات شمس|نظاره&شمسيه|sunglasses|sun glasses|sunglass", ""),
     ("ثلاجة|تلاجة|ثلاجات|تلاجات|refrigerator|fridge", ""),
     ("ديب فريزر|فريزر|ديب فريزار|فريزار|deep freezer|freezer|chest freezer", ""),
     ("غسالة أطباق|غسالة اطباق|غسالة صحون|غسالة مواعين|غسالات اطباق|dishwasher|dish washer|dish washing machine", ""),
@@ -83,6 +84,11 @@ THINGS: list[tuple[str, str]] = [
 ]
 # brand and model words: the same name, not the maker's whole range ("redmi" isn't every Xiaomi)
 NAMES: list[tuple[str, str]] = [
+    ("رجالي|رجالى|للرجال|رجال|men|mens|men's|for men|gents", ""), ("حريمي|حريمى|نسائي|نسائية|للنساء|للسيدات|سيدات|بناتي|women|womens|women's|woman|ladies", ""),
+    ("اطفال|للاطفال|الاطفال|طفل|kids|kid|children|children's|childrens|junior", ""), ("بيبي|مواليد|رضع|للرضع|baby|babies|newborn|infant", ""),
+    ("اسود|سوداء|سودا|black", ""), ("ابيض|بيضاء|بيضا|white", ""), ("احمر|حمراء|حمرا|red", ""), ("ازرق|زرقاء|زرقا|blue", ""), ("اخضر|خضراء|خضرا|green", ""),
+    ("اصفر|صفراء|صفرا|yellow", ""), ("وردي|بينك|بمبي|روز|زهري|pink", ""), ("بنفسجي|موف|purple|violet", ""), ("رمادي|رصاصي|جراي|gray|grey", ""), ("فضي|سيلفر|silver", ""),
+    ("ذهبي|دهبي|جولد|gold", ""), ("بني|brown", ""), ("كحلي|navy", ""), ("بيج|beige", ""), ("برتقالي|اورانج|orange", ""),
     ("سامسونج|سامسونغ|سمسونج|samsung", "galaxy|جالاكسي|جالكسي|جلاكسي"),
     ("جالاكسي|جالكسي|جلاكسي|galaxy", "samsung|سامسونج"),
     ("ايفون|آيفون|أيفون|اي فون|آي فون|ايفن|iphone", ""),
@@ -116,9 +122,84 @@ NAMES: list[tuple[str, str]] = [
     ("اير|إير|air", ""), ("تورينو|torino", ""), ("واتش|ووتش|watch", ""), ("انفرتر|إنفرتر|inverter", ""),
 ]
 
+# names that mean something else too. The first ~10 words of a title with one of these are not the thing itself, unless
+# the search says that word as well: "خلاط" is a blender ("خلاط حمام" still finds the taps), "تابلت" isn't vitamin tablets.
+NOT_IT: dict[str, str] = {
+    "جراب": r"smart ?watch .{0,30}case with|(?<![a-z])gps(?![a-z])|cellular|(?:alumin\w*|titanium|steel|resin|black|gold|silver) case with|drain|book cover",
+    "فرن": r"طاجن|صينيه|صواني|قفل|قفاز|جوانتي|mitts?|tray|dish|منظف|cleaner|thermometer",
+    "مبرد مياه": r"لعبه|cat |feeder|toy",
+    "زيت": r"قمع|رشاش|بخاخ|زجاجه|sprayer|dispenser|موزع",
+    "عصارة": r"مساحه|ممسحه|mop",
+    "ثلاجة": r"dispenser|موزع مياه|مبرد مياه|رحلات|سياره",
+    "تكييف": r"دايو|لانوس|متوافق|للشعر|لشعر|سبا |غطاء|ريموت|خدمه|صيانه|فلتر|cooler|سياره",
+    "ميكروويف": r"قفل|lock|حصيره|غطاء|طبق|اطباق|علبه|حافظ|container|dish",
+    "خلاط": r"مياه|حوض|حمام|دش|صنبور|حنفي|بطاري|مكياج|ميكب|بيوتي|سيليكون|سليكون|سيلكون|نسكافيه|رغوه|للقهوه|لبن|خفق|faucet|"
+            r"beauty|makeup|shower|basin|sink|tap(?![a-z])|froth|milk",
+    "لابتوب": r"cooler|cooling|claro macbook|henko|sleeve|macbook.{0,40}(?:case|cover)(?![a-z])|ماوس|mouse|قرص صلب|مروحه|سماعات|microphone|cooling|connector|مكتب|محطه عمل|طاوله|وسيط تخزين|بوسيط|(?:(?<![a-z])[a-z]?\d{4}[a-z]? ){3}|hard ?shell|شيل|^رام|ستيكر|شاشه حمايه|sticker|^هارد|^ram(?![a-z])|باور بانك|power ?bank",
+    "ماك بوك": r"ستيكر|sticker|hub|shell|clear\)|claro|هب ",
+    "كاميرا": r"camera baby|junction box|برايمر|عدسات|حقائب|حقيبه|شنطه|power supply|ادابتور|tempered|protector|مايك|ميكروفون|microphone|جاك|bnc|عدسه الكاميرا|حامي|ترايبود|tripod|lens protector",
+    "كاميرا مراقبة": r"مايك|ميكروفون|جاك|bnc|كابل|cable|power supply|ادابتور|microphone|hard",
+    "برفان": r"زجاجه رش|زجاجات|زجاجه بخاخ|فارغ|اعاده التعبئه|لاعاده|refill|atomi|car perfume|سياره|معطر|air freshener|empty",
+    "شاشة كمبيوتر": r"riser|selfie|blood|pressure|oximeter|heart|baby|pin(?![a-z])|laptop monitor|car |rear|ضغط الدم|نبض|baby|mount|stand|arm(?![a-z])|"
+                    r"light ?bar|حامل|ذراع|sleep",
+    "شاشة تلفزيون": r"جهاز تحكم|العاب محمول|(?<![a-z])r36|ساعه|console|game ?stick|unit|وحده|ترابيزه|حامل|ريموت|remote|mount|bracket|receiver|رسيفر|tv ?box|تي في بوكس|"
+                    r"tv ?stick|اسكرين|حمايه",
+    "دراجة": r"bike neck|t-shirt|شبك|متوسيكل|موتوسيكل|البطن|تدوير|تمارين|رفرف|سلسل|ربط العجل|قياده|قناع|مرايا|مرايه|مراه|نظار|بيتزا|تقطيع|خوذ|قفل|زيت|نوابض|حامل|قياده|ضوء|كشاف|جراب|قفاز|منفاخ|helmet|lock|light|glove|"
+             r"mirror|holder|pump|oil|lifebuoy|تحكم|مقود|جنزير|كرسي|غطاء|رافعه",
+    "سكوتر": r"handlebar|استك|خوزه|خوذه|switch|charger|شاحن|motul|زيت|مقبض|عروسه|دميه|قطع|holder|حامل|oil|battery|بطاريه|toy|شنطه",
+    "مكواة": r"شوز|واقي|iron-on|iron mind|nails|transfers|تمرين|حامل|(?<![a-z])wall iron|شعر|فرد|تجعيد|لحام|بيبي ليس|ruler|مسطره|hair|curl|solder|سيليكون لمكواه|straightener|طاوله|ترابيزه|golf",
+    "سماعة": r"سلسله|اشرطه مغناطيسيه|حجر|بطاريه سماع|battery for|طبيه|طبي |stethoscope|جراب|كفر|موزع|حامل|stand",
+    "ايربودز": r"جراب|كفر|case for|cover",
+    "كيبورد": r"keychain|ميداليه|clicker|ملصق|ستيكر|sticker|موسيق|بيانو|piano|اورج|cleaning|تنظيف|غطاء|cover",
+    "ماوس": r"ماوس باد|ماوسباد|باد ماوس|لوحه ماوس|mouse ?pad|mouse ?mat|موس حلاق|حلاقه|شفره|شفرات|مصيده|lint|desk ?mat|جل مريح",
+    "فلاشة": r"بلوتوث|واي فاي|واى فاى|wifi|wi-fi|bluetooth|قارئ|reader|محول",
+    "عجانة": r"stir ?bar|stirrer|magnetic|amplifier|audio|dj(?![a-z])|coffee|milk|medstar|رغوه|رمل|cement|اسمنت|دهان|paint",
+    "حفاضات": r"كريم|cream|rash|مناديل|wipes|شنطه|حقيبه|سله",
+    "مرتبة": r"رافع|للقطط|للكلاب|سباحه|عائمه|حامي|ملاءه|واقي|غطاء|رافعه|منظمه|protector|شاطئ|حمام السباحه|لمراتب",
+    "غسالة أطباق": r"cleaver|knife|finish|اقراص|tablet|ملح|salt|rinse|سكين",
+    "غسالة": r"اكواب|الاكواب|كوبايات|usb|حنفيه|خرطوم|سيارات|سياره|car wash|pressure washer|cleaver|safe|صغيره محموله|قاعده",
+    "مكنسة": r"مجرفه|ممسحه|مساحه|جاروف|جاروفه|ميكروفايبر|ناعمه|يدويه للارض|فرشاه|hose|سيليكون|قش|broom|dustpan|كيس|اكياس",
+    "مروحة": r"مكثف|كباستور|capacitor|paint|brush|rack fan|مقعد|مشبك|يواس بي|سياره|مكتب متنقل|مروحه يد|يدويه|قابله للطي|محمول|للهواتف|شواء|للنار|موبايل|usb|لاب توب|لابتوب|cpu|case fan|argb|rgb|portable|handheld|صغيره|ميني|mini",
+    "ايباد": r"ل ايباد|لجهاز|origami|pipetto|قلم|pencil|keyboard|كيبورد|audio|interface|mouse|ماوس|هب |hub|موزع|case|جراب|استاند|stylus",
+    "ابل واتش": r"band|strap|link|bracelet|سوار|حزام|استيك|جراب|واقي|case|charger|شاحن|protector",
+    "ساعة ذكية": r"strap|band for|سوار|حزام|استيك|شاحن|قاعده|حلقه|جراب",
+    "راوتر": r"قلم|سنون|rotring|صندوق|تخزين|حامل|ups|tl-wn|power",
+    "مكنة حلاقة": r"nail|اظافر|ظفر|شاحن|كابل|زيت",
+    "كنبة": r"اغطيه|غطاء|غطا|cover|blanket|بطانيه|صينيه|مقعد دعم|غطاء|كفر|مفرش|cover|لازاله|وبر|طقم 2",
+    "بوتاجاز": r"رحلات|غطاء|منظف|حاميه|ورق|pressure cooker|rice cooker|فرشاه",
+    "سخان مياه": r"طهي|طبخ|سطح|لحام|شمع|رضاع|ببرون|طعام|لانش|تخييم|دكان|stove|food|bottle|wax|موقد|تصميم خشبي|hot ?plate|بلاطه|بوتاجاز|عينين|رضاع|ببرون|حمام السباحه|شمع|اكواب|كوب|ادابتور|محول|حجاره|بطاري",
+    "دفاية": r"رقبه|للتزلج|bean|قدم|زجاجه|water heater|مياه|food|ساعه|بطانيه",
+    "تابلت": r"موزع|drawing|رسم|كتابه|writing|هب |hub|origami|pipetto|servings|\d+ ?(?:tablets?|tabs?)(?![a-z0-9])|\d ?mg(?![a-z])|mcg|capsule|قرص|اقراص|كبسول|كتابه|للرسم|ورسم|رسم lcd|lcd writing|vitamin|"
+              r"supplement|muscle|omega|dishwasher",
+    "طابعة": r"شريحه|شريط|شريط ملصقات|شرائط|ملصقات الطابعات|label tape|ورق|حبر|خرطوش|toner|paper|اظافر|ختامه|ختم|filament|فيلمنت|خيوط|حبر|cartridge|toner|تونر|ink bottle|ورق|paper|pen ",
+    "شفاط": r"لحام|قصدير|انف|nasal|لبن|حليب|ثدي|breast|solder|شفاطات|مشروبات|استخدام مره|شرب|قشات|شاليمو|شالمو|straw|ثدي|حليب|pump|مساحه|سياره|صدر|زجاج|كوب|كوباي|hoodie|neighborhood|قهوه|اسفنج|livelihood|childhood",
+    "غلاية": r"bell|كنكه|فرشاه",
+    "سشوار": r"دفيوزر|موزع|ناشر|ملحقات|diffuser|حامل|منشفه|فوطه|قبعه|غطاء",
+    "كوتشي": r"كوتشينه|socks|شراب|كروت|رباط|منظف|cleaner|laces",
+    "كرسي": r"مخدع|غطاء|سجاده|cover|mat(?![a-z])|عجلات كرسي|خاتم|مرحاض|حمام|سلم|غطاء|اغطيه|دعامه|مسند|وساده|سياره|cushion|cover|ايه الكرسي|اية|لعبه",
+    "شاي": r"ملعقه|ملاعق|غلايه|كوب|ابريق|براد|مصفاه|spoon|cup|kettle|tree|صينيه|مج ",
+    "قهوة": r"تقشير|scrub|ماكينه|مطحنه|كوب|machine|maker|grinder|tamper|فلتر|filter|stirrer|disposable|ماكينه|مكنه|كوب|ابريق|مطحنه|كنكه|غلايه|سخان|maker|machine|grinder|mug|cup|carafe|كاتل|ترابيزه|طاوله|table|فلتر|filter|مج |خلاط|مضرب|معطر|اله ",
+    "شوكولاتة": r"بسكويت|قالب|mold|mould|بخور|حليب|لبن|مرطب|lip|شامبو|كريم|cream|قالب سيليكون|صبغه|لون",
+    "شاحن": r"شاحنه|لعبه|حلاقه|بطاريات|بطاريه|للحجاره|حجر|مروحه|battery charger",
+    "هارد ديسك": r"شيل|shell|ماك بوك|macbook|كادي|caddy|enclosure|هيكل|غلاف|cable|كابل|case|جراب|مفك|harden|محول|rock|hat(?![a-z])|cover",
+    "باور بانك": r"كابل|جراب|لمبات|حامل",
+    "توستر": r"خبز توست|bags|اكياس",
+    "مفرمة": r"وعاء|لكبه|lathe|سلاح|knife|سكين|slicer|ثوم|هراسه|molokhia|ملوخيه|سداسيه|one piece|motor|شفره",
+    "قلاية هوائية": r"صينيه|حاويات|اواني|ورق|بطانه|liner|paper|accessor|ورق|سيليكون|سليكون|قوالب|قالب|liner|paper|ملحقات|طقم|رف |basket",
+    "ماكينة قهوة": r"pitcher|منظف|descal|كبسولات|حامل|فلتر",
+    "واقي شمس": r"زجاج|سياره|غطاء|شماعه|شمسيه|ملابس",
+}
+# "بلايستيشن 5": the console, not its games and controllers (when there are consoles)
+CONSOLE = re.compile(r"console|كونسول|جهاز العاب|سليم|slim|نحيل|digital|ديجيتال|رقمي|تيرا|[125]\s?tb|825|500 ?(?:gb|جيجا)|disc|استيراد|series [xs]|سيريس")
+NOT_CONSOLE = re.compile(r"دوال ?سينس|dual ?sense(?! .*console)|dual ?shock|microphone|ميكروفون|hard drives?|تخزين خارجي|external|disc drive|disk drive|converter|محرك|محول|^\W*(?:sony |سوني |microsoft |xbox |generic |\w+ )?(?:لعبه|يد تحكم|وحده تحكم|وحده تخزين|ذراع|دراع|عجله|بطاقه|شحن|شاشه|"
+                         r"سماعه|حامل|قاعده|مروحه|جلد|جهاز التحكم)|portal|بورتال|(?<![a-z])vr|في ار|نظاره|wheel|ssd|nvme|هارد|skin|ستيكر|"
+                         r"sticker|charg|شاحن|cover|غطاء|جراب|case|كابل|cable|اونلاين|رصيد|gift card|vita|ps3|headset|لبلاي|للبلاي|لجهاز|for ps|"
+                         r"for play|for xbox|gamepad|grips?(?![a-z])|cooling|stand(?![a-z])|حزمه عبر|سي دي لعبه|edition(?<!digital edition)(?<!disc edition)")
+_CONSOLES = ("بلايستيشن 5", "بلايستيشن 4", "بلايستيشن", "اكس بوكس")
+
 # a size with its unit, however it is written: canonical name -> what may follow the number
 UNITS: dict[str, str] = {
-    "kg": r"كيلو ?جرامات|كيلو ?جرام|كيلو|كجم|كج|كغم|kgs|kg|kilo",
+    "kg": r"كيلو ?جرامات|كيلو ?جرام|كيلو(?! ?(?:وات|واط))|كجم|كج|كغم|kgs|kg|kilo",
     "inch": r"بوصات|بوصه|بوصة|انش|إنش|inches|inch|\"|''|″|”",
     "hp": r"احصنه|حصان|hp",
     "tb": r"تيرا ?بايت|تيرابيت|تيرا|ترا|tb",
@@ -128,7 +209,7 @@ UNITS: dict[str, str] = {
     "burner": r"شعلات|شعله|عيون|عين|burners|burner",
     "mah": r"مللي ?امبير|ملي ?امبير|مللي|امبير|mah",
 }
-_NUMBER = r"(?<![\d.])(\d{1,5}(?:[.,]\d{1,2})?)"
+_NUMBER = r"(?<![\d.a-z])(\d{1,5}(?:[.,]\d{1,2})?)"
 _EDGE = r"(?![0-9a-z\u0621-\u064a])"
 _AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫", "0123456789.")
 _AR_NORMAL = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ة": "ه", "ى": "ي"})
@@ -156,6 +237,12 @@ class Alts(set):
     unit: str | None = None
     thing: bool = False
     asked: str = ""
+    group: int = -1            # which row of the dictionary
+
+
+def _both(name: str) -> bool:
+    """"قلاية&هوائية": both words, anywhere. ("black & decker" is a name.)"""
+    return "&" in name and " & " not in name
 
 
 def _groups():
@@ -172,19 +259,47 @@ GROUPS = _groups()
 # spelling -> its group (the first group that lists it), longest first so "غساله اطباق" wins over "غساله"
 _WHERE: dict[str, int] = {}
 for _i, (_names, _all, _thing) in enumerate(GROUPS):
-    for _n in (n for n in _names if "&" not in n):
+    for _n in (n for n in _names if not _both(n)):
         _WHERE.setdefault(_n, _i)
 _PHRASE = re.compile(r"(?<![0-9a-z\u0621-\u064a])(?:وال|بال|لل|ال)?(" +
                      "|".join(re.escape(w) for w in sorted(_WHERE, key=len, reverse=True)) +
                      r")(?![0-9a-z\u0621-\u064a])")
 # "iphone17", "ايفون17", "a57256": a dictionary name written against its number
 _GLUED = re.compile(r"(?<![0-9a-z\u0621-\u064a])(" + "|".join(
-    re.escape(w) for w in sorted((n for ns, _, t in GROUPS if not t for n in ns if len(n) >= 4 and " " not in n and "&" not in n),
+    re.escape(w) for w in sorted((n for ns, _, t in GROUPS if not t for n in ns if len(n) >= 4 and " " not in n and not _both(n)),
                                  key=len, reverse=True)) + r")(\d{1,3})(?![0-9])")
+
+
+_NOT_IT = {_WHERE[norm(k)]: re.compile(norm(rx)) for k, rx in NOT_IT.items()}
+_CONSOLE_GROUPS = {_WHERE[norm(k)] for k in _CONSOLES}
+
+
+def kind_of(i: int) -> Alts:
+    """Row i of the dictionary, as a search for it would have it."""
+    a = Alts(GROUPS[i][1])
+    a.bound, a.thing, a.asked, a.group = True, GROUPS[i][2], GROUPS[i][0][0], i
+    return a
+
+
+def is_console(kind) -> bool:
+    return getattr(kind, "group", -1) in _CONSOLE_GROUPS
+
+
+def something_else(title: str, kind, query: str = "") -> bool:
+    """A normalised title that has the kind's name but is another thing: a bathroom tap for "خلاط" (a blender)."""
+    i = getattr(kind, "group", -1)
+    head = " ".join(title.split()[:10])
+    if i in _CONSOLE_GROUPS:
+        if "controller" in title and not re.search(r"console|digital|slim|disc", title):
+            return True
+        return not CONSOLE.search(title) or bool(NOT_CONSOLE.search(title))
+    rx = _NOT_IT.get(i)
+    return bool(rx and rx.search(head) and not rx.search(query))
 
 
 def split_glued(text: str) -> str:
     """'ايفون17 بروماكس' -> 'ايفون 17 برو ماكس'."""
+    text = re.sub(r"(?<![\u0621-\u064a])(ال)?[اآ]ي فون", "ايفون", text)       # before "فون" is dropped as a filler word
     return _GLUED.sub(r"\1 \2", text).replace("بروماكس", "برو ماكس").replace("promax", "pro max")
 
 
@@ -195,7 +310,7 @@ def things(text: str) -> tuple[list[Alts], str]:
     def take(m: re.Match) -> str:
         names, every, thing = GROUPS[_WHERE[m.group(1)]]
         a = Alts(every)
-        a.bound, a.thing, a.asked = True, thing, m.group(1)
+        a.bound, a.thing, a.asked, a.group = True, thing, m.group(1), _WHERE[m.group(1)]
         out.append(a)
         return f" \x00{len(out) - 1}\x00 "
     return out, _PHRASE.sub(take, text)

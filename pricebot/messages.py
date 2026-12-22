@@ -9,7 +9,7 @@ from .links import shop
 from . import installments
 from .catalog import short_title
 from .words import count
-from .arname import arabic_name
+from .arname import arabic_line, exact_name
 
 
 def _cat(r):
@@ -21,7 +21,7 @@ def _cat(r):
 
 def what_is(title, category=None, sep: str = "\n") -> str:
     """Under an English product name: what it is, in Arabic ('↳ كيبورد'). Empty for Arabic names and phones."""
-    ar = arabic_name(title, category)
+    ar = arabic_line(title, category)
     return f"{sep}↳ <i>{html.escape(ar)}</i>" if ar else ""
 from .deals import DAY, DealInfo
 from .stores import STORE_LABELS, Product
@@ -358,7 +358,7 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 6, ver
         if one_model:
             lines.append(f'{n}. <a href="{html.escape(shop(r))}">{label}</a> — <b>{egp(r["last_price"])}</b>{was}{tail}')
         else:
-            ar = arabic_name(r["title"], _cat(r))
+            ar = exact_name(r["title"], _cat(r))
             lines.append(f'{n}. <a href="{html.escape(shop(r))}">{html.escape(short_title(r["title"], 45))}</a>'
                          + (f' <i>({html.escape(ar)})</i>' if ar else "")
                          + f' — <b>{egp(r["last_price"])}</b>{was} · {label}{tail}')

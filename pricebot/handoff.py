@@ -12,6 +12,10 @@ If the laptop and the GitHub Actions copy both poll, Telegram rejects one of the
   * If GitHub can't be asked (no gh CLI, GitHub down), the laptop polls: it is the
     main copy, and the cloud copy won't start while its heartbeat is fresh.
 
+  * An always-on server copy (RUNNER=server, see deploy/) comes before both: it writes SERVER_SEEN every 5 minutes.
+    While that is fresh it answers Telegram and sends the evening summary; the laptop goes on crawling (some stores
+    only answer a home connection), alerting and syncing, and answers again when the server goes quiet.
+
 The laptop asks with the GitHub CLI (gh), which is already logged in on this PC.
 """
 from __future__ import annotations
@@ -40,7 +44,7 @@ def gh_path() -> str | None:
 
 
 def enabled() -> bool:
-    return os.getenv("RUNNER", "laptop") != "cloud" and bool(os.getenv("SYNC_REPO")) and bool(gh_path())
+    return os.getenv("RUNNER", "laptop") not in ("cloud", "server") and bool(os.getenv("SYNC_REPO")) and bool(gh_path())
 
 
 async def _gh(*args: str, timeout: float = 30) -> object:
@@ -57,6 +61,28 @@ async def _gh(*args: str, timeout: float = 30) -> object:
     return json.loads(out or b"null")
 
 
+SERVER_FRESH_S = 15 * 60
+SERVER_ON = False        # what the last look said: the laptop leaves the evening summary to the server
+
+
+async def server_is_on() -> bool:
+    """Is an always-on server copy answering Telegram? (No such copy, or GitHub can't be asked: as it was last time,
+    for as long as that can be true.)"""
+    global SERVER_ON, _server_seen
+    import time
+    try:
+        data = await _gh(f"repos/{os.getenv('SYNC_REPO', '')}/actions/variables/SERVER_SEEN")
+        _server_seen = float((data or {}).get("value") or 0)
+    except Exception as e:
+        if "404" in str(e) or "Not Found" in str(e):
+            _server_seen = 0.0
+        else:
+            log.info("handoff: can't ask GitHub about the server (%s)", e)
+    SERVER_ON = time.time() - _server_seen < SERVER_FRESH_S
+    return SERVER_ON
+
+
+_server_seen = 0.0
 RECHECK_S = 10
 BEAT_OK_AT = 0.0         # when GitHub last took the laptop's heartbeat (LAPTOP_SEEN); runs count it fresh for 20 min
 
