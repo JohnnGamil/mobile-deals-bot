@@ -221,7 +221,7 @@ def codes_text(codes, title: str = "🎟️ <b>أكواد الخصم الشغا�
     for st, cs in by_store.items():
         home = shop(STORE_HOME.get(st, ""))
         name = STORE_LABELS.get(st, st)
-        lines += ["", f'🏪 <b><a href="{home}">{name}</a></b>' if home else f"🏪 <b>{name}</b>"]
+        lines += ["", f'🏪 <b><a href="{html.escape(home)}">{name}</a></b>' if home else f"🏪 <b>{name}</b>"]
         for c in cs:
             lines.append(f"• <code>{html.escape(c['code'])}</code> — {code_line(c['code'], c['details'])}")
     lines.append("\n⚠️ من مواقع كوبونات، فاتأكد من الخصم في صفحة الدفع قبل ما تدفع.")

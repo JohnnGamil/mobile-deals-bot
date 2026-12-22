@@ -2932,6 +2932,13 @@ def test_made_up_was_prices_and_misread_coupons_are_dropped():
     row = db.product(p.key)
     assert row["last_list_price"] is None and row["coupon_price"] is None
 
+
+def test_the_codes_message_escapes_its_store_links():
+    import re
+    from pricebot.messages import codes_text
+    text = codes_text([{"store": "noon", "code": "MOBEG", "details": "خصم 10%", "expires": None, "first_seen": 0, "last_seen": 0}])
+    assert "utm_source" in text and not re.search(r"&(?!amp;|lt;|gt;|quot;|#)", text), text
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
