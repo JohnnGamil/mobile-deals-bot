@@ -22,6 +22,7 @@ from telegram.constants import ParseMode
 from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, ContextTypes,
                           MessageHandler, filters)
 
+from .telegram_request import SteadyRequest
 from .config import Config
 from .links import shop
 from .verify import product_key
@@ -74,7 +75,7 @@ class PriceBot:
             "xprs": Xprs(self.http, cfg.bot_contact),
             "couponsites": CouponSites(self.http, cfg.bot_contact),
         }
-        app = Application.builder().token(cfg.bot_token).post_init(self._set_menu)
+        app = Application.builder().token(cfg.bot_token).request(SteadyRequest()).post_init(self._set_menu)
         if os.getenv("TELEGRAM_API"):            # another address for Telegram's API (the tests' stand-in)
             app = app.base_url(os.environ["TELEGRAM_API"].rstrip("/") + "/bot")
         self.app = app.build()
@@ -499,12 +500,38 @@ class PriceBot:
         await u.message.reply_text(report(self.db, {n: STORE_LABELS.get(n, s.label) for n, s in self.stores.items()}),
                                    parse_mode=ParseMode.HTML)
 
+    AGAIN = (20, 60, 180)     # seconds after which a question whose answer couldn't be sent is answered again
+
+    def _answer_later(self, update: object) -> None:
+        """The connection was down when the answer was ready: work it out again a bit later. Only plain questions (a
+        price, a search): a command or a button may have done its job already."""
+        text = update.message.text if isinstance(update, Update) and update.message else None
+        if not text or text.startswith("/"):
+            return
+        tries = self.__dict__.setdefault("_again", {})
+        n = tries.get(update.update_id, 0)
+        if n >= len(self.AGAIN):
+            return
+        tries[update.update_id] = n + 1
+
+        async def later() -> None:
+            await asyncio.sleep(self.AGAIN[n])
+            await self.app.process_update(update)
+            if tries.get(update.update_id) == n + 1:          # it went out
+                tries.pop(update.update_id, None)
+        task = asyncio.create_task(later())
+        waiting = self.__dict__.setdefault("_waiting_answers", set())
+        waiting.add(task)                                     # held, or Python may drop it half way
+        task.add_done_callback(waiting.discard)
+
     async def on_error(self, update: object, c: ContextTypes.DEFAULT_TYPE) -> None:
         """Anything that went wrong while answering someone: log it, and tell the owner (once an hour at most)."""
         from telegram.error import Conflict, NetworkError, TimedOut
         err = c.error
         if isinstance(err, (NetworkError, TimedOut, Conflict)):
             log.info("telegram: %s", err)
+            if not isinstance(err, Conflict):
+                self._answer_later(update)
             return
         log.error("error while handling an update", exc_info=err)
         if time.time() - getattr(self, "_owner_error_at", 0) > 3600:

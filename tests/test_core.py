@@ -1942,6 +1942,78 @@ def test_deals_of_each_kind_hold_that_kind():
     assert [x["s"] for x in out["laptop"]] == ["xprs"] and out["tablet"] == [] and len(out["all"]) == 2
 
 
+def test_a_bad_moment_on_the_line_loses_no_answer():
+    import httpx
+    from pricebot import telegram_request as tr
+    pauses, tr.PAUSES = tr.PAUSES, (0, 0)
+    seen = []
+
+    def line(*steps):
+        steps = list(steps)
+
+        def answer(req):
+            seen.append(req.url.path.rsplit("/", 1)[-1])
+            step = steps.pop(0)
+            if isinstance(step, Exception):
+                raise step
+            return httpx.Response(200, json={"ok": True, "result": True})
+        r = tr.SteadyRequest()
+        r._client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+        return r
+
+    async def run():
+        url = "https://api.telegram.org/bot1:x/"
+        code, _ = await line(httpx.ConnectTimeout("x"), httpx.ReadTimeout("x"), 1).do_request(url + "sendMessage", "POST")
+        assert code == 200 and seen == ["sendMessage"] * 3
+        seen.clear()
+        for method, steps, tries in (("sendMessage", [httpx.ConnectError("x")] * 3, 3),      # a real outage: said so
+                                     ("sendPhoto", [httpx.ReadTimeout("x"), 1], 1),          # it may still arrive
+                                     ("sendPhoto", [httpx.ConnectTimeout("x"), 1], 2)):
+            try:
+                await line(*steps).do_request(url + method, "POST")
+                assert tries == 2
+            except Exception as e:
+                assert type(e).__module__ == "telegram.error" and tries != 2, repr(e)
+            assert len(seen) == tries, (method, seen)
+            seen.clear()
+    try:
+        asyncio.run(run())
+    finally:
+        tr.PAUSES = pauses
+
+
+def test_a_question_is_answered_when_the_connection_is_back():
+    from types import SimpleNamespace as NS
+    from telegram import Chat, Message, Update
+    from telegram.error import TimedOut
+    from pricebot.bot import PriceBot
+    bot = PriceBot.__new__(PriceBot)
+    bot.AGAIN = (0, 0, 0)
+    asked, down = [], [2]
+
+    async def process(u):                     # the first two answers can't be sent either
+        asked.append(u.message.text)
+        if down[0]:
+            down[0] -= 1
+            await bot.on_error(u, NS(error=TimedOut()))
+    bot.app = NS(process_update=process)
+
+    def said(i, text):
+        return Update(i, message=Message(i, None, Chat(7, "private"), text=text))
+
+    async def run():
+        await bot.on_error(said(1, "s26 fe 512"), NS(error=TimedOut()))
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert asked == ["s26 fe 512"] * 3 and not bot._again and not bot._waiting_answers
+        await bot.on_error(said(2, "/watch A57"), NS(error=TimedOut()))           # it was already added
+        await bot.on_error(None, NS(error=TimedOut()))
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert len(asked) == 3
+    asyncio.run(run())
+
+
 def test_ram_sizes_under_one_key():
     import tempfile
     from pricebot import webexport
