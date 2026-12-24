@@ -3700,3 +3700,43 @@ def test_a_store_that_refuses_this_copy_is_left_to_the_others():
     db.meta_set("asked:amazon", 0)
     asyncio.run(sc.crawl_all())
     assert mark() == first                                           # read by another copy: the same
+
+
+def test_a_new_server_starts_from_the_shared_copy_without_its_quarrels():
+    import json, tempfile, threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from pricebot import sync, worker
+    folder = tempfile.mkdtemp(dir=os.environ.get("TEMP"))
+    back = _token(BOOT_REPO="", BOOT_URL="http://127.0.0.1", NO_PROXY="127.0.0.1")
+    old = DB(os.path.join(folder, "laptop.db"))
+    old.record(_prod("kimo", "1", "سماعة", 900, category="أخرى"))
+    old.ensure_user(5)
+    for k, v in {"blocked:kimo": time.time() + 9999, "blockstreak:kimo": 2, "asked:kimo": time.time(), "health:kimo": "{}",
+                 "crawled:raya": 123}.items():
+        old.meta_set(k, v)
+    old.con.close()
+    sealed = sync.seal_file(os.path.join(folder, "laptop.db"))
+
+    class Files(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps({"saved_at": time.time()}).encode() if self.path.endswith("stamp.json") else sealed
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    web = ThreadingHTTPServer(("127.0.0.1", 0), Files)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    try:
+        os.environ["BOOT_URL"] = f"http://127.0.0.1:{web.server_port}"
+        path = os.path.join(folder, "server", "pricebot.db")
+        assert worker.boot(path)
+        db = DB(path)
+        assert db.stats()["products"] == 1 and db.user(5) is not None and db.meta_get("crawled:raya") == "123"
+        assert not db.con.execute("SELECT key FROM meta WHERE key LIKE 'blocked:%' OR key LIKE 'blockstreak:%' "
+                                  "OR key LIKE 'asked:%' OR key LIKE 'health:%'").fetchall()
+    finally:
+        web.shutdown()
+        back()

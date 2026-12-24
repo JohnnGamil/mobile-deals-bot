@@ -198,6 +198,10 @@ def boot(db_path: str) -> bool:
     known = 0 if n["products"] >= sync.MAX_SHARED_PRODUCTS else float(stamp.get("saved_at", 0)) - 2 * 3600
     for who in ("laptop", "cloud"):
         db.meta_set(f"linked:{who}", known)
+    # how the stores treated the copy that saved this: this one asks from its own address, and keeps its own pauses
+    db.con.execute("DELETE FROM meta WHERE key LIKE 'blocked:%' OR key LIKE 'blockstreak:%' OR key LIKE 'asked:%' "
+                   "OR key LIKE 'health:%'")
+    db.con.commit()
     db.meta_set("merged_remote_at", stamp.get("saved_at", 0))
     db.con.close()
     os.replace(part, db_path)
