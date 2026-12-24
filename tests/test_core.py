@@ -3642,3 +3642,19 @@ def test_the_words_for_spelling_come_with_the_names():
     db.con.commit()
     assert db.load_names() == 40 and "توشيبا" not in " ".join(db._names.texts(now - 7 * DAY))
     assert db.corrected("غسالة اتوماتك") is None and db.corrected("سامسنج ابيض") == slow[0]
+
+
+def test_somebody_new_gets_every_store_at_once():
+    """The live database was made when there were three stores: people who joined saw only those until a restart."""
+    import sqlite3, tempfile
+    from pricebot.db import ALL_STORES
+    path = os.path.join(tempfile.mkdtemp(dir=os.environ.get("TEMP")), "u.db")
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE users (chat_id INTEGER PRIMARY KEY, stores TEXT DEFAULT 'amazon,jumia,noon', "
+                "min_drop INTEGER DEFAULT 20, paused INTEGER DEFAULT 0, joined INTEGER)")
+    con.commit()
+    con.close()
+    db = DB(path)
+    assert db.ensure_user(5)["stores"] == ALL_STORES
+    db.set_user(5, stores="jumia")
+    assert db.ensure_user(5)["stores"] == "jumia"                    # their own choice stays

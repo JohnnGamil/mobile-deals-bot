@@ -1315,9 +1315,9 @@ class DB:
         return out
 
     def ensure_user(self, chat_id: int) -> sqlite3.Row:
-        self.con.execute(
-            "INSERT OR IGNORE INTO users(chat_id, joined) VALUES(?,?)", (chat_id, int(time.time()))
-        )
+        # the stores by name: a database made when there were three keeps those three as the column's default
+        self.con.execute("INSERT OR IGNORE INTO users(chat_id, stores, joined) VALUES(?,?,?)",
+                         (chat_id, ALL_STORES, int(time.time())))
         self.con.commit()
         return self.user(chat_id)
 
