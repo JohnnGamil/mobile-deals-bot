@@ -450,6 +450,9 @@ class Scanner:
         self.new_codes = await self.refresh_codes()
         await self.refresh_installments()
         self._load_phone_cursors(started)
+        from .stores.dream2000 import Dream2000, slow_start
+        slow_start(max((float(self.db.meta_get(f"crawled:{n}", "0") or 0) for n, s in self.stores.items()
+                        if isinstance(s, Dream2000)), default=0.0))
         jobs = []
         seen: set[str] = set()
         for name, store in self.stores.items():

@@ -17,8 +17,17 @@ BASE = "https://dream2000.com"
 # answered 429 within an hour once they were read side by side. So all Shopify stores share one gate: one request
 # at a time, at least SHOPIFY_GAP seconds apart, on top of each store's own pause.
 SHOPIFY_GAP = 12.0   # 8 s still drew an occasional 429 from Dream 2000 and Alsheikh
+# after hours without a request every one of these stores is due at once: all five answered 429 four minutes after the
+# laptop woke on 24 December (a day off), and never in the week before. So the first requests go out more slowly.
+SLOW_GAP, SLOW_FIRST = 25.0, 12
 _gates: dict[int, asyncio.Lock] = {}
 _last_shopify = [0.0]
+_slow_left = [0]
+
+
+def slow_start(last: float) -> None:
+    """Called before a crawl with the time these stores were last read (by any process of ours)."""
+    _slow_left[0] = SLOW_FIRST if time.time() - max(last, _last_shopify[0]) > 6 * 3600 else 0
 
 
 def _shopify_gate() -> asyncio.Lock:
@@ -67,7 +76,9 @@ class Dream2000(Store):
         if self.blocked:
             raise StoreBlocked(self.label)
         async with _shopify_gate():
-            wait = _last_shopify[0] + SHOPIFY_GAP - time.time()
+            gap = SLOW_GAP if _slow_left[0] > 0 else SHOPIFY_GAP
+            _slow_left[0] -= 1
+            wait = _last_shopify[0] + gap - time.time()
             if wait > 0:
                 await asyncio.sleep(wait)
             try:

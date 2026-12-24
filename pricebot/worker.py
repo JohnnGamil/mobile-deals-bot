@@ -67,15 +67,10 @@ def lists_file(db_path: str) -> Path:
     return Path(str(db_path) + ".lists")
 
 
-class PlainRow(dict):
-    """A database row that can travel to another process."""
-    def __getitem__(self, k):
-        return list(self.values())[k] if isinstance(k, int) else super().__getitem__(k)
-
-
 class _Pickler(pickle.Pickler):
     def reducer_override(self, obj):
         if isinstance(obj, sqlite3.Row):
+            from .db import PlainRow            # not from here: this file is "__main__" in the worker, not in the bot
             return PlainRow, (dict(zip(obj.keys(), tuple(obj))),)
         return NotImplemented
 

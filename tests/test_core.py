@@ -3286,6 +3286,7 @@ def test_finished_lists_travel_from_the_worker_to_the_bot():
     row = DB(":memory:").con.execute("SELECT 'x' AS title, 5 AS price").fetchone()
     w._week_cache = {"a,b": (now + 1, {"new": [row]})}                       # rows of the database travel too
     worker.save_lists(w)
+    assert b"pricebot.db" in worker.lists_file(path).read_bytes()            # the worker's own module has another name here
     worker.load_lists(b)
     got = b._week_cache["a,b"][1]["new"][0]
     assert got["title"] == "x" and got[1] == 5 and tuple(got.keys()) == ("title", "price")
@@ -3561,3 +3562,34 @@ def test_the_names_in_memory_find_what_the_file_finds():
         db.names()
     assert len(db.names().batches) <= 41 and len(same("many small batches")["غسالة"]) == 60
     db.con.close()
+
+
+def test_shopify_stores_are_read_slowly_after_a_day_off():
+    from pricebot.stores import dream2000 as d
+    keep = d._last_shopify[0], d._slow_left[0], d.asyncio.sleep
+    waits = []
+
+    async def sleep(s):
+        waits.append(round(s))
+        d._last_shopify[0] -= s                                # as if that long had passed
+
+    class Client:
+        async def get(self, url, **kw):
+            import httpx
+            return httpx.Response(200, text="{}", request=httpx.Request("GET", url))
+    try:
+        d.asyncio.sleep = sleep
+        store = d.Dream2000(Client(), "x")
+        store.min_delay = store.max_delay = 0
+        d._last_shopify[0] = 0.0
+        d.slow_start(time.time() - 3600)
+        assert d._slow_left[0] == 0                            # read an hour ago: the usual pace
+        d.slow_start(time.time() - 30 * 3600)
+
+        async def run():
+            for _ in range(d.SLOW_FIRST + 3):
+                await store._get("https://x.test/")
+        asyncio.run(run())
+        assert waits[:d.SLOW_FIRST - 1] == [25] * (d.SLOW_FIRST - 1) and waits[-3:] == [12] * 3, waits
+    finally:
+        d._last_shopify[0], d._slow_left[0], d.asyncio.sleep = keep

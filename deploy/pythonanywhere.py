@@ -17,7 +17,8 @@ from pathlib import Path
 from shared import ROOT, add_server, keep, say, settings, source, stop, wait_ready
 
 FROM_ENV = ("BOT_TOKEN", "BOT_CONTACT", "OWNER_CHAT_ID", "WEBAPP_URL", "AMAZON_TAG", "FAVORITE_BRANDS", "BOT_USERNAME")
-LIBRARIES = ("telegram", "apscheduler", "tzlocal")      # everything else is already on their Python 3.13
+# everything else is already on their Python 3.13: package -> the name it was installed under
+LIBRARIES = {"telegram": "python-telegram-bot", "apscheduler": "APScheduler", "tzlocal": "tzlocal"}
 WSGI = '''"""Written by deploy/pythonanywhere.py: unpacks the version it brought, then hands over to pricebot/wsgi.py."""
 import json, os, shutil, sys, zipfile
 ROOT, VERSION = {root!r}, {version!r}
@@ -37,7 +38,8 @@ from pricebot.wsgi import application
 
 
 def bundle(version_folder: Path) -> bytes:
-    """The bot and the two libraries PythonAnywhere doesn't have, as one zip."""
+    """The bot and the libraries PythonAnywhere doesn't have, as one zip."""
+    import importlib.metadata
     import importlib.util
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
@@ -46,11 +48,12 @@ def bundle(version_folder: Path) -> bytes:
             for f in [top] if top.is_file() else sorted(top.rglob("*")):
                 if f.is_file() and "__pycache__" not in f.parts:
                     z.write(f, f.relative_to(version_folder).as_posix())
-        for lib in LIBRARIES:
+        for lib, installed_as in LIBRARIES.items():
             home = Path(importlib.util.find_spec(lib).origin).parent
-            for f in sorted(home.rglob("*")):
+            about = Path(str(importlib.metadata.distribution(installed_as)._path))   # apscheduler finds its parts there
+            for f in [*sorted(home.rglob("*")), *sorted(about.rglob("*"))]:
                 if f.is_file() and "__pycache__" not in f.parts and f.suffix not in (".pyd", ".dll"):
-                    z.write(f, (Path(lib) / f.relative_to(home)).as_posix())
+                    z.write(f, f.relative_to(home.parent if home in f.parents else about.parent).as_posix())
     return out.getvalue()
 
 

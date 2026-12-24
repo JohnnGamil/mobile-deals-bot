@@ -130,6 +130,12 @@ class _Rows:
             yield r
 
 
+class PlainRow(dict):
+    """A database row that can travel to another process."""
+    def __getitem__(self, k):
+        return list(self.values())[k] if isinstance(k, int) else super().__getitem__(k)
+
+
 class LockedConnection:
     """One sqlite connection shared by the event loop and the worker threads (/top, the web export, the sync).
     sqlite3 keeps one cache of prepared statements per connection, so two threads running the same query at the same

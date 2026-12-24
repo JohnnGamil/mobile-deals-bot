@@ -128,7 +128,7 @@ def container():
     say("\n".join(x[:230] for x in lines[-120:]))
     say("at the stand-in:", get(TG + "/state")["sent"], "messages")
     whole = sh("docker", "exec", "bot", "python", "-c", "import sqlite3; print(sqlite3.connect('/data/pricebot.db').execute('PRAGMA quick_check').fetchone()[0])")
-    bad = sum(" ERROR " in x or x.startswith("Traceback") for x in lines)
+    bad = sum(" ERROR " in x or "can't be read" in x or x.startswith("Traceback") for x in lines)
     silent = sum(s == 99 for s, _ in slow)
     say(f"the database is whole: {whole}; errors in the log: {bad}; questions without an answer: {silent}")
     if whole != "ok" or bad or silent:
