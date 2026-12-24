@@ -3294,6 +3294,32 @@ def test_finished_lists_travel_from_the_worker_to_the_bot():
     assert worker.load_lists(b) == 0
 
 
+def test_lists_from_yesterday_are_made_again_at_the_start():
+    import tempfile, types
+    from pricebot import worker
+    from pricebot.bot import PriceBot
+    path = os.path.join(tempfile.mkdtemp(dir=os.environ.get("TEMP")), "l.db")
+    made = []
+
+    def start(hours):
+        def bot():
+            return types.SimpleNamespace(db=types.SimpleNamespace(path=path, stock_version=0, names=lambda: None),
+                                         scanner=types.SimpleNamespace(), make_lists=make)
+
+        async def make():
+            made.append(hours)
+        if hours is not None:
+            before = bot()
+            before.scanner._top_cache = {(None, "mobiles"): (time.time() - hours * 3600, 60, ["x"], 0)}
+            worker.save_lists(before)
+        now = bot()
+        worker.load_lists(now)                       # before the first question
+        asyncio.run(PriceBot.first_lists(now))       # ten seconds later
+        return len(now.scanner.__dict__.get("_top_cache", {}))
+    assert start(None) == 0 and start(1) == 1 and start(29) == 1
+    assert made == [None, 29], made
+
+
 def test_only_one_crawl_at_a_time():
     import tempfile
     from pricebot.worker import Lock
@@ -3593,3 +3619,26 @@ def test_shopify_stores_are_read_slowly_after_a_day_off():
         assert waits[:d.SLOW_FIRST - 1] == [25] * (d.SLOW_FIRST - 1) and waits[-3:] == [12] * 3, waits
     finally:
         d._last_shopify[0], d._slow_left[0], d.asyncio.sleep = keep
+
+
+def test_the_words_for_spelling_come_with_the_names():
+    """The first question with a typo used to wait seconds for the shops' words: now they are read with the names."""
+    import tempfile
+    path, now = os.path.join(tempfile.mkdtemp(dir=os.environ.get("TEMP")), "w.db"), int(time.time())
+    db = DB(path)
+    for i in range(20):
+        db.record(_prod("jumia", f"a{i}", f"خلاط سامسونج ابيض {i}", 900 + i, category="أخرى"), now=now - 60)
+        db.record(_prod("jumia", f"b{i}", f"غسالة اتوماتيك توشيبا {i}", 9000 + i, category="غسالات"), now=now - 60)
+    typos = ["سامسنج ابيض", "غسالة اتوماتك", "سامسونج"]
+    slow = [db.corrected(q) for q in typos]                          # nothing in memory yet: from the file
+    assert slow == ["سامسونج ابيض", "غساله اتوماتيك", None], slow
+    db.con.close()
+    db = DB(path)
+    assert db.load_names() == 40
+    db.con.close()                                                   # from here on the file can't be asked
+    assert [db.corrected(q) for q in typos] == slow
+    db = DB(path)                                                    # searched for two weeks, but only this week's words count
+    db.con.execute("UPDATE products SET last_seen=? WHERE key LIKE 'jumia:b%'", (now - 9 * DAY,))
+    db.con.commit()
+    assert db.load_names() == 40 and "توشيبا" not in " ".join(db._names.texts(now - 7 * DAY))
+    assert db.corrected("غسالة اتوماتك") is None and db.corrected("سامسنج ابيض") == slow[0]

@@ -130,6 +130,11 @@ class _Rows:
             yield r
 
 
+def _slices(rows: list, n: int):
+    for i in range(0, len(rows), n):
+        yield rows[i:i + n]
+
+
 class PlainRow(dict):
     """A database row that can travel to another process."""
     def __getitem__(self, k):
@@ -511,6 +516,8 @@ class DB:
             con = self.reader()
             names.first = names.add(con.execute("SELECT rowid, norm, last_seen FROM products INDEXED BY idx_products_seen_norm "
                                                 "WHERE last_seen>=? ORDER BY last_seen", (int(time.time()) - 15 * 86400,)))
+            if not getattr(self, "_vocab", None) or time.time() - self._vocab_at > 6 * 3600:
+                self._read_words(names.texts(int(time.time()) - 7 * 86400))
             self._names = names
         except sqlite3.Error as e:                     # closing down, or a busy disk: the file answers meanwhile
             log.info("names: %s", e)
@@ -959,22 +966,28 @@ class DB:
                 return brand
         return None
 
+    def _read_words(self, texts) -> None:
+        """The words the stores use and how often, for corrected(). A second for 130,000 names: in a thread's hands."""
+        from collections import Counter
+        from .catalog import BRANDS, _TOKEN, normalize_text
+        counts: Counter = Counter()
+        for text in texts:
+            counts.update(_TOKEN.findall(text))
+        vocab = {t: n for t, n in counts.items() if n >= 3 and len(t) >= 3 and not any(c.isdigit() for c in t)}
+        brands = {normalize_text(w) for words in BRANDS.values() for w in words if " " not in w}
+        for b in brands:
+            vocab.setdefault(b, 3)
+        self._vocab, self._brands, self._vocab_at = vocab, brands, time.time()
+
     def corrected(self, query: str) -> str | None:
         """'سامسنج A57' -> 'سامسونج a57': each unknown word swapped for the closest word the stores use.
         None when nothing needed (or could be) corrected."""
         import difflib
-        from collections import Counter
-        from .catalog import BRANDS, _TOKEN, normalize_text
-        if time.time() - getattr(self, "_vocab_at", 0) > 3600:
-            counts = Counter()
-            for (norm,) in self.con.execute("SELECT norm FROM products WHERE last_seen>=?",
-                                            (int(time.time()) - 7 * 86400,)):
-                counts.update(t for t in _TOKEN.findall(norm or "") if len(t) >= 3 and not any(c.isdigit() for c in t))
-            vocab = {t: n for t, n in counts.items() if n >= 3}
-            brands = {normalize_text(w) for words in BRANDS.values() for w in words if " " not in w}
-            for b in brands:
-                vocab.setdefault(b, 3)
-            self._vocab, self._brands, self._vocab_at = vocab, brands, time.time()
+        from .catalog import normalize_text
+        known = getattr(self, "_names", None) is not None and getattr(self, "_vocab", None)     # load_names() keeps them
+        if not known and time.time() - getattr(self, "_vocab_at", 0) > 3600:
+            self._read_words("\n".join(r[0] or "" for r in rows) for rows in _slices(self.con.execute(
+                "SELECT norm FROM products WHERE last_seen>=?", (int(time.time()) - 7 * 86400,)).fetchall(), 2000))
         out, changed = [], False
         for tok in normalize_text(query).split():
             if len(tok) < 4 or any(c.isdigit() for c in tok) or tok in self._vocab:

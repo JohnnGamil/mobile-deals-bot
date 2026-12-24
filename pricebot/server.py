@@ -301,6 +301,7 @@ class Container(Web):
         bot = PriceBot(cfg)
         bot.load_last_run()
         bot.scanner.TOP_TTL = bot.WEEK_TTL = 8 * 3600      # renewed with every crawl and exchange, never on demand
+        await asyncio.to_thread(worker.load_lists, bot)    # before the first question: /top as it was
         self.meter = budget.Meter(bot.db)
         bot.may_crawl = self.may_crawl
         bot.meter = self.meter

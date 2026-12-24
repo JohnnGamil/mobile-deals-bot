@@ -10,7 +10,7 @@ from __future__ import annotations
 import threading
 import time
 from array import array
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 
 BATCH = 4000
 
@@ -68,6 +68,17 @@ class Names:
                     whole.text += b.text
                 self.batches = [first, whole]
         self.edge = edge
+
+    def texts(self, since: float, rows: int = 2000):
+        """The names seen since, some thousands at a time (whoever reads them lets the others have a turn between)."""
+        for b in list(self.batches):
+            n, i = len(b.starts), 0
+            if b is self.batches[0]:                   # in the order they were seen
+                i = bisect_left(b.seen, since)
+            while i < n:
+                end = b.starts[i + rows] if i + rows < n else len(b.text)
+                yield b.text[b.starts[i]:end].decode()
+                i += rows
 
     def holding(self, words: list[str], since: float) -> list[int]:
         """The rows whose name holds any of these words (as part of a word too) and that were seen since."""

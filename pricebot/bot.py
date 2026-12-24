@@ -521,10 +521,13 @@ class PriceBot:
         return run
 
     async def first_lists(self, c=None) -> None:
-        """/top and /week from the last crawl's lists; worked out now only when there are none (a first start)."""
+        """/top and /week from the last crawl's lists; worked out now when there are none (a first start) or they are
+        old (the laptop was off since yesterday)."""
         from . import worker
         self.db.names()                                      # read the names into memory (in a thread of its own)
-        if not await asyncio.to_thread(worker.load_lists, self):
+        await asyncio.to_thread(worker.load_lists, self)
+        made = max((at for at, *_ in self.scanner.__dict__.get("_top_cache", {}).values()), default=0)
+        if time.time() - made > 2 * 3600:
             await self.make_lists()
 
     async def make_lists(self) -> None:
@@ -1780,7 +1783,7 @@ class PriceBot:
         """Like run_polling, but never polls while a server or a cloud run is answering Telegram (see servers.py and
         handoff.py)."""
         from telegram.error import Conflict, NetworkError, TimedOut
-        from . import handoff, servers
+        from . import handoff, servers, worker
         app = self.app
         self.referee = servers.Referee(app.bot)
         from .watchdog import Watchdog, keep_beating
@@ -1789,6 +1792,7 @@ class PriceBot:
         await app.initialize()
         if app.post_init:
             await app.post_init(app)
+        await asyncio.to_thread(worker.load_lists, self)     # before the first question: /top as it was
         await app.start()                   # job queue + update dispatcher
         offset, next_check, waiting_logged, failures, outage = None, 0.0, False, 0, False
         answering = False

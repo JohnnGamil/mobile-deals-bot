@@ -28,6 +28,7 @@ if not DB or Path(DB).resolve() == (ROOT / "pricebot.db").resolve():
     sys.exit("give DB=<a copy of pricebot.db>: the test writes to it")
 os.environ["BOT_TOKEN"] = "123456:FUZZ-not-a-real-token"          # set before config reads .env (setdefault)
 os.environ["DB_PATH"] = DB
+os.environ["DB_WAL"] = "1"                                         # as the live bot opens it
 os.environ["WEBAPP_DIR"] = str(Path(DB).parent / "fuzz_webapp")
 os.environ.setdefault("WEBAPP_URL", "https://example.invalid/app/")
 
@@ -374,6 +375,9 @@ async def main():
             errors.append((label, e))
         took = time.time() - t0
         TIMES.append((took, label))
+        if pb.db.con.in_transaction:             # the crawl process can't save a price until somebody commits
+            PROBLEMS.append(f"[{label[:80]!r}] left the database locked")
+            pb.db.con.commit()
         if took > 8:
             PROBLEMS.append(f"[{label[:80]!r}] slow: {took:.1f}s")
         return SENT[n:]
