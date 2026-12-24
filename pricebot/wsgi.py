@@ -71,6 +71,7 @@ class Backup(Web):
         bot.load_last_run()
         from . import worker
         worker.load_lists(bot)
+        bot.db.names()
         self.bot = bot
 
     async def boot(self, body: bytes) -> tuple[int, str, bytes]:

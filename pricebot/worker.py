@@ -15,10 +15,12 @@ The bot starts it with start(); --child: it stops when the bot that started it i
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import logging
 import os
 import pickle
+import sqlite3
 import sys
 import threading
 import time
@@ -65,11 +67,30 @@ def lists_file(db_path: str) -> Path:
     return Path(str(db_path) + ".lists")
 
 
+class PlainRow(dict):
+    """A database row that can travel to another process."""
+    def __getitem__(self, k):
+        return list(self.values())[k] if isinstance(k, int) else super().__getitem__(k)
+
+
+class _Pickler(pickle.Pickler):
+    def reducer_override(self, obj):
+        if isinstance(obj, sqlite3.Row):
+            return PlainRow, (dict(zip(obj.keys(), tuple(obj))),)
+        return NotImplemented
+
+
+def pack_lists(data: dict) -> bytes:
+    out = io.BytesIO()
+    _Pickler(out, protocol=pickle.HIGHEST_PROTOCOL).dump(data)
+    return out.getvalue()
+
+
 def save_lists(bot) -> None:
     path = lists_file(bot.db.path)
     data = {"top": {k: v[:3] for k, v in bot.scanner.__dict__.get("_top_cache", {}).items()},
             "week": dict(bot.__dict__.get("_week_cache", {})), "texts": bot.__dict__.get("_texts", {})}
-    write_lists(path, pickle.dumps(data, protocol=pickle.HIGHEST_PROTOCOL))
+    write_lists(path, pack_lists(data))
 
 
 def write_lists(path: Path, raw: bytes) -> None:
@@ -176,12 +197,13 @@ def boot(db_path: str) -> bool:
     sync.open_to_file(blob, part)
     del blob
     db = DB(part, wal=False)
-    # what the laptop read since it last saved this copy comes with its next exchange
-    known = float(stamp.get("saved_at", 0)) - 2 * 3600
+    n = db.stats()
+    # what the laptop read since it last saved this copy comes with its next exchange; a copy that was cut to fit
+    # GitHub's file limit lacks more than that: the laptop sends a week's products
+    known = 0 if n["products"] >= sync.MAX_SHARED_PRODUCTS else float(stamp.get("saved_at", 0)) - 2 * 3600
     for who in ("laptop", "cloud"):
         db.meta_set(f"linked:{who}", known)
     db.meta_set("merged_remote_at", stamp.get("saved_at", 0))
-    n = db.stats()
     db.con.close()
     os.replace(part, db_path)
     log.info("worker: started from the shared copy of %s: %d products, %d people",

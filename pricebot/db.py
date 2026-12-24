@@ -226,6 +226,8 @@ class DB:
         self.con.execute("CREATE INDEX IF NOT EXISTS idx_products_seen ON products(last_seen)")
         # search reads only this (date, name) index, not the wide rows with their peer lists
         self.con.execute("CREATE INDEX IF NOT EXISTS idx_products_seen_norm ON products(last_seen, norm)")
+        # and a search that names a phone only this one: 6,000 names instead of 100,000
+        self.con.execute("CREATE INDEX IF NOT EXISTS idx_phones_seen ON products(last_seen, norm) WHERE category='mobiles'")
         self.con.execute("CREATE INDEX IF NOT EXISTS idx_products_url ON products(url)")      # pasted links
         from .catalog import normalize_text
         for r in self.con.execute("SELECT key, title FROM products WHERE norm IS NULL").fetchall():
@@ -447,22 +449,70 @@ class DB:
             return self.con.execute("SELECT COUNT(*) FROM outbox").fetchone()[0]
         return self.con.execute("SELECT COUNT(*) FROM outbox WHERE chat_id=?", (str(chat_id),)).fetchone()[0]
 
-    def _maybe(self, terms, max_age: int) -> list[sqlite3.Row]:
+    def _maybe(self, terms, max_age: int, phones: bool = False) -> list[sqlite3.Row]:
         """Products seen lately that hold the query's most specific word: the few worth checking word by word."""
         # narrow down in SQL with the most specific word, then check every word in Python
         anchor = max(terms, key=lambda g: (not getattr(g, "rx", None), max(len(x) for x in g)))
         anchor = {a.split("&")[0] for a in anchor}
         anchor = [a for a in anchor if not any(b != a and b in a for b in anchor)]    # "فريزر" covers "ديب فريزر"
         likes = " OR ".join("instr(norm, ?)" for _ in anchor)
-        ids = [r[0] for r in self.con.execute(
-            f"SELECT rowid FROM products INDEXED BY idx_products_seen_norm WHERE last_seen>=? AND ({likes})",
-            [int(time.time()) - max_age, *anchor])]
+        where = "INDEXED BY idx_phones_seen WHERE category='mobiles' AND" if phones else "INDEXED BY idx_products_seen_norm WHERE"
+        since = int(time.time()) - max_age
+        names = None if phones else self.names()
+        ids = names.holding(anchor, since) if names else [r[0] for r in self.con.execute(
+            f"SELECT rowid FROM products {where} last_seen>=? AND ({likes})", [since, *anchor])]
         rows = []
         for i in range(0, len(ids), 500):              # then the whole rows, for the matches only
             chunk = ids[i:i + 500]
-            rows += self.con.execute(f"SELECT * FROM products WHERE rowid IN ({','.join('?' * len(chunk))})",
-                                     chunk).fetchall()
+            rows += self.con.execute(f"SELECT * FROM products WHERE rowid IN ({','.join('?' * len(chunk))}) AND last_seen>=?",
+                                     [*chunk, since]).fetchall()
         return rows
+
+    # ---------- the names in memory (names.py) ----------
+    NAMES_FROM = 20_000              # products; a smaller shop is searched from the file as fast
+
+    def names(self):
+        """The names in memory, with what the crawl saw since. None: not read yet (a thread is on it), search the file."""
+        if (self.con.execute("SELECT MAX(rowid) FROM products").fetchone()[0] or 0) < self.NAMES_FROM:
+            return None
+        mark = self.meta_get("merged_rows_at")         # rows that came from another copy were not "seen just now"
+        names = getattr(self, "_names", None)
+        if names is None or names.mark != mark or len(names) > names.first * 1.5 + 5000:
+            self._read_names()
+            names = getattr(self, "_names", None)
+            if names is None or names.mark != mark:
+                return None
+        with names.lock:
+            names.add_new(self.con.execute("SELECT rowid, norm, last_seen FROM products INDEXED BY idx_products_seen_norm "
+                                           "WHERE last_seen>=?", (names.upto - 5,)).fetchall())
+        return names
+
+    def _read_names(self) -> None:
+        if getattr(self, "_reading_names", False):
+            return
+        self._reading_names = True
+        try:
+            threading.Thread(target=self.load_names, name="names", daemon=True).start()
+        except RuntimeError:                           # a host without threads: read them now
+            self.load_names()
+
+    def load_names(self) -> int:
+        """Read every name into memory, on a connection of its own (half a second)."""
+        from .names import Names
+        names, con = Names(), None
+        try:
+            names.mark = self.meta_get("merged_rows_at")
+            con = self.reader()
+            names.first = names.add(con.execute("SELECT rowid, norm, last_seen FROM products INDEXED BY idx_products_seen_norm "
+                                                "WHERE last_seen>=? ORDER BY last_seen", (int(time.time()) - 15 * 86400,)))
+            self._names = names
+        except sqlite3.Error as e:                     # closing down, or a busy disk: the file answers meanwhile
+            log.info("names: %s", e)
+        finally:
+            self._reading_names = False
+            if con is not None and con is not self.con:
+                con.close()
+        return names.first
 
     def search(self, query: str, max_age: int = 3 * 86400, limit: int = 400) -> list[sqlite3.Row]:
         """Products seen lately whose title contains every word of the query (any spelling)."""
@@ -499,8 +549,10 @@ class DB:
         if not terms:
             return []
         by_model = self._phone_rows(query, max_age)
-        rows = self._maybe(terms, max_age)
-        rows = [r for r in rows if matches(r["title"], terms, r["norm"])]
+        only = bool(by_model) or phones_only           # the rest of the shop is looked through when no phone fits
+        rows = [r for r in self._maybe(terms, max_age, phones=only) if matches(r["title"], terms, r["norm"])]
+        if only and not by_model and not rows:
+            rows = [r for r in self._maybe(terms, max_age) if matches(r["title"], terms, r["norm"])]
         if by_model:                                   # a phone was named: that phone, however its title is written
             text = [r for r in rows if r["category"] == "mobiles"]
             rows = list({r["key"]: r for r in [*text, *by_model]}.values())
@@ -516,11 +568,13 @@ class DB:
                 called, begin = found
                 have = {r["key"] for r in out}
                 look = re.compile(r"(?<![a-z])(?:" + "|".join(begin) + ")") if begin else None
-                con = self.reader()                          # 100,000 names to look through: the bot doesn't wait for it
+                con, known = self.reader(), self.names()     # 100,000 names to look through: the bot doesn't wait for it
                 try:
-                    names = con.execute("SELECT rowid, norm FROM products INDEXED BY idx_products_seen_norm WHERE last_seen>=?",
-                                        (int(time.time()) - max_age,)).fetchall() if look else []
-                    near = [r[0] for r in names if look.search(r[1]) and len(_AR3.findall(r[1])) < 3]
+                    since = int(time.time()) - max_age
+                    names = [] if not look else known.matching(re.compile(look.pattern.encode()), since) if known else [
+                        r for r in con.execute("SELECT rowid, norm FROM products INDEXED BY idx_products_seen_norm WHERE last_seen>=?",
+                                               (since,)) if look.search(r[1])]
+                    near = [r[0] for r in names if len(_AR3.findall(r[1])) < 3]
                     ids = []
                     for i in range(0, len(near), 500):
                         chunk = near[i:i + 500]
@@ -611,8 +665,9 @@ class DB:
             return []
         brand, part, storage = named
         rows = [r for r in self.con.execute(
-            "SELECT * FROM products WHERE category='mobiles' AND last_seen>=? AND model_key LIKE ?",
-            (int(time.time()) - max_age, f"{brand}|{part}%")).fetchall()
+            "SELECT * FROM products INDEXED BY idx_products_model WHERE category='mobiles' AND last_seen>=? "
+            "AND model_key>=? AND model_key<?",
+            (int(time.time()) - max_age, f"{brand}|{part}", f"{brand}|{part}\uffff")).fetchall()
             if _model_part(r["model_key"]) == part and (not storage or r["model_key"].split("|")[2] == str(storage))]
         # words the model didn't use: a colour, the RAM, "5g"
         rest = [w for i, w in enumerate(words) if self._read_phone(words[:i] + words[i + 1:]) == named]
@@ -878,17 +933,15 @@ class DB:
         if r["category"] == "mobiles" and below_flagship_floor(mk, r["last_price"]):
             return True
         base = "|".join(mk.split("|")[:2])
-        cache = self.__dict__.get("_base_median")
-        if not cache:            # every model's median in one pass (one query per model took seconds)
-            groups: dict[str, list[float]] = {}
-            for key, price in self.con.execute(
-                    "SELECT model_key, last_price FROM products WHERE model_key IS NOT NULL AND last_seen>=?",
-                    (int(time.time()) - 14 * 86400,)):
-                groups.setdefault("|".join(key.split("|")[:2]), []).append(price)
-            cache = {b: (sorted(v)[len(v) // 2] if len(v) >= 3 else None) for b, v in groups.items()}
-            cache["_"] = None    # filled, even with no models
-            self._base_median = cache
-        median = cache.get(base)
+        cache = self.__dict__.setdefault("_base_median", {})
+        if base not in cache:
+            since = int(time.time()) - 14 * 86400
+            v = sorted(x[0] for x in self.con.execute(
+                "SELECT last_price FROM products INDEXED BY idx_products_model WHERE model_key=? AND last_seen>=? UNION ALL "
+                "SELECT last_price FROM products INDEXED BY idx_products_model WHERE model_key>=? AND model_key<? AND last_seen>=?",
+                (base, since, base + "|", base + "|\uffff", since)))
+            cache[base] = v[len(v) // 2] if len(v) >= 3 else None
+        median = cache[base]
         return bool(median) and r["last_price"] < median * 0.5
 
     @staticmethod
@@ -1043,8 +1096,8 @@ class DB:
         suffix = "|".join(parts[3:])
         best = None
         for r in self.con.execute(
-                "SELECT * FROM products WHERE model_key LIKE ? AND last_seen>=? AND last_price>0",
-                (f"{parts[0]}|{parts[1]}|%", int(time.time()) - 3 * 86400)):
+                "SELECT * FROM products INDEXED BY idx_products_model WHERE model_key>=? AND model_key<? AND last_seen>=? "
+                "AND last_price>0", (f"{parts[0]}|{parts[1]}|", f"{parts[0]}|{parts[1]}|\uffff", int(time.time()) - 3 * 86400)):
             p2 = r["model_key"].split("|")
             if len(p2) < 3 or not p2[2].isdigit() or int(p2[2]) <= size or "|".join(p2[3:]) != suffix:
                 continue
@@ -1128,8 +1181,8 @@ class DB:
             f"""SELECT key, price, ts FROM prices WHERE key IN ({q}) AND ts>=?
                 UNION ALL SELECT key, price, MAX(ts) FROM prices WHERE key IN ({q}) AND ts<? GROUP BY key
                 ORDER BY ts""", [*keys, start, *keys, start]).fetchall()
-        seen = {r[0]: int(self.con.execute("SELECT MAX(last_seen) FROM products WHERE key=?", (r[0],)).fetchone()[0]
-                          or now) for r in rows}
+        last = dict(self.con.execute(f"SELECT key, last_seen FROM products WHERE key IN ({q})", keys).fetchall())
+        seen = {r[0]: int(last.get(r[0]) or now) for r in rows}
         lows: dict[int, float] = {}
         series: dict[str, list] = {}
         for k, price, ts in rows:
@@ -1429,6 +1482,30 @@ class DB:
         if price < last["price"] * 0.98:
             return True
         return time.time() - last["ts"] > cooldown and price < last["price"]
+
+    def others_sent(self, chat_id, seconds: int = 86400) -> int:
+        """How many alerts about anything but phones this chat got lately."""
+        return self.con.execute(
+            "SELECT COUNT(*) FROM alerts a JOIN products p ON p.key=a.key WHERE a.chat_id=? AND a.ts>=? "
+            "AND p.category<>'mobiles'", (chat_id, int(time.time()) - seconds)).fetchone()[0]
+
+    def family_low(self, model_key: str, store: str, max_age: int = 2 * 86400) -> float | None:
+        """The cheapest price of the same phone in any storage size at the other stores."""
+        name = "|".join(model_key.split("|")[:2]) + "|"
+        return self.con.execute(
+            "SELECT MIN(last_price) FROM products WHERE model_key>=? AND model_key<? AND store<>? AND last_seen>=? "
+            "AND oos_at IS NULL AND COALESCE(tax,'')<>'unpaid'",
+            (name, name + "\uffff", store, int(time.time()) - max_age)).fetchone()[0]
+
+    def told_of_model(self, chat_id, key: str, price: float, seconds: int = 3 * 86400) -> bool:
+        """Did this chat hear lately of the same model (another colour or store) at this price or less?"""
+        row = self.con.execute("SELECT model_key FROM products WHERE key=?", (key,)).fetchone()
+        if row is None or not row["model_key"] or row["model_key"].endswith("|0"):
+            return False
+        return self.con.execute(
+            "SELECT 1 FROM alerts a JOIN products p ON p.key=a.key WHERE a.chat_id=? AND a.ts>=? AND p.model_key=? "
+            "AND a.key<>? AND a.price<=? LIMIT 1",
+            (chat_id, int(time.time()) - seconds, row["model_key"], key, price * 1.005)).fetchone() is not None
 
     def sent_within(self, chat_id, key: str, seconds: int) -> bool:
         row = self.con.execute(

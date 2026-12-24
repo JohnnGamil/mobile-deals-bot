@@ -12,5 +12,6 @@ tmp
 venv
 .venv
 tests
-webapp
+webapp/s
+webapp/data.json
 **/__pycache__

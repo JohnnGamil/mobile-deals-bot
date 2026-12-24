@@ -108,12 +108,16 @@ def analyze(db: DB, p: Product, now: int | None = None) -> DealInfo:
         points=len(past) if span >= MIN_SPAN else min(len(past), MIN_POINTS - 1),
     )
     info.drop_vs_avg = max(0.0, pct(info.avg30, p.price))
-    recent = [r["price"] for r in past if r["ts"] >= now - 2 * DAY]
-    if recent and p.price > min(recent) * 1.005:
-        info.drop_vs_avg = 0.0     # it fell earlier and is going back up now: that drop isn't today's deal
     info.drop_vs_prev = max(0.0, pct(info.prev, p.price))
+    day_ago = next((r["price"] for r in reversed(past) if r["ts"] <= now - DAY), None)
+    if day_ago:                    # 2,000 for a week, 4,999 since the morning, 1,699 now: 15% off, not 66%
+        info.drop_vs_prev = min(info.drop_vs_prev, max(0.0, pct(day_ago, p.price)))
     if len(past) >= 2 and p.price >= past[-2]["price"] * 0.98:
         info.drop_vs_prev = 0.0    # back where it was before one high reading: a blip, not a drop
+    recent = [r["price"] for r in past if r["ts"] >= now - 3 * DAY]
+    if recent and p.price > min(recent) * 1.005:
+        # it fell earlier and is going back up now, or its sellers take turns (6,970, 34,970, 9,970...): not today's deal
+        info.drop_vs_avg = info.drop_vs_prev = 0.0
     if prices30:
         mid = sorted(prices30)[len(prices30) // 2]
         info.drop_vs_avg = min(info.drop_vs_avg, max(0.0, pct(mid, p.price)))   # one odd high reading can't make a drop

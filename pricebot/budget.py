@@ -125,9 +125,36 @@ class Meter:
         return f"{t.tm_mday}/{t.tm_mon}"
 
 
+def cached_now(root: Path = CGROUP) -> int:
+    """Bytes of files the system keeps in memory for this container."""
+    try:
+        for line in (root / "memory.stat").read_text().splitlines():
+            if line.startswith("file "):
+                return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
+def drop_cache(paths: list[str]) -> None:
+    """Let go of the disk cache of the database's files, from a process of its own. Never open them here by hand:
+    POSIX gives up all of a process's locks on a file with the first close, SQLite's too, and the crawl process then
+    takes itself for the last one out and clears the log away under our feet (seen in the trial of 24 December:
+    "database disk image is malformed")."""
+    if os.name == "nt":
+        return
+    import subprocess
+    for p in paths:
+        try:
+            subprocess.run(["dd", f"if={p}", "iflag=nocache", "count=0", "status=none"], timeout=20, check=False,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            return
+
+
 def give_back(paths: list[str] = ()) -> None:
-    """Return memory we don't need: freed heap, and the disk cache of files read whole (the container is charged for
-    both). Linux only; elsewhere it does nothing."""
+    """Return memory we don't need: freed heap, and the disk cache of code files read whole (the container is charged
+    for both). Linux only; elsewhere it does nothing. For the database's files: drop_cache()."""
     if not hasattr(os, "posix_fadvise"):
         return
     try:

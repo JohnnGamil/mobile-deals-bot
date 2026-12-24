@@ -2338,14 +2338,16 @@ def test_arabic_names_checked_by_hand():
 def test_alert_headline_is_plain():
     db = DB(":memory:")
     sc = Scanner(Config(), db, {}, None)
-    p = _prod("jumia", "k1", "KIMBO AROMA INTENSO 250 GM - Bag", 626, category="ملابس وأحذية")
+    p = _prod("jumia", "k1", "ثلاجة شارب 16 قدم نوفروست", 12000, category="ثلاجات وديب فريزر")
     db.record(p)
     d = analyze(db, p)
-    d.others, d.vs_others, d.others_from_listing = [("noon", 1090, None)], 43, False
+    d.others, d.vs_others, d.others_from_listing = [("noon", 21000, None), ("raya", 22000, None)], 43, False
     r = sc.reason_other(p, d, 10)
-    assert r == "🏷️ أرخص من باقي المتاجر بـ <b>43%</b>" and "ملابس" not in r     # the % up front, in bold
+    assert r == "🏷️ أرخص من باقي المتاجر بـ <b>43%</b>" and "ثلاجات" not in r     # the % up front, in bold
     text = deal_text(p, d, r)
-    assert "أقرب سعر ليه: Noon" in text and "هتوفر <b>464 ج.م</b>" in text and text.count("أرخص") == 1
+    assert "أقرب سعر ليه: Noon" in text and "هتوفر <b>9,000 ج.م</b>" in text and text.count("أرخص") == 1
+    d.others = d.others[:1]
+    assert sc.reason_other(p, d, 10) is None                                     # one other store can be the odd one
 
 
 def test_db_copy_never_hangs():
@@ -3079,3 +3081,483 @@ def test_a_phone_over_the_budget_is_not_answered_with_its_cases():
     assert db.budget_search("A57", None, 15000)[1] == []
     assert [r["row"]["last_price"] for r in db.budget_search("جراب A57", None, 15000)[1]] == [219]
     assert {r["row"]["last_price"] for r in db.budget_search("A57", None, 20000)[1]} == {19000}
+
+
+# ---------- alerts worth sending ----------
+def _fallen(db, p, was, days=6, others=()):
+    """A product seen at `was` for some days, then at its price now; other stores sell the same model."""
+    import dataclasses
+    now = int(time.time())
+    for n in range(days, 0, -1):
+        db.record(dataclasses.replace(p, price=was), now=now - n * DAY)
+    for store, price in others:
+        db.record(dataclasses.replace(p, store=store, price=price, url=f"https://{store}.test/{p.sku}"), now=now - 3600)
+    db.record(p, now=now)
+    return analyze(db, p)
+
+
+def test_a_phone_at_the_lowest_price_in_the_market_is_news_long_before_20_percent():
+    db = DB(":memory:")
+    sc = Scanner(Config(), db, {}, None)
+    p = Product("vodafone", "i17", "Apple iPhone 17 512GB", 79899, "https://v.test/i17", category="mobiles", brand="apple")
+    d = _fallen(db, p, 88000, others=[("btech", 86000), ("raya", 87500)])
+    r = sc.reason_for(p, d, 20)
+    assert r and "<b>9%</b>" in r and "أرخص سعر في السوق" in r and "8,101" in r, r                 # percent and pounds
+    assert sc.reason_for(p, d, 45) is None                             # somebody who asked for very big drops only
+    p = Product("jumia", "s26", "Samsung Galaxy S26 256GB", 50777, "https://j.test/s26", category="mobiles", brand="samsung")
+    d = _fallen(db, p, 53900, others=[("btech", 52000)])
+    assert sc.reason_for(p, d, 20).startswith("⭐ 🏆")                   # the favourite brand: from 5%
+    db.record(Product("raya", "s26", "Samsung Galaxy S26 256GB", 48000, "https://r.test/s26", category="mobiles", brand="samsung"))
+    assert sc.reason_for(p, analyze(db, p), 20) is None                # somebody sells it for less: not the moment
+    p = Product("jumia", "a07", "Samsung Galaxy A07 64GB", 5700, "https://j.test/a07", category="mobiles", brand="samsung")
+    assert sc.reason_for(p, _fallen(db, p, 6020, others=[("btech", 5900)]), 20) is None          # 320 pounds: no news
+
+
+def test_a_first_fall_counts_when_two_other_stores_are_dearer():
+    db = DB(":memory:")
+    sc = Scanner(Config(), db, {}, None)
+    p = Product("vodafone", "17w", "iPhone 17 512GB White", 79899, "https://v.test/17w", category="mobiles", brand="apple")
+    d = _fallen(db, p, 98999, days=1, others=[("btech", 99999)])
+    assert not d.has_history and sc.reason_for(p, d, 20) is None          # seen once before, one store to compare with
+    db.record(Product("raya", "17w", "iPhone 17 512GB White", 98500, "https://r.test/17w", category="mobiles", brand="apple"))
+    r = sc.reason_for(p, analyze(db, p), 20)
+    assert r and "<b>19%</b>" in r and "19,100" in r, r
+
+
+def test_a_price_that_jumps_around_or_was_silly_is_no_fall():
+    db = DB(":memory:")
+    sc = Scanner(Config(), db, {}, None)
+    now = int(time.time())
+    p = _prod("jumia", "smart20", "Infinix Smart 20 4G 64GB 4GB RAM", 9970, category="mobiles")
+    for hours, price in ((60, 12270), (58, 26970), (50, 6970), (40, 34970), (20, 42970), (4, 24000)):
+        db.record(_prod("jumia", "smart20", p.title, price, category="mobiles"), now=now - hours * 3600)
+    db.record(p, now=now)
+    d = analyze(db, p)
+    assert d.best_drop == 0 and sc.reason_for(p, d, 20) is None           # it was 6,970 two days ago
+    p = _prod("amazon", "18pm", "Apple iPhone 18 Pro Max 256GB", 112925, category="mobiles")
+    d = _fallen(db, p, 179500, others=[("alsheikh", 110000), ("kimo", 115555)])
+    assert d.best_drop > 30 and sc.reason_for(p, d, 20) is None           # a seller's silly price came back to the market's
+    p = _prod("noon", "a06", "Samsung Galaxy A06", 9142, category="mobiles")
+    assert sc.reason_for(p, _fallen(db, p, 17414), 20) is None            # which storage? nothing to compare it with
+    db.record(_prod("jumia", "a06-64", "Samsung Galaxy A06 64GB", 11900, category="mobiles"))
+    assert sc.reason_for(p, analyze(db, p), 20)                           # cheaper than even the smallest one elsewhere
+
+
+def test_other_things_need_a_real_fall_that_saves_real_money():
+    db = DB(":memory:")
+    sc = Scanner(Config(), db, {}, None)
+
+    def why(sku, title, was, price, category, **kw):
+        p = _prod("jumia", sku, title, price, category=category)
+        return sc.reason_other(p, _fallen(db, p, was, **kw), 20)
+    assert "<b>40%</b>" in why("t1", "شاشة سامسونج 55 بوصة UA55DU7000", 20000, 12000, "تلفزيونات")
+    r = why("t9", "شاشة ال جي 55 بوصة 55UA73006LA", 29999, 24999, "تلفزيونات", others=[("btech", 27500)])
+    assert "<b>17%</b>" in r and "أرخص سعر في السوق" in r and "5,000" in r                        # the cheapest anywhere
+    assert why("t8", "شاشة ال جي 50 بوصة 50UA73006LA", 29999, 24999, "تلفزيونات") is None         # 17%, and nobody to compare
+    assert why("t2", "LC Waikiki طقم أطفال", 840, 559, "ملابس وأحذية") is None                  # 281 pounds of clothes
+    assert why("t3", "بنطلون جينز رجالي", 2400, 1200, "ملابس وأحذية") is not None               # half price, 1,200 saved
+    assert why("t4", "شفاط حمام 30 سم", 600, 440, "تكييفات ومراوح") is None                     # 160 pounds
+    assert why("t5", "Toshiba جهاز طهي غاز 5 شعلات", 150000, 21940, "بوتاجازات وأفران") is None  # the old price was a mistake
+
+
+def test_a_chat_gets_the_best_few_other_things_a_day_and_each_phone_once():
+    db = DB(":memory:")
+    sent = []
+
+    async def notify(chat, p, d, reason=""):
+        sent.append(p.sku)
+    sc = Scanner(Config(), db, {}, notify)
+    db.ensure_user(7)
+    db.set_user(7, min_drop=20)
+    users = db.users()
+    found = []
+    for n in range(6):
+        p = _prod("jumia", f"tv{n}", f"شاشة ال جي {40 + n} بوصة موديل UQ{n}000", 10000, category="تلفزيونات")
+        found.append((p, _fallen(db, p, 15000 + n * 1000)))
+    for colour in ("Black", "Blue"):
+        p = Product("jumia", colour, f"Samsung Galaxy A57 256GB 8GB RAM - {colour}", 20000, f"https://j.test/{colour}",
+                    category="mobiles", brand="samsung")
+        found.append((p, _fallen(db, p, 26000)))
+    found.sort(key=lambda x: -sc.worth(*x))
+
+    async def run():
+        for _ in range(4):                                   # four crawls: the same prices again are no news either
+            to = {}
+            for p, d in found:
+                await sc.handle(p, d, users, to, True)
+    asyncio.run(run())
+    assert sent[0] in ("Black", "Blue") and len([x for x in sent if not x.startswith("tv")]) == 1, sent
+    assert [x for x in sent if x.startswith("tv")][:3] == ["tv5", "tv4", "tv3"]                 # the biggest falls first
+    db2 = DB(":memory:")
+    db2.ensure_user(7)
+    db2.set_user(7, min_drop=20)
+    for n in range(8):
+        db2.record(_prod("jumia", f"x{n}", f"خلاط {n}", 900, category="أجهزة مطبخ صغيرة"))
+        db2.mark_alert(7, f"jumia:x{n}", 900)
+    assert db2.others_sent(7) == 8
+    sent.clear()
+    sc2 = Scanner(Config(), db2, {}, notify)
+    p = _prod("jumia", "tvx", "شاشة ال جي 55 بوصة موديل UQ9000", 10000, category="تلفزيونات")
+    asyncio.run(sc2.handle(p, _fallen(db2, p, 20000), db2.users(), {}, True))
+    assert sent == []                                        # eight already today
+
+
+# ---------- the crawl beside the bot ----------
+def test_a_summary_goes_out_whole_and_a_night_deal_without_a_sound():
+    import types
+    from pricebot.bot import PriceBot
+    db, sent = DB(":memory:"), []
+
+    class FakeBot:
+        async def send_message(self, chat, text, **kw):
+            sent.append((text, kw.get("disable_notification")))
+    b = types.SimpleNamespace(db=db, app=types.SimpleNamespace(bot=FakeBot()), PACE=PriceBot.PACE, in_worker=True)
+    for name in ("deliver", "_send_now", "drain_outbox"):
+        setattr(b, name, types.MethodType(getattr(PriceBot, name), b))
+
+    async def run():
+        for part in ("part 1", "part 2", "part 3"):
+            await b.deliver(1, part, paced=False)            # the worker's evening summary
+        await b.deliver(1, "a deal", prio=30)
+        await b.deliver(1, "at night", paced=False, silent=True)
+        assert sent == []                                    # the worker never sends
+        b.in_worker = False
+        b._next_alert_at = {"1": time.time() + 60}           # a deal went out a moment ago
+        await b.drain_outbox()
+    asyncio.run(run())
+    assert sent == [("part 1", False), ("part 2", False), ("part 3", False), ("at night", True)]
+    assert db.outbox_count(1) == 1                           # the deal waits for its turn
+
+
+def test_the_bot_reads_while_the_crawl_process_writes():
+    import tempfile
+    path = os.path.join(tempfile.mkdtemp(dir=os.environ.get("TEMP")), "w.db")
+    bot, crawl = DB(path, wal=True), DB(path, wal=True)
+    crawl.record(_prod("jumia", "1", "شاشة 55 بوصة", 9000))
+    crawl.con.execute("UPDATE products SET last_price=8000")                 # not committed yet
+    t = time.time()
+    assert bot.product("jumia:1")["last_price"] == 9000 and time.time() - t < 1
+    crawl.con.commit()
+    assert bot.product("jumia:1")["last_price"] == 8000
+    bot.con.close()
+    crawl.con.close()
+    assert not os.path.exists(path + "-wal")                                 # closed: one file again (GitHub keeps only that)
+
+
+def test_nothing_the_bot_does_leaves_the_database_locked():
+    db = DB(":memory:")
+    p = _prod("jumia", "1", "Samsung Galaxy A57 256GB", 20000, category="mobiles")
+    db.record(p)
+    row = db.product(p.key)
+    steps = {
+        "record": lambda: db.record(p), "ensure_user": lambda: db.ensure_user(5), "set_user": lambda: db.set_user(5, min_drop=10),
+        "watch": lambda: db.add_watch(5, p.key, 100), "unwatch": lambda: db.remove_watch(5, p.key),
+        "keyword": lambda: db.add_keyword(5, "a57"), "no keyword": lambda: db.remove_keyword(5, "a57"),
+        "model": lambda: db.add_model_watch(5, row["model_key"], "A57", 1.0), "best": lambda: db.set_model_best(5, row["model_key"], 2.0),
+        "no model": lambda: db.remove_model_watch(5, row["model_key"]), "hold": lambda: db.hold(5, p.key, 1, "r"),
+        "held": lambda: db.take_held(), "search": lambda: db.log_search("a57", 5), "trending": lambda: db.trending(),
+        "outbox": lambda: db.outbox_add(5, "x"), "chats": lambda: db.outbox_chats(int(time.time()) + 9 * 3600),
+        "pop": lambda: db.outbox_pop(5), "clear": lambda: db.outbox_clear(5), "alert": lambda: db.mark_alert(5, p.key, 1),
+        "sold out": lambda: db.record_sold_out(p), "out": lambda: db.mark_out_of_stock(p), "codes": lambda: db.save_codes(
+            [{"store": "noon", "code": "A", "details": "10%"}]), "own codes": lambda: db.own_noon_codes(),
+        "plan": lambda: db.set_store_installment("twob", None), "prune": lambda: db.prune(), "meta": lambda: db.meta_set("a", 1),
+    }
+    for name, step in steps.items():
+        step()
+        assert not db.con.in_transaction, name
+
+
+def test_finished_lists_travel_from_the_worker_to_the_bot():
+    import tempfile, types
+    from pricebot import worker
+    path = os.path.join(tempfile.mkdtemp(dir=os.environ.get("TEMP")), "l.db")
+
+    def make():
+        return types.SimpleNamespace(db=types.SimpleNamespace(path=path, stock_version=3), scanner=types.SimpleNamespace())
+    w, b = make(), make()
+    now = time.time()
+    w.scanner._top_cache = {(None, "mobiles"): (now, 60, ["new"], 0)}
+    w._week_cache, w._texts = {"a,b": (now, {"n": 1})}, {"drops": (now, "text")}
+    assert worker.load_lists(b) == 0                                         # nothing yet
+    worker.save_lists(w)
+    b.scanner._top_cache = {(None, "mobiles"): (now - 500, 60, ["old"], 3), ("oppo", "mobiles"): (now - 500, 60, ["old"], 3)}
+    assert worker.load_lists(b) == 3
+    assert b.scanner._top_cache == {(None, "mobiles"): (now, 60, ["new"], 3)} and b._texts["drops"][1] == "text"
+    row = DB(":memory:").con.execute("SELECT 'x' AS title, 5 AS price").fetchone()
+    w._week_cache = {"a,b": (now + 1, {"new": [row]})}                       # rows of the database travel too
+    worker.save_lists(w)
+    worker.load_lists(b)
+    got = b._week_cache["a,b"][1]["new"][0]
+    assert got["title"] == "x" and got[1] == 5 and tuple(got.keys()) == ("title", "price")
+    worker.lists_file(path).write_bytes(b"from another version")
+    assert worker.load_lists(b) == 0
+
+
+def test_only_one_crawl_at_a_time():
+    import tempfile
+    from pricebot.worker import Lock
+    path = os.path.join(tempfile.mkdtemp(dir=os.environ.get("TEMP")), "x.lock")
+    a, b = Lock(path), Lock(path)
+    assert a.take() and not b.take()
+    a.free()
+    assert b.take()
+    b.free()
+
+
+# ---------- the free servers ----------
+def _token(value="123456:TESTTESTTESTTESTTESTTESTTESTTEST", **env):
+    """BOT_TOKEN (and more) set for a test; returns the function that puts everything back."""
+    env = {"BOT_TOKEN": value, "SERVERS_FROM_ENV_FILE": "0", **env}
+    old = {k: os.environ.get(k) for k in env}
+    os.environ.update(env)
+
+    def back():
+        for k, v in old.items():
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+    return back
+
+
+def test_two_copies_exchange_what_changed():
+    import tempfile
+    from pricebot import servers
+    back, d = _token(), tempfile.mkdtemp(dir=os.environ.get("TEMP"))
+    try:
+        laptop, server = DB(os.path.join(d, "a.db")), DB(os.path.join(d, "b.db"))
+        now = int(time.time())
+        laptop.record(_prod("jumia", "old", "شاشة قديمة", 5000), now=now - 9 * DAY)
+        laptop.record(_prod("jumia", "new", "شاشة جديدة", 7000), now=now - 60)
+        laptop.meta_set("last_run", '{"at": 200}')
+        server.meta_set("last_run", '{"at": 100}')
+        server.ensure_user(9)
+        server.add_watch(9, "jumia:new", 6500)
+        path = servers.delta(laptop, now - 3600, True, {"from": "laptop", "at": now, "rows": 1})
+        blob = servers.pack(path)
+        assert b"SQLite" not in blob and len(blob) < 20000
+        got = servers.unpack(blob, d)
+        note = servers.take_in(server, got)
+        assert note == {"from": "laptop", "at": str(now), "rows": "1"}
+        assert server.product("jumia:new")["last_price"] == 7000 and server.product("jumia:old") is None
+        assert server.meta_get("last_run") == '{"at": 200}' and server.meta_get("link:from") == ""
+        back_path = servers.delta(server, now, rows=False)                   # people only: the watch travels, no prices
+        servers.take_in(laptop, back_path)
+        assert [w["key"] for w in laptop.watches(9)] == ["jumia:new"]
+        try:
+            servers.unseal(blob[:-9] + b"tampered=")
+            assert False
+        except Exception as e:
+            assert type(e).__name__ == "InvalidToken"
+        assert servers.pass_ok(servers.pass_note()) and not servers.pass_ok(servers.pass_note(now - 3600))
+        assert not servers.pass_ok("") and not servers.pass_ok(f"{now}.x")
+        for x in (laptop, server):
+            x.con.close()
+    finally:
+        back()
+
+
+def test_messages_move_to_the_next_server_and_back():
+    from types import SimpleNamespace as NS
+    from pricebot import servers
+    back = _token(SERVERS="https://a.test, https://b.test/")
+    state, real, hook = {}, servers.health, [""]
+    info = NS(url="", pending_update_count=0, last_error_date=None)
+
+    class Tg:
+        async def get_webhook_info(self):
+            info.url = hook[0]
+            return info
+
+        async def set_webhook(self, url, secret_token, **kw):
+            assert secret_token == servers.hook_secret() and url.endswith(servers.hook_path())
+            hook[0], info.last_error_date = url, None
+
+        async def delete_webhook(self, **kw):
+            hook[0] = ""
+
+    async def health(base, *a, **k):
+        return state.get(base)
+    servers.health = health
+    up = {"ready": True, "resting": "", "role": "main"}
+    backup = {**up, "role": "backup"}
+
+    async def run():
+        ref = servers.Referee(Tg(), patience=2)
+        state.update({"https://a.test": up, "https://b.test": backup})
+        assert await ref.look() is up and ref.main and hook[0].startswith("https://a.test/tg/")
+        state["https://a.test"] = None
+        await ref.look()
+        assert ref.active == "https://a.test"                                # one miss: a hiccup
+        await ref.look()
+        assert ref.active == "https://b.test" and not ref.main and hook[0].startswith("https://b.test/tg/")
+        state["https://a.test"] = {**up, "resting": "until 24/1"}
+        await ref.look()
+        assert ref.active == "https://b.test"                                # it says itself that it can't
+        state["https://a.test"] = up
+        await ref.look()
+        assert ref.main and hook[0].startswith("https://a.test/")
+        info.pending_update_count, info.last_error_date = 4, time.time() - 20
+        await ref.look()                                                     # says it is well, yet nothing gets through
+        info.pending_update_count, info.last_error_date = 4, time.time() - 20
+        await ref.look()
+        assert ref.active == "https://b.test"
+        state.clear()
+        await ref.look()
+        assert await ref.look() is None and ref.active is None
+        await ref.release()
+        assert hook[0] == ""
+    try:
+        asyncio.run(run())
+        assert servers.listed() == ["https://a.test", "https://b.test"]
+    finally:
+        servers.health = real
+        back()
+
+
+def test_a_server_only_takes_what_carries_the_right_marks():
+    import json, types
+    from pricebot import servers
+    from pricebot.server import Web
+    back = _token()
+    fed = []
+
+    async def feed(u):
+        fed.append(u.update_id)
+    try:
+        web = Web(feed)
+        ask = lambda method, path, headers=None, body=b"": asyncio.run(web.answer(method, path, headers or {}, body))
+        code, _, body = ask("GET", "/health")
+        h = json.loads(body)
+        assert code == 200 and h["ready"] is False and h["bot"] == servers.secret("who")[:12] and "TEST" not in body.decode()
+        mark = {"x-telegram-bot-api-secret-token": servers.hook_secret()}
+        assert ask("POST", servers.hook_path(), mark, b"{}")[0] == 503       # not up yet: Telegram tries again
+        web.bot = types.SimpleNamespace(app=types.SimpleNamespace(bot=None), db=DB(":memory:"), scanner=types.SimpleNamespace(last_run={}))
+        update = json.dumps({"update_id": 5}).encode()
+        assert ask("POST", servers.hook_path(), {}, update)[0] == 403 and fed == []
+        assert ask("POST", servers.hook_path(), mark, update)[0] == 200 and ask("POST", servers.hook_path(), mark, update)[0] == 200
+        assert fed == [5]                                                    # Telegram sent it twice
+        assert ask("POST", "/sync", {}, b"junk")[0] == 403 and ask("GET", "/sync")[0] == 404 and ask("POST", "/x")[0] == 404
+        assert web.limit("/sync", {}) == 0 and web.limit("/sync", {"x-link": servers.pass_note()}) == servers.MAX_BODY
+    finally:
+        back()
+
+
+def test_a_free_allowance_lasts_the_month():
+    import tempfile
+    from datetime import datetime, timezone
+    from pathlib import Path
+    from pricebot import budget
+    at = lambda *a: datetime(*a, tzinfo=timezone.utc).timestamp()
+    assert budget.month_of("2026-12-24", at(2027, 1, 5)) == (at(2026, 12, 24), at(2027, 1, 24))
+    assert budget.month_of("2027-01-31", at(2027, 3, 1)) == (at(2027, 2, 28), at(2027, 3, 31))      # February has no 31st
+    root = Path(tempfile.mkdtemp(dir=os.environ.get("TEMP")))
+    (root / "memory.current").write_text("200000000")
+    (root / "cpu.stat").write_text("usage_usec 1000000\nuser_usec 1")
+    db, t0 = DB(":memory:"), at(2026, 12, 24, 1)
+    m = budget.Meter(db, 5, "2026-12-24", root=root)
+    m.tick(t0)
+    (root / "cpu.stat").write_text("usage_usec 61000000\nuser_usec 1")
+    spent = m.tick(t0 + 600)                                                 # ten minutes, 0.2 GB, a minute of processor
+    assert abs(spent - (10 * 0.2 * 0.000231 + 0.000463 + 10 * 0.5 * 0.00000347)) < 1e-5
+    assert m.state(t0 + 600) == "ok"
+    db.meta_set("spent:2026-12-24", 2.0)
+    assert m.state(t0 + 3 * DAY) == "save" and m.state(t0 + 20 * DAY) == "ok"
+    db.meta_set("spent:2026-12-24", 4.9)
+    assert m.state(t0 + 20 * DAY) == "rest" and m.until(t0) == "24/1"
+    assert m.state(at(2027, 1, 25)) == "ok"                                  # a new month
+    assert budget.Meter(db, 0).state() == "ok"
+
+
+def test_a_server_that_was_down_at_eight_sends_the_summary_when_it_is_back():
+    import types
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from pricebot.bot import PriceBot
+    db, ran = DB(":memory:"), []
+
+    def apart(kind):
+        async def job(c):
+            ran.append(kind)
+        return job
+    b = types.SimpleNamespace(db=db, _apart=apart)
+    look = lambda *a: asyncio.run(PriceBot.missed_summaries(b, datetime(*a, tzinfo=ZoneInfo("Africa/Cairo"))))
+    assert look(2026, 12, 25, 20, 5) == [] and look(2026, 12, 25, 11, 0) == []           # 20:00's own job is on it
+    assert look(2026, 12, 25, 20, 40) == ["digest", "weekly"]                            # a Friday
+    db.meta_set("digest_day", "2026-12-26")
+    assert look(2026, 12, 26, 21, 0) == []
+
+
+def test_a_waiting_cloud_run_does_not_keep_the_laptop_quiet():
+    from pricebot import handoff
+    keep = handoff.BEAT_OK_AT
+    pause = {"name": "pause", "status": "waiting", "steps": []}
+    try:
+        handoff.BEAT_OK_AT = time.time()
+        assert handoff.run_is_answering([pause]) is False
+        assert handoff.run_is_answering([{**pause, "status": "completed"}, {"name": "run", "status": "in_progress", "steps": []}]) is True
+        handoff.BEAT_OK_AT = 0
+        assert handoff.run_is_answering([pause]) is True                     # it can't know the laptop is on
+    finally:
+        handoff.BEAT_OK_AT = keep
+
+
+def test_a_backup_server_answers_a_link_from_memory():
+    from pricebot.stores import Jumia, StoreBlocked
+    db = DB(":memory:")
+    store = Jumia(None, "x")
+    sc = Scanner(Config(), db, {"jumia": store}, None)
+    sc.offline = True
+    url = "https://www.jumia.com.eg/ar/thing-123.html"
+    db.record(Product("jumia", "1", "خلاط براون 600 وات", 1500, url), now=int(time.time()) - 2 * DAY)
+    p, d = asyncio.run(sc.check_product(url))
+    assert p.price == 1500
+    try:
+        asyncio.run(sc.check_product("https://www.jumia.com.eg/ar/other-9.html"))
+        assert False
+    except StoreBlocked:
+        pass
+
+
+def test_the_names_in_memory_find_what_the_file_finds():
+    import tempfile
+    from pricebot import sync
+    folder = tempfile.mkdtemp(dir=os.environ.get("TEMP"))
+    db, now = DB(os.path.join(folder, "n.db"), wal=True), int(time.time())
+    asked = ["غسالة", "غسالة توشيبا", "خلاط", "washing machine", "ثلاجة", "زعانف", "Samsung Galaxy A57", "مكنسة"]
+    add = lambda sku, title, ago=60, cat="غسالات": db.record(_prod("jumia", sku, title, 1000 + len(title), category=cat), now=now - ago)
+
+    def same(step):
+        db.NAMES_FROM = 0
+        assert db.names() is not None, step
+        mine = {q: sorted(r["key"] for r in db.search(q)) for q in asked}
+        db.NAMES_FROM = 10 ** 9
+        assert db.names() is None and mine == {q: sorted(r["key"] for r in db.search(q)) for q in asked}, step
+        return mine
+    add("1", "غسالة توشيبا 10 كيلو انفرتر", ago=3600)
+    add("2", "LG Washing Machine 9 Kg", ago=3000)
+    add("3", "خلاط براون 600 وات", ago=5 * DAY, cat="أجهزة مطبخ صغيرة")               # not seen for five days: not on offer
+    add("4", "SPURT Silicon Swimming Fins", cat="رياضة وألعاب أطفال")
+    db.NAMES_FROM = 0
+    db.load_names()
+    assert same("loaded")["غسالة"] == ["jumia:1", "jumia:2"]
+    add("5", "ثلاجة شارب 16 قدم", ago=0, cat="ثلاجات وديب فريزر")
+    add("2", "LG Dryer 9 Kg", ago=0)                                                 # the page has another name now
+    found = same("seen since")
+    assert found["ثلاجة"] == ["jumia:5"] and found["غسالة"] == ["jumia:1"]
+    db.con.execute("DELETE FROM products WHERE key='jumia:1'")
+    db.con.commit()
+    assert same("deleted")["غسالة"] == []
+    other = DB(os.path.join(folder, "o.db"))                                          # from the cloud: read an hour ago
+    other.record(_prod("noon", "9", "مكنسة هوفر 2000 وات", 3000, category="مكانس وتنظيف"), now=now - 3600)
+    other.con.close()
+    sync.merge_into(db, os.path.join(folder, "o.db"))
+    db.NAMES_FROM = 0
+    if db.names() is None:                                                           # a thread reads them again
+        t = time.time()
+        while (db.names() is None) and time.time() - t < 5:
+            time.sleep(0.02)
+    assert same("merged")["مكنسة"] == ["noon:9"]
+    db.NAMES_FROM = 0
+    for n in range(60):                                                              # a crawl, looked at sixty times
+        db.record(_prod("raya", f"w{n}", f"غسالة وايت ويل {n} كيلو", 9000 + n, category="غسالات"), now=now + n * 8)
+        db.names()
+    assert len(db.names().batches) <= 41 and len(same("many small batches")["غسالة"]) == 60
+    db.con.close()

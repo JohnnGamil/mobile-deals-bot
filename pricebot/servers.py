@@ -35,7 +35,7 @@ ALLOWED_UPDATES = ["message", "callback_query", "inline_query"]
 MARGIN = 20 * 60           # rows this much older than the last exchange go again: a crawl was under way then
 FRESH_S = 20 * 60          # the laptop counts as on for this long after it last spoke to a server
 SEAL_TTL = 15 * 60         # a sealed message older than this is refused
-FIRST_TIME = 3 * 86400     # two copies that never spoke: the products seen in these days (older ones aren't on sale)
+FIRST_TIME = 7 * 86400     # two copies that never spoke: the products seen in these days (older ones are hardly on sale)
 MAX_BODY = 60 * 1024 * 1024
 _ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
 

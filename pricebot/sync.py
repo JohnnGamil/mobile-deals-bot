@@ -204,6 +204,8 @@ def merge_into(db, other_path: str) -> None:
                 rows = f"{t}.rowid > {start} AND {t}.rowid <= {start + MERGE_STEP}" if big else ""
                 con.execute(sql.format(rows=rows, **names))
                 con.commit()
+        if con.execute("SELECT 1 FROM r.products LIMIT 1").fetchone():      # the names in memory miss these (DB.names)
+            con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('merged_rows_at', ?)", (str(time.time()),))
     finally:
         con.commit()
         con.execute("DETACH DATABASE r")

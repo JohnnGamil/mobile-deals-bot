@@ -124,7 +124,7 @@ class PriceBot:
         verdict = self.db.price_verdict(self.db.model_keys(row), p.price) if row else None
         text = deal_text(p, d, reason, verdict)
         await self.deliver(chat_id, text, self.deal_keyboard(p), photo=p.image if len(text) <= 1000 else None,
-                           prio=Scanner.saving_pct(p, d))               # the biggest saving goes out first
+                           prio=self.scanner.worth(p, d) if getattr(self, "scanner", None) else Scanner.saving_pct(p, d))
 
     # ---------- alerts go out one at a time: a minute or two apart, never ten at once ----------
     PACE = (60, 120)          # seconds between two alerts to the same chat (random, so it feels natural)
@@ -523,6 +523,7 @@ class PriceBot:
     async def first_lists(self, c=None) -> None:
         """/top and /week from the last crawl's lists; worked out now only when there are none (a first start)."""
         from . import worker
+        self.db.names()                                      # read the names into memory (in a thread of its own)
         if not await asyncio.to_thread(worker.load_lists, self):
             await self.make_lists()
 

@@ -1,6 +1,13 @@
 .env
 *.db
 *.db-journal
+*.db-wal
+*.db-shm
+*.lists
+*.lock
+*.part
+.npm-cache/
+VERSION
 bot*.log
 __pycache__/
 venv/

@@ -21,10 +21,12 @@ FILES = ("index.html", "data.json")
 def version(src: str = "webapp") -> str:
     """A short fingerprint of the page: put in the app's link, so Telegram loads a new page instead of its cache."""
     import hashlib
-    try:
-        return hashlib.sha1((Path(src) / "index.html").read_bytes()).hexdigest()[:8]
-    except OSError:
-        return "0"
+    for folder in (Path(src) if src else None, Path(__file__).resolve().parent.parent / "webapp"):
+        try:                                     # a server writes no app files of its own: the page it came with
+            return hashlib.sha1((folder / "index.html").read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:8]
+        except (OSError, TypeError):
+            continue
+    return "0"
 
 
 def link(base: str, query: str = "", src: str = "webapp") -> str:

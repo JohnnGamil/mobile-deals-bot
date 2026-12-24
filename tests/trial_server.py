@@ -1,7 +1,8 @@
 """A trial of the free servers' setup, run by GitHub on a machine as small as theirs (server-trial.yml).
 
     python tests/trial_server.py container     the Docker image with 0.5 GB and one processor, as on Railway
-    python tests/trial_server.py small         wsgi.py in one process without threads, as on PythonAnywhere
+    python tests/trial_server.py small         what is uploaded to PythonAnywhere, in one process without threads
+    python tests/trial_server.py commands      the Railway CLI still has the options deploy/railway.py uses
 
 Telegram is the stand-in from fake_telegram.py. The log is public: it holds times and sizes, never a message.
 """
@@ -80,7 +81,7 @@ def container():
                 "killed": dict(x.split() for x in inside("memory.events").splitlines())["oom_kill"]}
 
     env = {"TELEGRAM_API": TG, "PUBLIC_URL": A, "SERVERS": A, "BOOT_REPO": "JohnnGamil/mobile-deals-bot", "BUDGET_USD": "5",
-           "BUDGET_START": "2026-12-24", "CRAWL_FIRST_S": "150", "OWNER_CHAT_ID": "1", "BOT_TOKEN": os.environ["BOT_TOKEN"],
+           "BUDGET_START": "2026-12-24", "CRAWL_FIRST_S": "150", "STORE_BUDGET": "100", "OWNER_CHAT_ID": "1", "BOT_TOKEN": os.environ["BOT_TOKEN"],
            "BOT_CONTACT": os.getenv("BOT_CONTACT", "")}
     subprocess.run(["docker", "run", "-d", "--name", "bot", "--memory", "512m", "--memory-swap", "512m", "--cpus", "1",
                     "--network", "host", "-v", "bot:/data", *[x for k in env for x in ("-e", k)], "pricebot"],
@@ -123,9 +124,15 @@ def container():
     subprocess.run(["docker", "restart", "-t", "30", "bot"], stdout=subprocess.DEVNULL)
     say(f"stopped and started in {time.time() - t:.1f}s, ready after", ready(A)[1], "s more")
     round_of("after a restart")
-    lines = [x for x in logs().splitlines() if re.search(r" (INFO|WARNING|ERROR) ", x) or x.startswith(("Traceback", "  File", "run.sh"))]
+    lines = [x for x in logs().splitlines() if re.search(r" (INFO|WARNING|ERROR) |^(Traceback|  File|run\.sh|[\w.]+(Error|Exception|Warning)\b)", x)]
     say("\n".join(x[:230] for x in lines[-120:]))
     say("at the stand-in:", get(TG + "/state")["sent"], "messages")
+    whole = sh("docker", "exec", "bot", "python", "-c", "import sqlite3; print(sqlite3.connect('/data/pricebot.db').execute('PRAGMA quick_check').fetchone()[0])")
+    bad = sum(" ERROR " in x or x.startswith("Traceback") for x in lines)
+    silent = sum(s == 99 for s, _ in slow)
+    say(f"the database is whole: {whole}; errors in the log: {bad}; questions without an answer: {silent}")
+    if whole != "ok" or bad or silent:
+        raise SystemExit("the trial failed")
 
 
 def small():
@@ -143,14 +150,24 @@ def look(host, *a, **k):
 socket.getaddrinfo = look
 from wsgiref.simple_server import make_server, WSGIRequestHandler
 WSGIRequestHandler.log_message = lambda *a: None
-from pricebot.wsgi import application
+from wsgi import application
 make_server("127.0.0.1", 8102, application).serve_forever()
 """
-    os.makedirs("/tmp/small", exist_ok=True)
+    root = Path("/tmp/small")
+    root.mkdir(exist_ok=True)
     env = {**os.environ, "TELEGRAM_API": TG, "SERVERS": B, "BOOT_REPO": "JohnnGamil/mobile-deals-bot", "OWNER_CHAT_ID": "1",
            "DB_PATH": "/tmp/small/pricebot.db", "WORK_DIR": "/tmp/small/tmp", "SERVERS_FROM_ENV_FILE": "0"}
-    p = subprocess.Popen([sys.executable, "-c", runner], cwd=HERE.parent, env=env)
-    time.sleep(3)
+    # what deploy/pythonanywhere.py uploads, on a Python that only has what that host comes with
+    sys.path.insert(0, str(HERE.parent / "deploy"))
+    import pythonanywhere as pa
+    version = pa.source(Path("/tmp/source"))
+    packed = pa.bundle(Path("/tmp/source"))
+    (root / f"bundle-{version}.zip").write_bytes(packed)
+    (root / "settings.json").write_text(json.dumps({"ROLE": "backup", "RUNNER": "server", "WEBAPP_DIR": "", "CRAWL_MINUTES": "0"}))
+    (root / "wsgi.py").write_text(pa.WSGI.format(root=str(root), version=version))
+    say(f"the upload: {len(packed) / 1e6:.1f} MB")
+    p = subprocess.Popen(["/tmp/host/bin/python", "-c", runner], cwd="/tmp", env={**env, "PYTHONPATH": str(root)})
+    time.sleep(6)
     os.environ.update(env)
     import asyncio
     from pricebot import servers
@@ -170,7 +187,34 @@ make_server("127.0.0.1", 8102, application).serve_forever()
     p.terminate()
 
 
+def commands():
+    """The Railway CLI has every option deploy/railway.py uses, and says so when nobody is signed in."""
+    sys.path.insert(0, str(HERE.parent / "deploy"))
+    import railway
+    t = time.time()
+    out = railway.cli("--version")
+    say("CLI:", (out.stdout or out.stderr).strip()[:80], f"{time.time() - t:.0f}s")
+    bad = []
+    who = railway.cli("whoami")
+    say("whoami when signed out:", who.returncode, (who.stderr or who.stdout).strip()[:120])
+    if who.returncode == 0:
+        bad.append("whoami")
+    for command, options in {"login": [], "api": ["--file", "--variables", "--compact"],
+                             "up": ["--path-as-root", "--ci", "--project", "-p,", "--service", "-s,", "--environment", "-e,", "--message", "-m,"]}.items():
+        text = railway.cli(command, "--help").stdout
+        missing = [o for o in options if o not in text]
+        say(command, "is there" if text else "IS MISSING", "| without:", missing or "nothing missing")
+        if missing or not text:
+            bad.append(command)
+            say(text[:3000])
+    if bad:
+        raise SystemExit("the CLI changed: " + ", ".join(bad))
+
+
 if __name__ == "__main__":
+    if sys.argv[1] == "commands":
+        commands()
+        sys.exit()
     sys.path.insert(0, str(HERE))
     import fake_telegram
     threading.Thread(target=fake_telegram.main(8099).serve_forever, daemon=True).start()

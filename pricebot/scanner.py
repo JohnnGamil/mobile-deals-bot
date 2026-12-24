@@ -30,6 +30,10 @@ Notify = Callable[[int | str, Product, DealInfo, str], Awaitable[None]]
 
 COUPON_DIGEST_EVERY = 24 * 3600   # resend the same coupon list at most once a day
 MAX_ALERTS_PER_RUN = 8   # per user, strongest first: a big sale day must not flood the chat
+OTHER_PER_RUN, OTHER_PER_DAY = 3, 8   # of them, things that are not phones: the best few, not every lamp and dress
+# sections where most things are small or seasonal: only a big saving is news
+SMALL_THINGS = frozenset({"ملابس وأحذية", "رياضة وألعاب أطفال", "تجميل وعناية", "عناية شخصية", "سوبرماركت ومنظفات",
+                          "أدوات منزلية ومفروشات", "إكسسوارات موبايل", "عربيات وموتوسيكلات", "ألعاب وبلايستيشن", "أخرى"})
 DEAD_FOR = 30 * 86400          # a page that answered 404 is skipped this long, then tried again
 
 
@@ -89,10 +93,13 @@ class Scanner:
             return self.reason_other(p, d, min_drop)
         thr = self.threshold(min_drop, p)
         star = "⭐ " if (p.brand or "").lower() in self.cfg.favorite_brands else ""
-        if d.is_deal(thr):
+        if d.is_deal(thr) and not self.hollow(p, d):
             if d.drop_with_coupon >= thr and d.drop_with_coupon > max(d.drop_vs_avg, d.drop_vs_prev):
                 return f"{star}🎟️ بالكوبون أرخص بـ <b>{d.drop_with_coupon:.0f}%</b>"
             return f"{star}📉 سعره نزل <b>{max(d.drop_vs_avg, d.drop_vs_prev):.0f}%</b> نزول حقيقي"
+        low = self.market_low(p, d, min_drop)
+        if low:
+            return star + low
         if allow_new and d.vs_others is not None and d.vs_others >= thr + 5:
             return f"{star}🏷️ أرخص من باقي المتاجر بـ <b>{d.vs_others:.0f}%</b>"   # the pounds: the line under it
         if not d.has_history and allow_new:
@@ -102,17 +109,79 @@ class Scanner:
                 return f"{star}🎟️ كوبون خصم"
         return None
 
+    @staticmethod
+    def saved(price: float, pct: float) -> float:
+        """The pounds behind a percentage: 7% off that leaves 50,000 saved 3,760."""
+        return price * pct / (100 - pct) if 0 < pct < 100 else 0.0
+
+    def hollow(self, p: Product, d: DealInfo) -> bool:
+        """A fall that is no deal: another store sells it for less, or only the old price was odd (a seller's 179,500
+        for a phone that costs 113,000 everywhere)."""
+        if d.others and d.vs_others is not None:
+            return d.vs_others <= -3 or d.best_drop > max(d.vs_others, 0.0) + 25
+        if d.best_drop > (60 if p.category == "mobiles" else 70) or p.best_price > (d.all_time_low or 0) * 1.01:
+            return True                          # nobody to compare with: a wrong price corrected, or cheaper last week
+        row = self.db.product(p.key)
+        if p.category == "mobiles" and row is not None and re.search(r"\|0(\||$)", row["model_key"] or ""):
+            low = self.db.family_low(row["model_key"], p.store)     # "Galaxy A06", no storage: today's price may be the
+            return low is None or p.price > low * 0.97              # 64 GB one's and yesterday's the 128 GB one's
+        words = p.title.split()
+        return (p.category != "mobiles" and p.store in ("noon", "amazon") and len(words) < 4
+                and not any(len(w) >= 4 and any(c.isdigit() for c in w) for w in words))     # "LG UltraGear": which one?
+
+    def market_low(self, p: Product, d: DealInfo, min_drop: float) -> str | None:
+        """The lowest price we ever saw for it, and no other store sells it for less. Phones seldom fall 20%: from 16
+        to 24 December that rule let 5 of 33 such moments through (an iPhone 17 that lost 19,100 pounds and a Galaxy
+        S26 that lost 4,300 were not among them), and a TV fell from 29,999 to 23,499 unsaid. Two dearer stores prove
+        it as well as days of history would: most of those moments came before the third reading."""
+        phone, stores = p.category == "mobiles", len({o[0] for o in d.others or []})
+        if (not d.is_all_time_low or d.tax == "unpaid" or not stores or d.vs_others is None or d.vs_others < 0
+                or not (d.has_history or stores >= 2)
+                or not phone and (p.category in SMALL_THINGS or d.others_from_listing)):
+            return None
+        drop = max(d.drop_vs_avg, d.drop_vs_prev)
+        fav = (p.brand or "").lower() in self.cfg.favorite_brands
+        need = max(4.0, min(16.0, min_drop * 0.35) - (2 if fav else 0))        # 20% asked for: 7%, Samsung 5%
+        if not phone:
+            need = max(8.0, min_drop * 0.5)                                    # and 10% for a fridge or a TV
+        if drop > d.vs_others + 25:              # its old price was the odd one: only the gap to the others counts
+            gap = d.cheapest_other[1] - p.price
+            if d.vs_others < need or gap < (400 if phone else 700) or stores < 2:
+                return None
+            return f"🏆 بقى أرخص سعر في السوق: أقل من أقرب متجر بـ <b>{d.vs_others:.0f}%</b> (<b>{gap:,.0f} ج.م</b>)"
+        saved = d.prev - p.price if d.prev and d.drop_vs_prev >= d.drop_vs_avg else self.saved(p.price, drop)
+        if drop >= need and saved >= (400 if phone else 700) or phone and min_drop <= 25 and drop >= 4 and saved >= 2500:
+            return f"🏆 نزل <b>{drop:.0f}%</b> وبقى أرخص سعر في السوق (أقل بـ <b>{saved:,.0f} ج.م</b>)"
+        return None
+
     def reason_other(self, p: Product, d: DealInfo, min_drop: float) -> str | None:
-        """Everything that is not a phone: stricter, so a big catalog doesn't flood the chat.
-        Only real drops against our own history, or a verified gap against other stores."""
+        """Everything that is not a phone: stricter, so a big catalog doesn't flood the chat. Only a real drop against
+        our own history that saves real money, or a big gap that two other stores confirm (of 347 such alerts in
+        nine days 251 were gaps against one odd price: fans, straps and dolls)."""
         if p.price < self.cfg.other_min_price or d.fake_discount:
             return None
+        small = p.category in SMALL_THINGS
         thr = max(min_drop, self.cfg.other_min_drop)
-        if d.is_deal(thr):
-            return f"📉 سعره نزل <b>{max(d.drop_vs_avg, d.drop_vs_prev, d.drop_with_coupon):.0f}%</b> نزول حقيقي"
-        if d.vs_others is not None and d.vs_others >= thr + 5 and d.others and not d.others_from_listing:
+        if d.is_deal(max(thr, 35) if small else thr) and not self.hollow(p, d):
+            drop = max(d.drop_vs_avg, d.drop_vs_prev, d.drop_with_coupon)
+            if self.saved(p.price, drop) >= (400 if small else 300):
+                return f"📉 سعره نزل <b>{drop:.0f}%</b> نزول حقيقي"
+        low = self.market_low(p, d, min_drop)
+        if low:
+            return low
+        if (not small and d.vs_others is not None and d.vs_others >= thr + 5 and not d.others_from_listing
+                and len({o[0] for o in d.others or []}) >= 2 and self.saved(p.price, d.vs_others) >= 1000):
             return f"🏷️ أرخص من باقي المتاجر بـ <b>{d.vs_others:.0f}%</b>"
         return None
+
+    def worth(self, p: Product, d: DealInfo) -> float:
+        """What goes out first: phones, then the favourite brand, then the bigger saving (in percent and in pounds)."""
+        seen = d.has_history or len({o[0] for o in d.others or []}) >= 2
+        drop = d.best_drop if seen else min(d.claimed_discount, 40)
+        gap = max(0.0, d.vs_others or 0.0)
+        return round(max(drop, gap) + min(self.saved(p.price, min(max(drop, gap), 70)) / 250, 20)
+                     + (25 if p.category == "mobiles" else 0)
+                     + (10 if (p.brand or "").lower() in self.cfg.favorite_brands else 0), 1)
 
     async def handle(self, p: Product, d: DealInfo, users, sent_to: dict, allow_new: bool) -> int:
         sent = 0
@@ -120,11 +189,21 @@ class Scanner:
             chat = u["chat_id"]
             if p.store not in u["stores"].split(",") or sent_to.get(chat, 0) >= MAX_ALERTS_PER_RUN:
                 continue
-            if p.category != "mobiles" and (u["scope"] if "scope" in u.keys() else "all") != "all":
+            other = p.category != "mobiles"
+            if other and (u["scope"] if "scope" in u.keys() else "all") != "all":
                 continue
             reason = self.reason_for(p, d, u["min_drop"], allow_new)
-            if reason and await self._alert(chat, p, d, reason):
+            if not reason:
+                continue
+            if other and sent_to.setdefault((chat, "other"), max(0, self.db.others_sent(chat) - OTHER_PER_DAY
+                                                                 + OTHER_PER_RUN)) >= OTHER_PER_RUN:
+                continue
+            if not other and self.db.told_of_model(chat, p.key, p.best_price):
+                continue                         # the same phone in another colour, at no better price
+            if await self._alert(chat, p, d, reason):
                 sent_to[chat] = sent_to.get(chat, 0) + 1
+                if other:
+                    sent_to[(chat, "other")] += 1
                 sent += 1
         if self.cfg.channel_id and not d.fake_discount and d.is_deal(self.threshold(self.cfg.channel_min_drop, p)):
             await self._alert(self.cfg.channel_id, p, d)
@@ -411,10 +490,7 @@ class Scanner:
                 counts["products"] += 1
                 phones.append((p, analyze(self.db, p)))
         counts["mobiles"] = sum(1 for p, _ in phones if p.category == "mobiles")
-        fav = self.cfg.favorite_brands
-        phones.sort(key=lambda x: -((x[1].best_drop if x[1].has_history else x[1].claimed_discount)
-                                    + (5 if x[0].category == "mobiles" else 0)
-                                    + (5 if (x[0].brand or "") in fav else 0)))
+        phones.sort(key=lambda x: -self.worth(*x))
         sent_to: dict = {}
         for p, d in phones:
             counts["alerts"] += await self.handle(p, d, users, sent_to, warm)

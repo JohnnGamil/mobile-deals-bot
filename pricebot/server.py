@@ -59,6 +59,7 @@ class Web:
         self.bot = None                 # not there yet: the database is on its way
         self.feed = feed                # what to do with a message from Telegram
         self.resting = ""               # why another server should answer for now
+        self.stage = "database"         # what it is waiting for until it is ready
         self.meter = None
         self.done: OrderedDict[int, bool] = OrderedDict()
         self.busy = asyncio.Lock()      # one exchange at a time
@@ -90,7 +91,9 @@ class Web:
     def health(self) -> dict:
         out = {"bot": servers.secret("who")[:12], "ready": self.bot is not None, "role": role(), "v": version(),
                "at": int(time.time()), "up": int(time.time() - STARTED), "resting": self.resting}
-        if self.bot is not None:
+        if self.bot is None:
+            out["stage"] = self.stage
+        else:
             db = self.bot.db
             out["linked"] = {w: float(db.meta_get(f"linked:{w}", "0") or 0) for w in ("laptop", "cloud")}
             out["crawled"] = int((self.bot.scanner.last_run or {}).get("at", 0))
@@ -227,6 +230,8 @@ class Container(Web):
             return "saving the free allowance"
         return None
 
+    KEEP_CACHED = 120_000_000        # of the database's pages: fast searches for about a dollar a month
+
     def files(self) -> list[str]:
         p = self.bot.db.path
         return [p, p + "-wal"]
@@ -251,7 +256,9 @@ class Container(Web):
                 await self.claim()
             except Exception as e:
                 log.info("server: can't ask Telegram about the webhook (%s)", type(e).__name__)
-        await asyncio.to_thread(budget.give_back, self.files())
+        await asyncio.to_thread(budget.give_back)
+        if budget.cached_now() > self.KEEP_CACHED:
+            await asyncio.to_thread(budget.drop_cache, self.files())
         await self.bot.missed_summaries()            # a free server may restart at any minute, 20:00 included
 
     async def claim(self, first: bool = False) -> None:
@@ -297,7 +304,7 @@ class Container(Web):
         self.meter = budget.Meter(bot.db)
         bot.may_crawl = self.may_crawl
         bot.meter = self.meter
-        app = bot.app
+        app, self.stage = bot.app, "telegram"
         for attempt in range(1000):
             try:
                 await app.initialize()
@@ -313,7 +320,8 @@ class Container(Web):
         self.bot = bot
         await self.claim(first=True)
         self._claimed = time.time()
-        await asyncio.to_thread(budget.give_back, self.files() + budget.code_files())
+        await asyncio.to_thread(budget.give_back, budget.code_files())
+        await asyncio.to_thread(budget.drop_cache, self.files())
         log.info("server: ready (%s), %d MB in use", version() or "no version", budget.memory_now() // 1_000_000)
 
     async def shut(self) -> None:

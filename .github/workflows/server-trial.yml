@@ -27,6 +27,20 @@ jobs:
           python-version: "3.13"
           cache: pip
       - run: pip install -q -r requirements.txt
+      # the packages PythonAnywhere's Python 3.13 comes with (python-telegram-bot and apscheduler are not among them)
+      - run: python -m venv /tmp/host && /tmp/host/bin/pip install -q httpx==0.28.1 beautifulsoup4 lxml cryptography cffi matplotlib tzdata
       - run: python tests/trial_server.py small
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+  install-commands:                                  # what deploy/railway.py asks of the Railway CLI, on Windows like the laptop
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -q httpx cryptography
+      - run: python tests/trial_server.py commands
+        env:
+          PYTHONIOENCODING: utf-8
