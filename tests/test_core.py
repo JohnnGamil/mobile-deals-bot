@@ -584,6 +584,7 @@ def test_macs_and_accessories_are_not_phones():
 
 
 def test_store_health_messages_once_and_on_recovery():
+    import json
     from pricebot.health import StoreRun, update, report
     db = DB(":memory:")
     labels = {"jumia": "Jumia", "amazon": "Amazon.eg"}
@@ -598,11 +599,16 @@ def test_store_health_messages_once_and_on_recovery():
     back = update(db, {"jumia": good()}, labels, "laptop")
     assert len(back) == 1 and "رجع" in back[0]
     assert update(db, {"jumia": StoreRun(tried=10, products=0, empty=10)}, labels, "laptop") == []
-    # blocked: expected on GitHub's servers, worth a word after ~3 hours at home
+    # blocked: expected on GitHub's servers, worth a word after half a day at home
     for _ in range(10):
         assert update(db, {"amazon": StoreRun(blocked=True)}, labels, "cloud") == []
     db2 = DB(":memory:")
-    said = [m for _ in range(7) for m in update(db2, {"amazon": StoreRun(blocked=True)}, labels, "laptop")]
+    refused = lambda who: [m for _ in range(7) for m in update(db2, {"amazon": StoreRun(blocked=True)}, labels, who)]
+    assert refused("laptop") == []                                          # a pause of some hours passes by itself
+    st = json.loads(db2.meta_get("health:amazon"))
+    db2.meta_set("health:amazon", json.dumps({**st, "blocked_since": int(time.time()) - 13 * 3600}))
+    assert refused("server") == []                                          # a server is refused as a rule
+    said = refused("laptop")                                                # half a day at home
     assert len(said) == 1 and "Amazon.eg" in said[0]
     assert "Jumia" in report(db, labels) and "Amazon.eg" in report(db, labels)
     assert StoreRun().verdict == "idle"                                     # skipped this run: no verdict
@@ -3658,3 +3664,39 @@ def test_somebody_new_gets_every_store_at_once():
     assert db.ensure_user(5)["stores"] == ALL_STORES
     db.set_user(5, stores="jumia")
     assert db.ensure_user(5)["stores"] == "jumia"                    # their own choice stays
+
+
+def test_a_store_that_refuses_this_copy_is_left_to_the_others():
+    """'crawled:' travels to the laptop, the server and GitHub: marked by a copy the store refuses, nobody read it."""
+    from pricebot.stores import StoreBlocked
+    db, cfg = DB(":memory:"), Config()
+    cfg.plan, cfg.channel_id = {"amazon": {"always": [("x", 1)], "rotate": []}}, ""
+
+    async def notify(*a):
+        return True
+    store = FakeStore()
+    store.min_interval, asked = 3 * 3600, []
+
+    async def refuses(target, pages):
+        asked.append(target)
+        store.blocked_until = time.time() + 3 * 3600
+        raise StoreBlocked("x")
+    works = store.crawl
+    store.crawl = refuses
+    sc = Scanner(cfg, db, {"amazon": store}, notify)
+    mark = lambda: float(db.meta_get("crawled:amazon", "0"))
+    asyncio.run(sc.crawl_all())
+    assert asked == ["x"] and mark() == 0                            # refused: the other copies may read it
+    asyncio.run(sc.crawl_all())
+    assert asked == ["x"] and mark() == 0                            # and this one waits for the pause to end
+    store.crawl, store.blocked_until = works, 0
+    db.meta_set("blocked:amazon", 0)
+    db.meta_set("asked:amazon", time.time() - 4 * 3600)
+    asyncio.run(sc.crawl_all())
+    first = mark()
+    assert first > 0                                                 # read: the others needn't
+    asyncio.run(sc.crawl_all())
+    assert mark() == first                                           # nor this one, for three hours
+    db.meta_set("asked:amazon", 0)
+    asyncio.run(sc.crawl_all())
+    assert mark() == first                                           # read by another copy: the same

@@ -372,10 +372,10 @@ class Scanner:
         from . import installments
         for name, parse in (("twob", "twob"), ("dream2000", "dream")):
             store = self.stores.get(name)
-            key = f"crawled:inst:{name}"
-            if store is None or store.blocked or time.time() - float(self.db.meta_get(key, "0") or 0) < 6 * 3600:
+            last = max(float(self.db.meta_get(f"{k}:inst:{name}", "0") or 0) for k in ("crawled", "asked"))
+            if store is None or store.blocked or time.time() - last < 6 * 3600:
                 continue
-            self.db.meta_set(key, time.time())
+            self.db.meta_set(f"asked:inst:{name}", time.time())
             rows = self.db.con.execute(
                 "SELECT url, last_price FROM products WHERE store=? AND category='mobiles' AND last_seen>=? "
                 "ORDER BY last_seen DESC, last_price DESC LIMIT 3", (name, int(time.time()) - 2 * 86400)).fetchall()
@@ -393,6 +393,7 @@ class Scanner:
                     plans = installments.dream_plans(page)
                 common = set(plans) if common is None else common & set(plans)
             if common is not None:
+                self.db.meta_set(f"crawled:inst:{name}", time.time())      # known to the other copies too
                 plan = installments.best(common)
                 self.db.set_store_installment(name, plan)
                 log.info("installments %s: %s", name, plan)
@@ -451,7 +452,7 @@ class Scanner:
         await self.refresh_installments()
         self._load_phone_cursors(started)
         from .stores.dream2000 import Dream2000, slow_start
-        slow_start(max((float(self.db.meta_get(f"crawled:{n}", "0") or 0) for n, s in self.stores.items()
+        slow_start(max((float(self.db.meta_get(f"asked:{n}", "0") or 0) for n, s in self.stores.items()
                         if isinstance(s, Dream2000)), default=0.0))
         jobs = []
         seen: set[str] = set()
@@ -460,10 +461,12 @@ class Scanner:
             if plan is None:
                 continue
             gap = getattr(store, "min_interval", 0)
-            if gap:
-                if started - float(self.db.meta_get(f"crawled:{name}", "0") or 0) < gap:
-                    continue   # crawled recently enough
-                self.db.meta_set(f"crawled:{name}", started)
+            if gap and not store.blocked:
+                # "crawled:" tells the other copies of the bot too that they needn't read this store: written below, once
+                # it gave us its products. It used to be written here, so a store that refused one copy went unread by all
+                if started - max(float(self.db.meta_get(f"{k}:{name}", "0") or 0) for k in ("crawled", "asked")) < gap:
+                    continue   # read recently enough
+                self.db.meta_set(f"asked:{name}", started)         # ours alone
             rotation = list(plan.get("rotate", []))
             if not store.blocked:
                 try:
@@ -478,6 +481,9 @@ class Scanner:
         # the very first crawl only builds history: no "new item" alerts from an empty database
         warm = self.db.stats()["points"] > 0
         results = await asyncio.gather(*jobs)
+        for name, run in self.store_runs.items():
+            if run.products and getattr(self.stores.get(name), "min_interval", 0):
+                self.db.meta_set(f"crawled:{name}", started)
         self._save_phone_cursors(started)
         try:
             refreshed = await self.refresh_stale_best()

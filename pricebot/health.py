@@ -6,10 +6,10 @@ After each crawl, every store that ran gets a verdict:
           (usually the site changed its design, or blocks the bot in a new way)
   blocked it refused us and is paused (expected for Amazon/Noon from GitHub's servers)
 
-Three bad runs in a row = one message to the owner, with the last error. Blocked runs on
-the laptop's home connection count too after six in a row (about three hours), since
-that is not expected there. Back to ok = a "recovered" message. State is kept in meta
-("health:<store>"), separately on the laptop and the cloud copy.
+Three bad runs in a row = one message to the owner, with the last error. A store that has refused
+the laptop's home connection for half a day counts too, since that is not expected there (a pause of
+three hours passes by itself, and nobody needs to hear about it). Back to ok = a "recovered" message.
+State is kept in meta ("health:<store>"), separately in every copy of the bot.
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ import time
 from dataclasses import dataclass, field
 
 BAD_RUNS = 3
-BLOCKED_RUNS_HOME = 6
+BLOCKED_RUNS_HOME, BLOCKED_HOURS_HOME = 6, 12
 
 
 @dataclass
@@ -88,7 +88,8 @@ def update(db, runs: dict[str, StoreRun], labels: dict[str, str], runner: str) -
             if not st["blocked"]:
                 st["blocked_since"] = now
             st["blocked"] += 1
-            if runner != "cloud" and st["blocked"] >= BLOCKED_RUNS_HOME and not st.get("alerted"):
+            if runner == "laptop" and st["blocked"] >= BLOCKED_RUNS_HOME and not st.get("alerted") \
+                    and now - st.get("blocked_since", now) >= BLOCKED_HOURS_HOME * 3600:
                 out.append(f"⛔ <b>{label}</b> رافض البوت من النت بتاع البيت بقاله حوالي "
                            f"{_ago(now - st.get('blocked_since', now - st['blocked'] * 30 * 60))}. البوت بيستنى ويرجع يحاول لوحده، "
                            "ومش هيحاول يتحايل على الحماية.")
