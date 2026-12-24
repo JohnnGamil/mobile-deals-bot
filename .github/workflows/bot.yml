@@ -9,6 +9,10 @@ on:
         description: "Run even if the laptop is on (for testing)"
         type: boolean
         default: false
+      pause:
+        description: "Wait half an hour first: the laptop or a server is running the bot"
+        type: boolean
+        default: false
 
 permissions:
   contents: write            # the shared database (data branch) and the keep-alive commit
@@ -20,7 +24,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # half an hour's wait on GitHub's side, with no machine kept busy (the "pause" environment has a wait timer;
+  # deploy/railway.py makes it and sets PAUSE_READY)
+  pause:
+    if: inputs.pause && vars.PAUSE_READY == '1'
+    runs-on: ubuntu-latest
+    environment: pause
+    steps:
+      - run: echo "half an hour has passed"
+
   run:
+    needs: pause
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15        # the bot keeps itself under SCRIPT_SECONDS; this is only a safety net
     steps:
@@ -41,7 +56,7 @@ jobs:
       # within ~30 min of the laptop going off (GitHub's "*/15" schedule alone fired about once a day)
       - name: Stand by while the laptop runs the bot
         if: steps.laptop.outputs.on == 'true'
-        run: sleep 720
+        run: if [ "${{ vars.PAUSE_READY }}" != "1" ]; then sleep 720; fi     # else the next run waits, not this one
 
       - uses: actions/checkout@v4
 
@@ -63,8 +78,10 @@ jobs:
           restore-keys: pricebot-db-
 
       - name: Run the bot once
+        id: bot
         if: steps.laptop.outputs.on != 'true' && steps.laptop.outputs.laptop_on != 'true'
         env:
+          SERVERS: ${{ secrets.SERVERS }}      # the free servers (pricebot/servers.py); none: this run does everything
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           BOT_CONTACT: ${{ vars.BOT_CONTACT }}
           AMAZON_TAG: ${{ vars.AMAZON_TAG }}
@@ -123,12 +140,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          # somebody else has the bot: look again in half an hour. Nobody: at once
+          PAUSE: ${{ steps.laptop.outputs.on == 'true' || steps.bot.outputs.served == 'true' }}
         run: |
           # one waiting run is enough: skip when another run is already queued or running
           others=$(gh run list --workflow bot.yml --limit 20 --json databaseId,status \
             --jq "[.[] | select(.databaseId != ${{ github.run_id }}) | select(.status == \"queued\" or .status == \"in_progress\" or .status == \"waiting\" or .status == \"pending\")] | length")
           echo "other active runs: ${others:-?}"
-          if [ "${others:-0}" = "0" ]; then gh workflow run bot.yml --ref "${{ github.ref_name }}"; fi
+          if [ "${others:-0}" = "0" ]; then gh workflow run bot.yml --ref "${{ github.ref_name }}" -f pause="$PAUSE"; fi
 
       # GitHub pauses scheduled workflows in repos with no commits for 60 days
       - name: Keep the schedule alive

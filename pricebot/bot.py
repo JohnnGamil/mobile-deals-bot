@@ -6,6 +6,7 @@ import dataclasses
 import html
 import json
 import logging
+import os
 import random
 import re
 import time
@@ -49,6 +50,8 @@ def bold_only(text: str | None) -> str:
 
 
 class PriceBot:
+    in_worker = False        # True in the crawl process (worker.py): it queues messages, the bot sends them
+
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.db = DB(cfg.db_path)
@@ -71,7 +74,10 @@ class PriceBot:
             "xprs": Xprs(self.http, cfg.bot_contact),
             "couponsites": CouponSites(self.http, cfg.bot_contact),
         }
-        self.app = Application.builder().token(cfg.bot_token).post_init(self._set_menu).build()
+        app = Application.builder().token(cfg.bot_token).post_init(self._set_menu)
+        if os.getenv("TELEGRAM_API"):            # another address for Telegram's API (the tests' stand-in)
+            app = app.base_url(os.environ["TELEGRAM_API"].rstrip("/") + "/bot")
+        self.app = app.build()
         self.scanner = Scanner(cfg, self.db, self.stores, self.send_deal)
         self.scanner.keyword_notify = self.send_keyword_alert
         self.scanner.budget_notify = self.send_budget_alert
@@ -111,8 +117,8 @@ class PriceBot:
                 row = self.db.con.execute("SELECT key, model_key FROM products WHERE key=?", (p.key,)).fetchone()
                 verdict = self.db.price_verdict(self.db.model_keys(row), p.price) if row else None
                 text = "⚡ <b>عرض قوي ممكن يخلص قبل الصبح</b>، فبعتناهولك دلوقتي من غير صوت\n\n" + deal_text(p, d, reason, verdict)
-                await self._send_now(chat_id, text, self.deal_keyboard(p), p.image if len(text) <= 1000 else None,
-                                     silent=True)
+                await self.deliver(chat_id, text, self.deal_keyboard(p), p.image if len(text) <= 1000 else None,
+                                   paced=False, silent=True)
                 return
         row = self.db.con.execute("SELECT key, model_key FROM products WHERE key=?", (p.key,)).fetchone()
         verdict = self.db.price_verdict(self.db.model_keys(row), p.price) if row else None
@@ -124,15 +130,19 @@ class PriceBot:
     PACE = (60, 120)          # seconds between two alerts to the same chat (random, so it feels natural)
 
     async def deliver(self, chat_id, text: str, kb: Kb | None = None, photo: str | None = None,
-                      paced: bool = True, prio: float = 0) -> None:
+                      paced: bool = True, prio: float = 0, silent: bool = False) -> None:
         """An alert nobody asked for right now. Kept in the outbox (it survives a restart) and sent when this
-        chat's turn comes; paced=False sends at once (an answer to something the user just did)."""
-        if not paced:
-            await self._send_now(chat_id, text, kb, photo)
+        chat's turn comes; paced=False sends at once (an answer to something the user just did). The crawl process
+        only queues: the bot looks into the outbox every few seconds."""
+        apart = getattr(self, "in_worker", False)
+        if not paced and not apart:
+            await self._send_now(chat_id, text, kb, photo, **({"silent": True} if silent else {}))
             return
-        if not self.db.outbox_add(chat_id, text, kb.to_json() if kb else None, photo, prio=prio):
+        if not self.db.outbox_add(chat_id, text, kb.to_json() if kb else None, photo,
+                                  prio=prio if paced else DB.PRIO_NOW, silent=silent):
             log.info("outbox full for %s: alert dropped", chat_id)
-        await self.drain_outbox()
+        if not apart:
+            await self.drain_outbox()
 
     async def _send_now(self, chat_id, text: str, kb: Kb | None, photo: str | None, silent: bool = False) -> None:
         if photo:
@@ -153,23 +163,25 @@ class PriceBot:
         sent = 0
         try:
             nxt = self.__dict__.setdefault("_next_alert_at", {})
-            for chat in self.db.outbox_chats():
-                if time.time() < nxt.get(chat, 0):
+            for chat, urgent in self.db.outbox_chats().items():
+                if time.time() < nxt.get(chat, 0) and urgent < DB.PRIO_NOW:
                     continue
-                row = self.db.outbox_pop(chat)
-                if row is None:
-                    continue
-                to = int(chat) if chat.lstrip("-").isdigit() else chat
-                kb = Kb.de_json(json.loads(row["kb"]), self.app.bot) if row["kb"] else None
-                try:
-                    await self._send_now(to, row["text"], kb, row["photo"])
-                    sent += 1
-                except Exception as e:
-                    from telegram.error import Forbidden
-                    if isinstance(e, Forbidden):       # blocked the bot: nothing more for this chat
-                        self.db.outbox_clear(chat)
-                    log.info("alert to %s failed: %s", chat, e)
-                nxt[chat] = time.time() + random.uniform(*self.PACE)
+                while (row := self.db.outbox_pop(chat)) is not None:
+                    to = int(chat) if chat.lstrip("-").isdigit() else chat
+                    kb = Kb.de_json(json.loads(row["kb"]), self.app.bot) if row["kb"] else None
+                    try:
+                        await self._send_now(to, row["text"], kb, row["photo"], **({"silent": True} if row["silent"] else {}))
+                        sent += 1
+                    except Exception as e:
+                        from telegram.error import Forbidden
+                        if isinstance(e, Forbidden):       # blocked the bot: nothing more for this chat
+                            self.db.outbox_clear(chat)
+                        log.info("alert to %s failed: %s", chat, e)
+                    if (row["prio"] or 0) < DB.PRIO_NOW:       # one deal, then a pause; a summary goes out whole
+                        nxt[chat] = time.time() + random.uniform(*self.PACE)
+                        break
+                    if self.db.outbox_chats().get(chat, 0) < DB.PRIO_NOW:
+                        break
         finally:
             self._draining = False
         return sent
@@ -215,14 +227,16 @@ class PriceBot:
         jq.run_repeating(self.heartbeat, 300, first=5, name="heartbeat")
         jq.run_repeating(self.drain_outbox, 15, first=20, name="outbox",
                          job_kwargs={"max_instances": 1, "coalesce": True})
-        jq.run_once(self.warm_top, 90, name="warm_top")          # /top ready from memory soon after a start
+        jq.run_once(self.first_lists, 10, name="lists")          # /top ready from memory soon after a start
         jq.run_daily(self.morning_digest, dtime(8, 0, tzinfo=ZoneInfo("Africa/Cairo")), name="morning")
-        jq.run_daily(self._unless_server(self.daily_digest), dtime(20, 0, tzinfo=ZoneInfo("Africa/Cairo")), name="daily")
-        jq.run_daily(self._unless_server(self.weekly_report), dtime(20, 5, tzinfo=ZoneInfo("Africa/Cairo")), days=(5,), name="weekly")
-        jq.run_repeating(self.crawl_job, self.cfg.crawl_minutes * 60, first=15,
-                         name="crawl", job_kwargs={"max_instances": 1, "coalesce": True})
-        jq.run_repeating(lambda c: self.scanner.scan_watches(), self.cfg.watch_minutes * 60, first=60,
-                         name="watches", job_kwargs={"max_instances": 1, "coalesce": True})
+        jq.run_daily(self._unless_server(self._apart("digest")), dtime(20, 0, tzinfo=ZoneInfo("Africa/Cairo")), name="daily")
+        jq.run_daily(self._unless_server(self._apart("weekly")), dtime(20, 5, tzinfo=ZoneInfo("Africa/Cairo")), days=(5,), name="weekly")
+        # the crawl also looks at the watched products once an hour (see worker.py). CRAWL_MINUTES=0: never. A server
+        # that just started first gives the laptop time to say it is on
+        if self.cfg.crawl_minutes > 0:
+            jq.run_repeating(self.crawl_tick, self.cfg.crawl_minutes * 60,
+                             first=int(os.getenv("CRAWL_FIRST_S", "400" if os.getenv("RUNNER") == "server" else "15")),
+                             name="crawl", job_kwargs={"max_instances": 1, "coalesce": True})
 
     async def cmd_start(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         user = self.db.ensure_user(u.effective_chat.id)
@@ -249,7 +263,9 @@ class PriceBot:
             await wait.edit_text(f"{store.label} لسه مش متوصّل بالبوت. جوميا وأمازون شغالين.")
             return
         except StoreBlocked:
-            await wait.edit_text(f"{store.label} موقف الطلبات شوية، جرب كمان ساعة.")
+            await wait.edit_text("المنتج ده لسه مش متسجل عندي، وأنا شغال دلوقتي من سيرفر احتياطي مش بيفتح صفحات المتاجر. "
+                                 "ابعت اللينك تاني كمان شوية 🙏" if self.scanner.offline else
+                                 f"{store.label} موقف الطلبات شوية، جرب كمان ساعة.")
             return
         except Exception as e:
             log.warning("track failed: %s", e)
@@ -408,7 +424,7 @@ class PriceBot:
     async def send_history(self, chat: int, key: str) -> None:
         """The same model on every store: a chart once there is real history, and the numbers in words."""
         from datetime import datetime
-        from .chart import price_chart
+        from .chart import draw
         prod = self.db.product(key)
         if prod is None:
             await self.app.bot.send_message(chat, "المنتج ده مش موجود عندي دلوقتي 🤔")
@@ -451,7 +467,7 @@ class PriceBot:
         # a chart only when there is something to see: a day of readings with at least one price change
         span_s = (max(t for t, _, _ in allpts) - min(t for t, _, _ in allpts)) if allpts else 0
         moved = any(len({p for _, p in pts}) > 1 for pts in series.values())
-        png = await asyncio.to_thread(price_chart, series) if span_s >= 86400 and (moved or len(series) > 1) and len(allpts) >= 3 else None
+        png = await draw("price", series) if span_s >= 86400 and (moved or len(series) > 1) and len(allpts) >= 3 else None
         if png is None:
             lines += ["", "ℹ️ لسه بنجمع تاريخ للموديل ده، الرسم البياني هيظهر لما يبقى فيه يوم كامل من الأسعار."]
         text = "\n".join(lines)
@@ -471,7 +487,7 @@ class PriceBot:
             return
         for text in messages:
             try:
-                await self.app.bot.send_message(owner, text, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+                await self.deliver(owner, text, paced=False)
             except Exception:
                 log.exception("owner message failed")
 
@@ -495,6 +511,70 @@ class PriceBot:
                                    f"{html.escape(str(err)[:200])}</code>\nالتفاصيل في bot.log"])
 
     # ---------- jobs ----------
+    def _apart(self, kind: str):
+        """A job that runs in a process of its own (worker.py)."""
+        async def run(c) -> None:
+            from . import worker
+            code = await worker.start(self, kind)
+            if code:
+                log.warning("worker: %s ended with %s", kind, code)
+        return run
+
+    async def first_lists(self, c=None) -> None:
+        """/top and /week from the last crawl's lists; worked out now only when there are none (a first start)."""
+        from . import worker
+        if not await asyncio.to_thread(worker.load_lists, self):
+            await self.make_lists()
+
+    async def make_lists(self) -> None:
+        """Work the lists out beside the bot, then answer from them."""
+        from . import worker
+        await self._apart("lists")(None)
+        await asyncio.to_thread(worker.load_lists, self)
+
+    async def missed_summaries(self, now=None) -> list[str]:
+        """The evening summary and the Friday report, when the bot was restarting at their minute (looked at every
+        few minutes after it). Each goes out once a day, whichever copy sends it (the day is shared)."""
+        from datetime import datetime
+        now = now or datetime.now(ZoneInfo("Africa/Cairo"))
+        if now.hour < 20 or (now.hour == 20 and now.minute < 15) or getattr(self, "_catching_up", False):
+            return []
+        self._catching_up, ran = True, []
+        try:
+            if self.db.meta_get("digest_day") != now.strftime("%Y-%m-%d"):
+                await self._apart("digest")(None)
+                ran.append("digest")
+            if now.weekday() == 4 and self.db.meta_get("weekly_week") != now.strftime("%G-W%V"):
+                await self._apart("weekly")(None)
+                ran.append("weekly")
+        finally:
+            self._catching_up = False
+        return ran
+
+    may_crawl = None        # set on a server: () -> why not to crawl now, or None
+
+    async def crawl_tick(self, c=None) -> int | None:
+        """One crawl, beside the bot instead of inside it: nobody waits for an answer while prices are saved."""
+        from . import worker
+        why = self.may_crawl() if self.may_crawl else None
+        if why:
+            log.info("no crawl now: %s", why)
+            return None
+        code = await worker.start(self, "crawl", *(["--quiet"] if self.scanner.quiet else []))
+        if code == 0:
+            await asyncio.to_thread(worker.load_lists, self)
+            self.load_last_run()
+        elif code != worker.BUSY:
+            log.warning("worker: the crawl ended with %s", code)
+        await self.drain_outbox()
+        return code
+
+    def load_last_run(self) -> None:
+        try:
+            self.scanner.last_run = json.loads(self.db.meta_get("last_run", "") or "{}") or self.scanner.last_run
+        except ValueError:
+            pass
+
     @staticmethod
     def _unless_server(job):
         """The evening summary comes from one copy only: the always-on server when there is one."""
@@ -505,9 +585,11 @@ class PriceBot:
         return run
 
     async def heartbeat(self, c) -> None:
-        """Tell the GitHub Actions copy we are on, so it stays quiet (needs GH_TOKEN + GH_REPO)."""
-        import os
-        from . import handoff
+        """Tell the GitHub Actions copy we are on, so it stays quiet (needs GH_TOKEN + GH_REPO), and the servers: what
+        people changed since the last time goes both ways with it (a few KB)."""
+        from . import handoff, servers
+        if os.getenv("RUNNER", "laptop") == "laptop" and servers.listed():
+            await servers.exchange_all(self.db, "laptop", rows=False)
         await handoff.keep_cloud_chain()          # a cloud copy always waiting to take over
         token, repo = os.getenv("GH_TOKEN", ""), os.getenv("GH_REPO", "")
         if not (token and repo):
@@ -537,16 +619,17 @@ class PriceBot:
             log.info("heartbeat failed: %s", e)
 
     async def sync_job(self) -> None:
-        """Merge what the cloud copy saved, then save ours (laptop side)."""
+        """Exchange news with the servers; then merge what the cloud copy saved, and save ours (laptop side)."""
         import asyncio
-        import os
-        from . import sync
-        if not sync.enabled() or os.getenv("RUNNER") == "cloud":
+        from . import servers, sync
+        who = os.getenv("RUNNER", "laptop")
+        served = await servers.exchange_all(self.db, who) if who in ("laptop", "cloud") else 0
+        if not sync.enabled() or who == "cloud":
             return
         try:
             merged_at = float(self.db.meta_get("merged_remote_at", "0") or 0)
             sync.apply(self.db, await asyncio.to_thread(sync.fetch, merged_at))
-            if sync.push_due(self.db):
+            if sync.push_due(self.db, served > 0):
                 snap, at = await asyncio.to_thread(sync.snapshot, self.db)   # never on the main thread
                 if await asyncio.to_thread(sync.upload, snap, at, os.getenv("RUNNER", "laptop")):
                     sync.mark_pushed(self.db, at)
@@ -570,7 +653,23 @@ class PriceBot:
         for stores in {u["stores"] for u in self.db.users()} | set(self.__dict__.get("_week_cache", {})):
             self.week_changes(stores, fresh=True)        # /week for every store choice people have
             n += 1
+        try:
+            self.phone_texts(fresh=True)                 # /drops and /upgrade
+            n += 1
+        except Exception:
+            log.exception("the /drops and /upgrade answers failed")
         return n
+
+    def phone_texts(self, fresh: bool = False) -> dict:
+        """The answers of /drops and /upgrade, remembered like /week: {name: (when, text)}."""
+        cache = self.__dict__.setdefault("_texts", {})
+        if fresh or "drops" not in cache or time.time() - cache["drops"][0] > self.WEEK_TTL:
+            from . import webexport
+            from .messages import drops_digest_text, upgrade_text
+            models, at = webexport.build(self.db)["models"], time.time()
+            cache["drops"] = (at, drops_digest_text(webexport.todays_drops(models), limit=12) or "")
+            cache["upgrade"] = (at, upgrade_text(webexport.upgrade_pairs(models)))
+        return cache
 
     async def warm_top(self, c=None) -> None:
         """/top and /week answer from memory: work them out now, in a worker thread, not when someone asks."""
@@ -584,7 +683,6 @@ class PriceBot:
     async def publish_webapp(self) -> None:
         """Put the Mini App's fresh prices online (gh-pages), at most once an hour, from the laptop."""
         import asyncio
-        import os
         from . import webpublish
         if not webpublish.enabled() or not webpublish.due(self.db):   # laptop or cloud: whoever crawled
             return
@@ -721,8 +819,7 @@ class PriceBot:
                 if text and extra:
                     text += "\n\n" + extra
                 if text:
-                    await self.app.bot.send_message(u["chat_id"], text, parse_mode=ParseMode.HTML,
-                                                    disable_web_page_preview=True)
+                    await self.deliver(u["chat_id"], text, paced=False)
                     sent += 1
                 elif force_chat is not None:
                     await self.app.bot.send_message(u["chat_id"], "لسه مفيش تغييرات كفاية الأسبوع ده 📅")
@@ -886,7 +983,8 @@ class PriceBot:
         from . import market
         idx = await asyncio.to_thread(market.index, self.db)
         text = market_text(idx)
-        png = await asyncio.to_thread(market.index_chart, idx["series"]) if idx["series"] else None
+        from .chart import draw
+        png = await draw("index", idx["series"]) if idx["series"] else None
         if png and len(text) <= 1024:
             await u.message.reply_photo(png, caption=text, parse_mode=ParseMode.HTML)
             return
@@ -905,22 +1003,14 @@ class PriceBot:
 
     async def cmd_drops(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         """/drops: today's real cuts now, not only in the evening message."""
-        import asyncio
-        from . import webexport
-        from .messages import drops_digest_text
-        data = await asyncio.to_thread(webexport.build, self.db)
-        text = drops_digest_text(webexport.todays_drops(data["models"]), limit=12)
+        text = (await asyncio.to_thread(self.phone_texts))["drops"][1]
         await u.effective_message.reply_text(
             text or "📉 لسه مفيش موبايل سعره نزل النهارده في المتجر الأرخص (2% أو أكتر). جرب كمان شوية.",
             parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
     async def cmd_upgrade(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
         """/upgrade: phones whose newer generation costs the same or less: don't buy the old one."""
-        import asyncio
-        from . import webexport
-        from .messages import upgrade_text
-        data = await asyncio.to_thread(webexport.build, self.db)
-        await u.effective_message.reply_text(upgrade_text(webexport.upgrade_pairs(data["models"])),
+        await u.effective_message.reply_text((await asyncio.to_thread(self.phone_texts))["upgrade"][1],
                                              parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
     async def cmd_week(self, u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
@@ -944,20 +1034,16 @@ class PriceBot:
                 for n, section in enumerate(sections):
                     text, kb = await asyncio.to_thread(self.top_message, None, section)
                     if kb:
-                        await self.app.bot.send_message(u["chat_id"], ("🌙 ملخص النهارده\n\n" if n == 0 else "") + text,
-                                                        parse_mode=ParseMode.HTML, reply_markup=kb,
-                                                        disable_web_page_preview=True)
+                        await self.deliver(u["chat_id"], ("🌙 ملخص النهارده\n\n" if n == 0 else "") + text, kb, paced=False)
                 if drops_text:
-                    await self.app.bot.send_message(u["chat_id"], drops_text, parse_mode=ParseMode.HTML,
-                                                    disable_web_page_preview=True)
+                    await self.deliver(u["chat_id"], drops_text, paced=False)
                 longer = self.db.longer_installments(int(time.time()) - 86400)
                 bank = u["bank"] if "bank" in u.keys() else None
                 tiers = self.db.installment_map(bank, u["stores"].split(","), per_tier=1,
                                                 tiers=(1000, 2000, 3000, 5000))
                 text = installment_digest_text(longer, tiers, bank)
                 if text:
-                    await self.app.bot.send_message(u["chat_id"], text, parse_mode=ParseMode.HTML,
-                                                    disable_web_page_preview=True)
+                    await self.deliver(u["chat_id"], text, paced=False)
             except Exception:
                 log.exception("daily digest failed for %s", u["chat_id"])
 
@@ -1082,7 +1168,6 @@ class PriceBot:
                 lines.append("⏳ متوقف مؤقتاً: " + "، ".join(lr["blocked"]))
         else:
             lines.append("🔄 أول لفة شغالة دلوقتي...")
-        import os
         if os.getenv("RUNNER") == "cloud":
             lines.append("☁️ شغال دلوقتي من: <b>السحابة (GitHub)</b> لأن اللابتوب مقفول: جوميا وبي تك ودريم 2000 "
                          "كاملين، ونون وأمازون جزئياً، والرد على الرسايل كل ربع ساعة.")
@@ -1676,11 +1761,27 @@ class PriceBot:
             return
         asyncio.run(self._run_with_handoff())
 
+    async def a_server_answers(self) -> bool:
+        """Is a server answering Telegram? Points Telegram at the first one that is well (servers.py). Without SERVERS:
+        the older kind, a machine that asks Telegram itself and leaves its heartbeat on GitHub."""
+        from telegram.error import NetworkError, TimedOut
+        from . import handoff, servers
+        if not servers.listed():
+            return await handoff.server_is_on()
+        try:
+            await self.referee.look()
+        except (NetworkError, TimedOut) as e:        # our own connection: as it was a minute ago
+            log.info("servers: can't ask Telegram who answers (%s)", type(e).__name__)
+        handoff.SERVER_ON = self.referee.main        # it also sends the evening summary
+        return self.referee.active is not None
+
     async def _run_with_handoff(self) -> None:
-        """Like run_polling, but never polls while a cloud run is answering Telegram (see handoff.py)."""
+        """Like run_polling, but never polls while a server or a cloud run is answering Telegram (see servers.py and
+        handoff.py)."""
         from telegram.error import Conflict, NetworkError, TimedOut
-        from . import handoff
+        from . import handoff, servers
         app = self.app
+        self.referee = servers.Referee(app.bot)
         from .watchdog import Watchdog, keep_beating
         self._dog = Watchdog().start()                  # a frozen bot restarts itself (see watchdog.py)
         self._beats = asyncio.create_task(keep_beating(self._dog))
@@ -1690,14 +1791,29 @@ class PriceBot:
         await app.start()                   # job queue + update dispatcher
         offset, next_check, waiting_logged, failures, outage = None, 0.0, False, 0, False
         answering = False
+
+        async def take(updates) -> None:
+            nonlocal offset
+            for u in updates:
+                offset = u.update_id + 1
+                await app.update_queue.put(u)
+
         try:
-            await app.bot.delete_webhook()
             await handoff.heartbeat()       # from now on, new cloud runs stay quiet
             while True:
                 if time.time() >= next_check:
                     if outage:              # back after a long outage: claim the bot before polling
                         await handoff.heartbeat()
-                    if await handoff.server_is_on():
+                    if answering and offset is not None and servers.listed():
+                        # Telegram counts a message as answered when we ask for the next one. Said before a server may
+                        # take over, or it would get the last message again and answer it twice
+                        try:
+                            while got := await app.bot.get_updates(offset=offset, timeout=0,
+                                                                   allowed_updates=Update.ALL_TYPES):
+                                await take(got)
+                        except (NetworkError, TimedOut):
+                            pass
+                    if await self.a_server_answers():
                         if answering or not waiting_logged:
                             log.info("handoff: the server answers Telegram, the laptop only crawls and alerts")
                         answering, waiting_logged = False, True
@@ -1715,6 +1831,8 @@ class PriceBot:
                         waiting_logged = False
                     next_check = time.time() + 60
                 try:
+                    if not answering:
+                        await self.referee.release()      # a webhook left behind makes Telegram refuse us
                     updates = await app.bot.get_updates(offset=offset, timeout=25, allowed_updates=Update.ALL_TYPES)
                     if not answering:
                         log.info("handoff: the laptop is answering Telegram")
@@ -1735,9 +1853,7 @@ class PriceBot:
                         next_check, outage = 0, True
                     continue
                 outage = False
-                for u in updates:
-                    offset = u.update_id + 1
-                    await app.update_queue.put(u)
+                await take(updates)
         finally:
             await app.stop()
             await app.shutdown()

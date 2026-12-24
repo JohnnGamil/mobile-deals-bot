@@ -44,6 +44,8 @@ def interleave(main: list, deep: list) -> list:
 
 
 class Scanner:
+    offline = False          # True on a backup server that can only reach Telegram: links are answered from memory
+
     def __init__(self, cfg: Config, db: DB, stores: dict[str, Store], notify: Notify):
         self.cfg, self.db, self.stores, self.notify = cfg, db, stores, notify
         self.last_run: dict = {}
@@ -560,8 +562,8 @@ class Scanner:
                        price=row["last_price"], url=row["url"], list_price=row["last_list_price"],
                        image=row["image"], brand=row["brand"], category=row["category"], in_stock=row["oos_at"] is None)
 
-    def recently_seen(self, store, url: str):
-        """The product behind a pasted link, if a crawl read its price within FRESH_LINK."""
+    def recently_seen(self, store, url: str, within: float = 0):
+        """The product behind a pasted link, if a crawl read its price within FRESH_LINK (or `within` seconds)."""
         from .stores.amazon import asin_from_url
         clean = url.split("?", 1)[0].split("#", 1)[0].rstrip("/")
         row = None
@@ -569,7 +571,7 @@ class Scanner:
             row = self.db.product(f"amazon:{asin}")
         if row is None:
             row = self.db.con.execute("SELECT * FROM products WHERE url IN (?, ?) LIMIT 1", (url, clean)).fetchone()
-        if row is None or not row["last_price"] or row["last_seen"] < time.time() - self.FRESH_LINK:
+        if row is None or not row["last_price"] or row["last_seen"] < time.time() - (within or self.FRESH_LINK):
             return None
         return row
 
@@ -578,6 +580,15 @@ class Scanner:
         store = self.store_for_url(url)
         if store is None:
             return None, None
+        if self.offline:                         # a backup server that can't reach the stores: what we know
+            row = self.db.product(key) if key else self.recently_seen(store, url, 14 * 86400)
+            if row is None:
+                raise StoreBlocked(f"{store.name}: this server can't open store pages")
+            p = self._from_row(row)
+            return p, (analyze(self.db, p) if p.in_stock else None)
+        # the crawl runs in a process of its own: a store that asked it to wait is left alone here too
+        store.blocked_until = max(getattr(store, "blocked_until", 0) or 0,
+                                  float(self.db.meta_get(f"blocked:{store.name}", "0") or 0))
         known = self.db.product(key) if key else None
         if known is not None:
             from .links import is_made_link as made

@@ -33,6 +33,7 @@ CHECK_STEP = "Is the laptop running the bot?"
 POLL_STEP = "Run the bot once"          # the only step that asks Telegram for messages
 QUIET_STEP = "Crawl only (the laptop answers Telegram)"
 STANDBY_STEP = "Stand by while the laptop runs the bot"   # saw the laptop on at its start: never polls
+PAUSE_JOB = "pause"
 _WIN_GH = r"C:\Program Files\GitHub CLI\gh.exe"
 
 
@@ -96,6 +97,9 @@ def run_is_answering(jobs: list[dict]) -> bool:
     """Could this (unfinished) cloud run be polling Telegram now or in a moment?"""
     # not started yet: it decides at its start. With a fresh heartbeat it will see the laptop on and stand by,
     # so waiting for it only leaves nobody answering (02:06: a scheduled run queued behind a standing-by one)
+    if not jobs:
+        return not _beat_fresh()
+    jobs = [j for j in jobs if j.get("name") != PAUSE_JOB]    # waiting for its half hour: it does nothing yet
     if not jobs:
         return not _beat_fresh()
     for job in jobs:

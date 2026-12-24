@@ -1,0 +1,32 @@
+name: server-trial
+# Tries the free servers' setup on machines as small as theirs, with a stand-in for Telegram (tests/trial_server.py).
+on:
+  push:
+    branches: [server-mode]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "${GITHUB_SHA::7}" > VERSION && docker build -q -t pricebot . && docker image ls pricebot
+      - run: python3 tests/trial_server.py container
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}      # only opens the shared copy; every message goes to the stand-in
+          BOT_CONTACT: ${{ vars.BOT_CONTACT }}
+  small-host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - run: python tests/trial_server.py small
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}

@@ -1,0 +1,16 @@
+.git
+.github
+.env
+.sync
+*.db
+*.db-*
+*.lists
+*.lock
+*.log
+data
+tmp
+venv
+.venv
+tests
+webapp
+**/__pycache__

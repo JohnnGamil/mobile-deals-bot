@@ -14,6 +14,34 @@ CAIRO = ZoneInfo("Africa/Cairo")
 COLORS = ["#2563eb", "#dc2626", "#16a34a", "#d97706", "#7c3aed", "#0891b2", "#db2777", "#4b5563"]
 
 
+async def draw(kind: str, data) -> bytes | None:
+    """'price' or 'index' as a PNG. On a small server (CHARTS_APART=1) in a process of its own: matplotlib would keep
+    100 MB in the bot for ever after one picture."""
+    import asyncio
+    import os
+    import pickle
+    import sys
+    from pathlib import Path
+    if os.getenv("CHARTS_APART") != "1":
+        return await asyncio.to_thread(_draw, kind, data)
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "pricebot.chart", kind, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        cwd=str(Path(__file__).resolve().parent.parent))
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(pickle.dumps(data)), 60)
+        return out or None
+    except asyncio.TimeoutError:
+        proc.kill()
+        return None
+
+
+def _draw(kind: str, data) -> bytes | None:
+    if kind == "price":
+        return price_chart(data)
+    from .market import index_chart
+    return index_chart(data)
+
+
 def price_chart(series: dict[str, list[tuple[int, float]]], now: int | None = None) -> bytes | None:
     """{store label: [(ts, price), ...]} -> PNG bytes, or None when there is nothing worth drawing."""
     series = {k: sorted(v) for k, v in series.items() if v}
@@ -64,3 +92,9 @@ def price_chart(series: dict[str, list[tuple[int, float]]], now: int | None = No
         return buf.getvalue()
     finally:
         plt.close(fig)
+
+
+if __name__ == "__main__":               # draw() on a small server: the numbers on stdin, the picture on stdout
+    import pickle
+    import sys
+    sys.stdout.buffer.write(_draw(sys.argv[1], pickle.loads(sys.stdin.buffer.read())) or b"")

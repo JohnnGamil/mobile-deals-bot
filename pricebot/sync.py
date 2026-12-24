@@ -16,9 +16,11 @@ the laptop is back it merges the cloud's day before saving its own work.
 from __future__ import annotations
 
 import gzip
+import io
 import json
 import logging
 import os
+import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -106,11 +108,26 @@ def _open(blob: bytes) -> bytes:
     return gzip.decompress(_fernet().decrypt(blob))
 
 
+def seal_file(path: str) -> bytes:
+    """_seal() for a file, read in steps: the 200 MB database is never in memory, only its 25 MB of gzip."""
+    out = io.BytesIO()
+    with open(path, "rb") as f, gzip.GzipFile(fileobj=out, mode="wb", compresslevel=6) as z:
+        shutil.copyfileobj(f, z, 1 << 20)
+    return _fernet().encrypt(out.getbuffer().tobytes())
+
+
+def open_to_file(blob: bytes, path: str) -> None:
+    """_open(), written to a file in steps."""
+    raw = io.BytesIO(_fernet().decrypt(blob))
+    with gzip.GzipFile(fileobj=raw) as z, open(path, "wb") as f:
+        shutil.copyfileobj(z, f, 1 << 20)
+
+
 # ---------- merge ----------
 MERGE_SQL = [
     # newest view of each product wins
     """INSERT INTO products({pcols}) SELECT {pcols} FROM r.products
-       WHERE last_seen >= {keep_cut} AND (category = 'mobiles' OR last_seen >= {gone_cut}
+       WHERE {rows} AND last_seen >= {keep_cut} AND (category = 'mobiles' OR last_seen >= {gone_cut}
                                           OR key IN (SELECT key FROM watches))
        ON CONFLICT(key) DO UPDATE SET
          title=excluded.title, url=excluded.url, image=COALESCE(excluded.image, products.image),
@@ -121,7 +138,7 @@ MERGE_SQL = [
          peers=excluded.peers, norm=excluded.norm, inst=excluded.inst, oos_at=excluded.oos_at
        WHERE MAX(excluded.last_seen, COALESCE(excluded.oos_at, 0)) > MAX(products.last_seen, COALESCE(products.oos_at, 0))""",
     """INSERT INTO prices(key, price, ts) SELECT key, price, ts FROM r.prices rp
-       WHERE rp.ts >= {keep_cut} AND rp.key IN (SELECT key FROM products) AND NOT EXISTS (SELECT 1 FROM prices p WHERE p.key=rp.key AND p.ts=rp.ts)""",
+       WHERE {rows} AND rp.ts >= {keep_cut} AND rp.key IN (SELECT key FROM products) AND NOT EXISTS (SELECT 1 FROM prices p WHERE p.key=rp.key AND p.ts=rp.ts)""",
     """INSERT INTO alerts(chat_id, key, price, ts) SELECT chat_id, key, price, ts FROM r.alerts ra
        WHERE NOT EXISTS (SELECT 1 FROM alerts a WHERE a.chat_id=ra.chat_id AND a.key=ra.key AND a.ts=ra.ts)""",
     """INSERT INTO codes SELECT * FROM r.codes WHERE true
@@ -161,22 +178,34 @@ MERGE_SQL = [
 ]
 
 
+MERGE_STEP = 4000
+
+
 def merge_into(db, other_path: str) -> None:
     """Merge another copy of the database into ours (same schema: open it with DB() first)."""
     from .db import DB
-    DB(other_path).con.close()          # brings an older remote file up to the current schema
+    DB(other_path, wal=False).con.close()          # brings an older remote file up to the current schema
     con = db.con
     cols = lambda t: ", ".join(r[1] for r in con.execute(f"PRAGMA table_info({t})"))
     from .db import GONE_DAYS, KEEP_DAYS
     now = int(time.time())
     names = {"pcols": cols("products"), "ucols": cols("users"),
              "keep_cut": now - KEEP_DAYS * 86400, "gone_cut": now - GONE_DAYS * 86400}
+    con.commit()                        # ATTACH refuses inside an open transaction
     con.execute("ATTACH DATABASE ? AS r", (other_path,))
     try:
         for sql in MERGE_SQL:
-            con.execute(sql.format(**names))
-        con.commit()
+            # the two big tables a slice at a time: the bot writes to this file too while it answers, and one
+            # long write would keep it waiting for the whole merge
+            big = "{rows}" in sql and ("products" if "r.products" in sql else "prices")
+            last = con.execute(f"SELECT COALESCE(MAX(rowid), 0) FROM r.{big}").fetchone()[0] if big else 0
+            t = {"products": "products", "prices": "rp"}.get(big, "")
+            for start in range(0, last + 1 if big else 1, MERGE_STEP):
+                rows = f"{t}.rowid > {start} AND {t}.rowid <= {start + MERGE_STEP}" if big else ""
+                con.execute(sql.format(rows=rows, **names))
+                con.commit()
     finally:
+        con.commit()
         con.execute("DETACH DATABASE r")
 
 
@@ -215,14 +244,14 @@ def fetch(merged_at: float) -> tuple[str, dict] | None:
         return None                       # already merged that one
     blob = subprocess.run(["git", "-C", str(work), "show", f"FETCH_HEAD:{DATA_FILE}"], capture_output=True,
                           timeout=300, creationflags=NO_WINDOW).stdout
+    fd, path = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
     try:
-        raw = _open(blob)
+        open_to_file(blob, path)
     except Exception:
+        os.remove(path)
         log.warning("sync: the shared copy can't be opened (other key or old format), ignoring it")
         return None
-    fd, path = tempfile.mkstemp(suffix=".db")
-    with os.fdopen(fd, "wb") as f:
-        f.write(raw)
     return path, stamp
 
 
@@ -309,8 +338,7 @@ def upload(snap: str, saved_at: float, runner: str) -> bool:
         shrink_for_sharing(out)
         out.execute("VACUUM")
         out.close()
-        with open(snap, "rb") as f:
-            (work / DATA_FILE).write_bytes(_seal(f.read()))
+        (work / DATA_FILE).write_bytes(seal_file(snap))
     finally:
         os.remove(snap)
     (work / "stamp.json").write_text(json.dumps({"saved_at": saved_at, "runner": runner}), encoding="utf-8")
@@ -332,11 +360,13 @@ def upload(snap: str, saved_at: float, runner: str) -> bool:
     return True
 
 
+BACKUP_EVERY = 6 * 3600
 PUSH_EVERY = 3600   # the merge is a union, so saving less often loses nothing; it only keeps the repo lean
 
 
-def push_due(db) -> bool:
-    return time.time() - float(db.meta_get("pushed_at", "0") or 0) >= PUSH_EVERY
+def push_due(db, served: bool = False) -> bool:
+    """served: a server already has our news, so the copy on GitHub is only the backup (four times a day)."""
+    return time.time() - float(db.meta_get("pushed_at", "0") or 0) >= (BACKUP_EVERY if served else PUSH_EVERY)
 
 
 def mark_pushed(db, at: float) -> None:

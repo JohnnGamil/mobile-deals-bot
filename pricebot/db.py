@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import logging
 import sqlite3
@@ -197,10 +198,23 @@ class DB:
         con.row_factory = sqlite3.Row
         return con
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, wal: bool | None = None, scratch: bool = False):
+        """wal: the bot answers from this file while its crawl process (worker.py) writes to it. In WAL mode neither
+        waits for the other, and saving a price needs no disk flush (5 ms each, times ten thousand prices a crawl, was
+        the bot's longest silence). Off for copies that are only opened to be merged or sent.
+        scratch: a file that is made, sent and deleted: no need to survive a power cut."""
+        if wal is None:
+            wal = os.getenv("DB_WAL", "") == "1"
         self.path = path
-        self.con = LockedConnection(sqlite3.connect(path, check_same_thread=False))
+        # two processes write to a WAL database, a few milliseconds each time: wait for one's turn, don't give up
+        self.con = LockedConnection(sqlite3.connect(path, check_same_thread=False, timeout=60 if wal else 5))
         self.con.row_factory = sqlite3.Row
+        if wal and path and not path.startswith((":memory:", "file::memory:")):
+            self.con.execute("PRAGMA journal_mode=WAL")
+            self.con.execute("PRAGMA synchronous=NORMAL")
+        elif scratch:
+            self.con.execute("PRAGMA journal_mode=MEMORY")
+            self.con.execute("PRAGMA synchronous=OFF")
         self.con.executescript(SCHEMA)
         cols = {r["name"] for r in self.con.execute("PRAGMA table_info(products)")}
         for col, typ in (("brand", "TEXT"), ("category", "TEXT"), ("coupon", "TEXT"), ("coupon_price", "REAL"),
@@ -218,6 +232,8 @@ class DB:
             self.con.execute("UPDATE products SET norm=? WHERE key=?", (normalize_text(r["title"]), r["key"]))
         if "prio" not in {r["name"] for r in self.con.execute("PRAGMA table_info(outbox)")}:
             self.con.execute("ALTER TABLE outbox ADD COLUMN prio REAL DEFAULT 0")
+        if "silent" not in {r["name"] for r in self.con.execute("PRAGMA table_info(outbox)")}:
+            self.con.execute("ALTER TABLE outbox ADD COLUMN silent INTEGER DEFAULT 0")   # delivered without a sound
         kcols = {r["name"] for r in self.con.execute("PRAGMA table_info(keywords)")}
         if "target" not in kcols:
             self.con.execute("ALTER TABLE keywords ADD COLUMN target REAL")
@@ -387,9 +403,10 @@ class DB:
     OUTBOX_MAX_AGE = 6 * 3600  # a price from 6 hours ago is not news
 
     PRIO_ASKED = 1000          # a price the user is watching: before any deal they didn't ask about
+    PRIO_NOW = 5000            # goes out at the next look, without waiting for the pause between two alerts
 
     def outbox_add(self, chat_id, text: str, kb: str | None = None, photo: str | None = None,
-                   now: int | None = None, prio: float = 0) -> bool:
+                   now: int | None = None, prio: float = 0, silent: bool = False) -> bool:
         """Queue an alert. When the chat's queue is full, a stronger alert pushes out the weakest one."""
         n = self.con.execute("SELECT COUNT(*) FROM outbox WHERE chat_id=?", (str(chat_id),)).fetchone()[0]
         if n >= self.OUTBOX_CAP:
@@ -398,15 +415,19 @@ class DB:
             if weakest["prio"] >= prio:
                 return False
             self.con.execute("DELETE FROM outbox WHERE id=?", (weakest["id"],))
-        self.con.execute("INSERT INTO outbox(chat_id, text, kb, photo, created, prio) VALUES(?,?,?,?,?,?)",
-                         (str(chat_id), text, kb, photo, now or int(time.time()), prio))
+        self.con.execute("INSERT INTO outbox(chat_id, text, kb, photo, created, prio, silent) VALUES(?,?,?,?,?,?,?)",
+                         (str(chat_id), text, kb, photo, now or int(time.time()), prio, int(silent)))
         self.con.commit()
         return True
 
-    def outbox_chats(self, now: int | None = None) -> list[str]:
+    def outbox_chats(self, now: int | None = None) -> dict[str, float]:
+        """Every chat with something waiting -> how urgent its most urgent alert is."""
         now = now or int(time.time())
-        self.con.execute("DELETE FROM outbox WHERE created<?", (now - self.OUTBOX_MAX_AGE,))
-        return [r[0] for r in self.con.execute("SELECT DISTINCT chat_id FROM outbox ORDER BY chat_id")]
+        if self.con.execute("SELECT 1 FROM outbox WHERE created<? LIMIT 1", (now - self.OUTBOX_MAX_AGE,)).fetchone():
+            self.con.execute("DELETE FROM outbox WHERE created<?", (now - self.OUTBOX_MAX_AGE,))
+            self.con.commit()             # never left open: the crawl process couldn't save a price meanwhile
+        return {r[0]: r[1] or 0 for r in
+                self.con.execute("SELECT chat_id, MAX(prio) FROM outbox GROUP BY chat_id ORDER BY chat_id")}
 
     def outbox_pop(self, chat_id) -> sqlite3.Row | None:
         """The strongest waiting alert for this chat (the oldest of equals), taken out (sent at most once)."""
@@ -1138,13 +1159,13 @@ class DB:
         """Drop very old history and products gone from the stores, so the shared database stays small."""
         now = int(time.time())
         cut = now - keep_days * 86400
-        self.con.execute("DELETE FROM prices WHERE ts<?", (cut,))
-        self.con.execute("DELETE FROM products WHERE (last_seen<? OR (category<>'mobiles' AND last_seen<?)) "
-                         "AND key NOT IN (SELECT key FROM watches)", (cut, now - GONE_DAYS * 86400))
-        self.con.execute("DELETE FROM prices WHERE key NOT IN (SELECT key FROM products)")
+        delete_in_steps(self.con, "prices", "ts<?", (cut,))
+        delete_in_steps(self.con, "products", "(last_seen<? OR (category<>'mobiles' AND last_seen<?)) "
+                        "AND key NOT IN (SELECT key FROM watches)", (cut, now - GONE_DAYS * 86400))
+        delete_in_steps(self.con, "prices", "key NOT IN (SELECT key FROM products)")
         self.con.execute("DELETE FROM alerts WHERE ts<?", (cut,))
-        compact_history(self.con)
         self.con.commit()
+        compact_history(self.con)
 
     def product(self, key: str) -> sqlite3.Row | None:
         return self.con.execute("SELECT * FROM products WHERE key=?", (key,)).fetchone()
@@ -1424,12 +1445,26 @@ class DB:
         self.con.commit()
 
 
+STEP = 2000     # rows written before the others get their turn: the bot also writes to this file while it answers
+
+
+def delete_rows(con, table: str, ids: list[int]) -> int:
+    for i in range(0, len(ids), STEP):
+        part = ids[i:i + STEP]
+        con.execute(f"DELETE FROM {table} WHERE rowid IN ({','.join('?' * len(part))})", part)
+        con.commit()
+    return len(ids)
+
+
+def delete_in_steps(con, table: str, where: str, params=()) -> int:
+    """DELETE ... WHERE, found first (reading keeps nobody waiting) and then deleted a few thousand at a time."""
+    return delete_rows(con, table, [r[0] for r in con.execute(f"SELECT rowid FROM {table} WHERE {where}", params)])
+
+
 def compact_history(con, keep_recent: int = 3 * 86400) -> int:
     """Drop the points inside a stretch of the same price (older than `keep_recent`): its first and last point
     say it all. Keeps the database small; the newest days stay whole for the deal checks."""
-    cur = con.execute(
-        """DELETE FROM prices WHERE rowid IN (
-             SELECT rid FROM (SELECT rowid AS rid, price, ts, LAG(price) OVER w AS prev, LEAD(price) OVER w AS nxt
-                              FROM prices WINDOW w AS (PARTITION BY key ORDER BY ts))
-             WHERE price=prev AND price=nxt AND ts<?)""", (int(time.time()) - keep_recent,))
-    return cur.rowcount
+    return delete_rows(con, "prices", [r[0] for r in con.execute(
+        """SELECT rid FROM (SELECT rowid AS rid, price, ts, LAG(price) OVER w AS prev, LEAD(price) OVER w AS nxt
+                            FROM prices WINDOW w AS (PARTITION BY key ORDER BY ts))
+           WHERE price=prev AND price=nxt AND ts<?""", (int(time.time()) - keep_recent,))])
