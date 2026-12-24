@@ -1483,12 +1483,13 @@ class PriceBot:
         self.db.meta_set(f"q:{qid}", query)   # the button may be pressed after a restart
         buttons = [[Btn("🔔 تابعلي البحث ده", callback_data=f"kw:{qid}")],
                    [Btn(f"🛒 أرخص واحد ({STORE_LABELS.get(rows[0]['store'], rows[0]['store'])})", url=shop(rows[0]))]]
-        app_btn = self.app_button(query, u.effective_chat.type)
+        shown, note = self.not_that_one(query, rows)
+        app_btn = self.app_button(shown, u.effective_chat.type)
         if app_btn:
             buttons.append([app_btn])
         kb = Kb(buttons)
         verdict = self.db.price_verdict(self.db.model_keys(rows[0]), rows[0]["last_price"])
-        text = price_text(query, rows, stats, stats30, verdict=verdict, plan_of=self.db.installment,
+        text = note + price_text(shown, rows, stats, stats30, verdict=verdict, plan_of=self.db.installment,
                           installments_only=inst_only, bank=user["bank"])
         sized = next((r for r in rows[:10] if (r["model_key"] or "").count("|") >= 2
                       and (r["model_key"] or "").split("|")[2] not in ("", "0")), None)
@@ -1510,6 +1511,24 @@ class PriceBot:
             text = f"🤔 قصدك: <b>{html.escape(fixed)}</b>؟\n\n" + text
         await u.message.reply_text(text, parse_mode=ParseMode.HTML,
                                    reply_markup=kb, disable_web_page_preview=True)
+
+    def not_that_one(self, query: str, rows) -> tuple[str, str]:
+        """(what the answer is about, the line that says it isn't what was asked). "S26 512" was answered with the
+        S26 FE's price under the S26's name."""
+        from .webexport import display_name
+        miss = self.db.missing_phone(query, rows)
+        if not miss:
+            return query, ""
+        gb = lambda n: f"{n // 1024}TB" if n >= 1024 else f"{n}GB"
+        rows = [r for r in rows if (r["model_key"] or "").count("|") >= 2 and r["model_key"].split("|")[2] != "0"] or rows
+        name = display_name(rows[0]["model_key"] or "", [rows[0]["title"]]) or short_title(rows[0]["title"], 60)
+        kind, size = miss
+        if kind == "model":
+            return name, f"⚠️ مش لاقي <b>{html.escape(query)}</b> في أي متجر دلوقتي. أقرب حاجة ليه:\n\n"
+        have = sorted({int(r["model_key"].split("|")[2]) for r in rows})
+        name = re.sub(r"\s*\d+\s*[GT]B$", "", name) if len(have) > 1 else name
+        return name, (f"⚠️ مساحة <b>{gb(size)}</b> مش موجودة في أي متجر دلوقتي. الموجود: "
+                      f"<b>{'، '.join(gb(n) for n in have)}</b>\n\n")
 
     def older_model_line(self, row) -> str | None:
         """Last year's model at the same storage, when it is clearly cheaper: is the new one worth it?"""

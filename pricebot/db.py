@@ -609,8 +609,9 @@ class DB:
                 main = [r for r in out if called(r["title"])]        # the thing itself, not a title that only mentions it
                 out = main if len(main) >= 3 else out
         if not by_model and not any(r["category"] == "mobiles" for r in out) and self._named_phone(query):
-            # no store has that exact model: its nearest ones ("nova 15" -> the Nova 15 Max), not a cover for it
-            out = [r for r in rows if r["category"] == "mobiles"] or out
+            # no store has that exact model: the same phone in another size ("S26 512": it comes with 256 only), else its
+            # nearest ones ("nova 15" -> the Nova 15 Max), not a cover for it. The answer says so (see missing_phone)
+            out = self._other_sizes(query, max_age) or [r for r in rows if r["category"] == "mobiles"] or out
         kinds = [g for g in terms if getattr(g, "thing", False)]
         if len(kinds) > 1 and (add_on := [g for g in kinds if is_part(g.asked)]):     # "ووتش كفرات": covers, either way round
             kinds = add_on[:1]
@@ -670,6 +671,28 @@ class DB:
         q = re.sub(r"(?<!\d)(32|64|128|256|512)\s*(?:gb|جيجا ?بايت|جيجا)(?![0-9a-z\u0621-\u064a])", r"\1", q)
         words = self._PHONE_FILLER.sub(" ", q).split()
         return words, self._read_phone(words)
+
+    def _other_sizes(self, query: str, max_age: int) -> list:
+        words, named = self._phone_words(re.sub(r"(?i)(?<!\d)([12])\s*(?:tb|تيرا ?بايت|تيرا)(?!\w)",
+                                                lambda m: str(int(m.group(1)) * 1024), query))
+        if not named or not named[2]:
+            return []
+        return self._phone_rows(" ".join(w for w in words if w != str(named[2])), max_age)
+
+    def missing_phone(self, query: str, rows) -> tuple[str, int] | None:
+        """The search names a phone, and none of these results is it: ("size", 512) when it's that phone in other sizes,
+        ("model", 512 or 0) when they are other phones (the S26 FE for an "S26")."""
+        _, named = self._phone_words(query)
+        rows = [r for r in rows if _model_part(r["model_key"])]          # the ones whose title could be read
+        if not named or not rows or any(r["category"] != "mobiles" for r in rows):
+            return None
+        _, part, storage = named
+        same = [r for r in rows if (mine := _model_part(r["model_key"])) == part
+                or mine.endswith(part) and not part[0].isdigit()]
+        if not same:
+            return "model", storage
+        sizes = {r["model_key"].split("|")[2] for r in same} - {"0", ""}
+        return ("size", storage) if storage and sizes and str(storage) not in sizes else None
 
     def _named_phone(self, query: str) -> bool:
         return self._phone_words(query)[1] is not None

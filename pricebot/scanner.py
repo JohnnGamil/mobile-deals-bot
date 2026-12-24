@@ -951,6 +951,8 @@ class Scanner:
     # ---------- keyword watches: "تابعلي ثلاجة توشيبا 18 قدم" ----------
     def keyword_matches(self, keyword: str, stores: str | None = None) -> list:
         rows = self.db.search(keyword, max_age=2 * 86400)
+        if self.db.missing_phone(keyword, rows):
+            return []                        # "S26 512" is watched, and only its 256 or the S26 FE is sold: not that yet
         if stores:
             allowed = stores.split(",")
             rows = [r for r in rows if r["store"] in allowed]

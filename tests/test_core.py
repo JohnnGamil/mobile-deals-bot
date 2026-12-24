@@ -2014,6 +2014,30 @@ def test_a_question_is_answered_when_the_connection_is_back():
     asyncio.run(run())
 
 
+def test_a_size_nobody_sells_is_said_not_swapped_for_another_phone():
+    from pricebot.bot import PriceBot
+    db = DB(":memory:")
+    db.record(_prod("orange", "1", "Samsung Galaxy S26 256 GB", 51999, category="mobiles"))
+    db.record(_prod("jumia", "2", "Samsung Galaxy S26 12GB 256GB", 46280, category="mobiles"))
+    db.record(_prod("alsheikh", "3", "Samsung Galaxy S26 FE 5G 512GB", 44000, category="mobiles"))
+    db.record(_prod("alsheikh", "4", "Samsung Galaxy S26 Ultra 512GB", 77000, category="mobiles"))
+    bot = PriceBot.__new__(PriceBot); bot.db = db
+    db.record(_prod("noon", "0", "Samsung Galaxy S26", 58000, category="mobiles"))              # no size written
+    rows = db.search("Samsung Galaxy S26 512")
+    assert [r["sku"] for r in rows] == ["2", "1", "0"]                      # was the S26 FE's 44,000 under the S26's name
+    shown, note = bot.not_that_one("Samsung Galaxy S26 512", rows)
+    assert shown == "Samsung Galaxy S26 256GB" and "512GB" in note and "مش موجودة" in note and "256GB" in note
+    for q in ("s26", "s26 256", "s26 fe 512", "s26 ultra"):
+        assert bot.not_that_one(q, db.search(q)) == (q, ""), q
+    sc = Scanner(Config(), db, {}, None)
+    assert sc.keyword_matches("s26 512") == [] and len(sc.keyword_matches("s26 fe 512")) == 1      # watched: told when it comes
+    db.record(_prod("vodafone", "5", "Samsung Galaxy S26 512GB", 60999, category="mobiles"))
+    assert [r["sku"] for r in db.search("s26 512")] == ["5"] and len(sc.keyword_matches("s26 512")) == 1
+    db.record(_prod("noon", "6", "Huawei nova 15 Max 256GB", 18241, category="mobiles"))
+    rows = db.search("huawei nova 15")
+    assert [r["sku"] for r in rows] == ["6"] and "أقرب حاجة" in bot.not_that_one("huawei nova 15", rows)[1]
+
+
 def test_ram_sizes_under_one_key():
     import tempfile
     from pricebot import webexport

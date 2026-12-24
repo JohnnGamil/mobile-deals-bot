@@ -384,6 +384,14 @@ function matches(m, q) {
   const named = norm(m.t + " " + m.k.replace(/\|/g, " "));
   return queryWords(q).every(w => /^\d+$/.test(w) ? new RegExp(`(^|[^0-9.])${w}(?![0-9.])`).test(named) : all.includes(w));
 }
+// "S26" is the S26 first, and then the FE, the Plus and the Ultra
+function closest(list, q) {
+  const words = queryWords(priceQuery(q || "").q || "");
+  if (!words.length) return list;
+  const extra = m => norm(m.t).split(/[\s\-]+/).filter(w => !/^\d+(gb|tb)$/.test(w) && w !== norm(m.b) &&
+    !["galaxy", "5g", "4g"].includes(w) && !words.some(x => x.includes(w))).length;
+  return list.map(m => [m, extra(m)]).sort((a, b) => a[1] - b[1]).map(x => x[0]);
+}
 // Arabic counting: متجرين، 3–10 متاجر، 11 وأكتر متجر
 function storesWord(n) {
   return n === 1 ? "متجر واحد" : n === 2 ? "متجرين" : n <= 10 ? `${n} متاجر` : `${n} متجر`;
@@ -637,6 +645,7 @@ function renderList() {
   const mine = localStorage.mystore || "";            // "I buy from this store": only what it sells
   let items = D.models.filter(m => (!onlyFavs || fv[m.id]) && (!brand || m.b === brand) && inBudget(m) && matches(m, q)
     && (!mine || m.o.some(o => o.s === mine)));
+  if (sortBy === 0 && q.trim()) items = closest(items, q);
   if (sortBy === 1) items = items.slice().sort((a, b) => a.o[0].p - b.o[0].p);
   // old phones whose newer generation costs the same, less, or at most 3% more: same rule as /upgrade
   if (sortBy === 4) items = items.map(m => [m, newer(m)]).filter(x => x[1] && x[1].d <= x[0].o[0].p * 0.03)
@@ -1038,20 +1047,24 @@ function renderDeals() {
 }
 
 // ---- installments
-// one phone searched by name: its 0% plans with your card, cheapest a month first
+// one phone searched by name: the plan that costs least in all first (the same rule as the bot's answer), then a smaller
+// payment when a dearer store splits it longer
 function instCard(m, bank) {
   const rows = m.o.map(o => { const plan = decode(o.i); return {o, plan, mo: cardMonths(plan, bank)}; }).filter(x => x.plan);
-  const mine = rows.filter(x => x.mo).sort((a, b) => a.o.p / a.mo - b.o.p / b.mo);
+  const mine = rows.filter(x => x.mo).sort((a, b) => a.o.p - b.o.p || b.mo - a.mo);
   const cash = m.o.reduce((a, o) => o.p < a.p ? o : a, m.o[0]);
   const title = `<b>${esc(m.t)}</b>`;
   if (mine.length) {
     const b = mine[0], more = [];
     const shorter = b.plan.opts.filter(n => n < b.mo && n % 6 === 0).sort((x, y) => y - x).slice(0, 2);
     if (shorter.length) more.push("أو " + shorter.map(n => `${monthsWord(n)} بـ ${fmt(b.o.p / n)}`).join(" · "));
-    const others = mine.slice(1).filter(x => x.o.s !== b.o.s).slice(0, 2);
+    const small = mine.reduce((a, x) => x.o.p / x.mo < a.o.p / a.mo - 1 ? x : a, b);
+    if (small !== b) more.push(`أو قسط أقل: <bdi class="nw">${fmt(small.o.p / small.mo)} × ${small.mo}</bdi> في ${esc(LABEL[small.o.s] || small.o.s)}، بس الإجمالي أغلى بـ ${fmt(small.o.p - b.o.p)}`);
+    const others = small !== b ? [] : mine.slice(1).filter(x => x.o.s !== b.o.s).slice(0, 2);
     if (others.length) more.push("كمان: " + others.map(x => `${esc(LABEL[x.o.s] || x.o.s)} <bdi class="nw">${fmt(x.o.p / x.mo)} × ${x.mo}</bdi>`).join(" · "));
     if (cash.p < b.o.p * 0.99) more.push(`💵 لو كاش: أرخص في ${esc(LABEL[cash.s] || cash.s)} بـ ${fmt(cash.p)}`);
-    const who = (w => w ? " · " + esc(w.who) : "")(planWho(b.plan, bank));
+    const named = !bank || planWho(b.plan, bank)?.who.startsWith("بكارتك");
+    const who = (w => w ? " · " + esc(w.who) + (named ? "" : " (اتأكد إن كارتك عليه)") : "")(planWho(b.plan, bank));
     return `<div class="card fit"><div>${title}
       <div class="sub">${esc(LABEL[b.o.s] || b.o.s)} · كاش ${fmt(b.o.p)}${who}</div>
       ${more.length ? `<div class="more">${more.join("<br>")}</div>` : ""}</div>
@@ -1068,7 +1081,7 @@ function instCard(m, bank) {
     <div style="text-align:left"><button class="open" data-u="${esc((alt ? alt.x.o : cash).u)}">افتح</button></div></div>`;
 }
 function renderInstSearch(q, bank) {
-  const found = D.models.filter(m => matches(m, q));
+  const found = closest(D.models.filter(m => matches(m, q)), q);
   $("#fits").innerHTML = found.length
     ? `<p class="sub">${found.length > 12 ? `أول 12 من ${found.length} موبايل` : `${found.length} موبايل`}${bank ? ` · بكارت ${esc(bank)}` : ""}:</p>` +
       found.slice(0, 12).map(m => instCard(m, bank)).join("")
