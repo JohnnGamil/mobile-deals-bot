@@ -120,6 +120,27 @@ def deal_text(p: Product, d: DealInfo, reason: str = "", verdict: str | None = N
     return "\n".join(lines)
 
 
+def hot_text(p: Product, d: DealInfo, reason: str) -> str:
+    """The loud one, for the few deals that are really big: what, how much off, what it was, and the proof."""
+    head, _, off = reason.partition(": ")
+    fell = "خصم" in off
+    was = d.fell_from if fell else d.cheapest_other[1]
+    near = d.cheapest_other
+    lines = [f"🔥🔥 <b>{head.lstrip('🔥 ')}</b> 🔥🔥", "",
+             f'<a href="{html.escape(shop(p))}"><b>{html.escape(short_title(p.title, 95))}</b></a>' + what_is(p.title, p.category), "",
+             f"💥 {off}، يعني هتوفر <b>{egp(was - p.price)}</b>",
+             f"💰 <b>{egp(p.price)}</b> في {STORE_LABELS.get(p.store, p.store)}" + (f" بدل <s>{egp(was)}</s>" if fell else "")]
+    if fell:
+        lines.append("✅ أقل سعر سجلناه ليه الفترة اللي فاتت"
+                     + (f"، وأقرب متجر ({STORE_LABELS.get(near[0], near[0])}) بـ {egp(near[1])}" if near and near[1] > p.price * 1.01 else ""))
+    else:
+        lines.append(f"✅ قارناه بـ {stores_word(len({o[0] for o in d.others}))}، وأقربهم {STORE_LABELS.get(near[0], near[0])} بـ {egp(near[1])}")
+    if p.category == "mobiles":
+        lines.append("🧾 الضريبة مدفوعة" if d.tax == "paid" else "🧾 الضريبة مش مكتوبة: اسأل قبل ما تشتري")
+    lines.append("⏳ السعر ممكن يتغير في أي وقت")
+    return "\n".join(lines)
+
+
 def history_text(title: str, rows, now: int | None = None) -> str:
     now = now or int(time.time())
     prices = [r["price"] for r in rows]

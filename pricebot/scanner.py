@@ -34,6 +34,9 @@ OTHER_PER_RUN, OTHER_PER_DAY = 3, 8   # of them, things that are not phones: the
 # sections where most things are small or seasonal: only a big saving is news
 SMALL_THINGS = frozenset({"ملابس وأحذية", "رياضة وألعاب أطفال", "تجميل وعناية", "عناية شخصية", "سوبرماركت ومنظفات",
                           "أدوات منزلية ومفروشات", "إكسسوارات موبايل", "عربيات وموتوسيكلات", "ألعاب وبلايستيشن", "أخرى"})
+# what people wait months to buy: a hot deal is about one of these or a phone
+BIG_THINGS = frozenset({"لابتوب وكمبيوتر", "تابلت", "تلفزيونات", "ثلاجات وديب فريزر", "غسالات", "تكييفات ومراوح",
+                        "بوتاجازات وأفران", "ساعات ذكية", "سماعات وصوتيات", "كاميرات", "مكانس وتنظيف", "أجهزة مطبخ صغيرة"})
 DEAD_FOR = 30 * 86400          # a page that answered 404 is skipped this long, then tried again
 
 
@@ -185,6 +188,7 @@ class Scanner:
 
     async def handle(self, p: Product, d: DealInfo, users, sent_to: dict, allow_new: bool) -> int:
         sent = 0
+        shouts = self.hot(p, d) if allow_new else None
         for u in users:
             chat = u["chat_id"]
             if p.store not in u["stores"].split(",") or sent_to.get(chat, 0) >= MAX_ALERTS_PER_RUN:
@@ -193,16 +197,21 @@ class Scanner:
             if other and (u["scope"] if "scope" in u.keys() else "all") != "all":
                 continue
             reason = self.reason_for(p, d, u["min_drop"], allow_new)
-            if not reason:
+            shout = shouts and (u["min_drop"] < 40 or self.saving_pct(p, d) >= u["min_drop"]) and self.hot_left(chat)
+            if not (reason or shout):
                 continue
-            if other and sent_to.setdefault((chat, "other"), max(0, self.db.others_sent(chat) - OTHER_PER_DAY
+            if shout:
+                reason = shouts
+            elif other and sent_to.setdefault((chat, "other"), max(0, self.db.others_sent(chat) - OTHER_PER_DAY
                                                                  + OTHER_PER_RUN)) >= OTHER_PER_RUN:
                 continue
             if not other and self.db.told_of_model(chat, p.key, p.best_price):
                 continue                         # the same phone in another colour, at no better price
             if await self._alert(chat, p, d, reason):
                 sent_to[chat] = sent_to.get(chat, 0) + 1
-                if other:
+                if shout:
+                    self.hot_sent(chat)
+                elif other:
                     sent_to[(chat, "other")] += 1
                 sent += 1
         if self.cfg.channel_id and not d.fake_discount and d.is_deal(self.threshold(self.cfg.channel_min_drop, p)):
@@ -790,42 +799,86 @@ class Scanner:
         return out
 
     @staticmethod
-    def saving_pct(p: Product, d: DealInfo) -> float:
-        """How good the deal looks right now: real drop, store discount or coupon, whichever is biggest."""
-        coupon = (p.price - p.coupon_price) / p.price * 100 if p.coupon_price and p.coupon_price < p.price else 0
-        if d.fake_discount or d.claim_verified is False:
-            claimed = 0                          # other stores sell it for the same or less
-        elif d.claim_verified is None:
-            claimed = d.claimed_discount * 0.4   # nothing to compare with: weak signal
-        else:
-            claimed = min(d.claimed_discount, max(d.vs_others, 0) * 2)
-        cross = max(0.0, d.vs_others or 0.0)
-        if len({o[0] for o in (d.others or [])}) < 2:
-            cross = min(cross, 15.0)             # one other store can just be overpriced: a big gap needs two
-        if d.others_from_listing and p.category != "mobiles":
-            cross *= 0.5                         # a comparison site's grouping of accessories is a weak signal
-        return round(max(d.best_drop if d.has_history else 0, claimed, coupon, cross), 1)
+    def proof(p: Product, d: DealInfo) -> tuple[float, str] | None:
+        """How much below its real worth it is now, and what proves it, or None: "fell" (under everything it cost in the
+        last month), "market" (under two other stores at least) or "coupon". What the store says it used to cost proves
+        nothing, and nothing is a deal that another store sells for less."""
+        near, stores = d.cheapest_other, len({o[0] for o in d.others or []})
+        if near and p.best_price > near[1] * 1.01:
+            return None
+        found = []
+        if (d.has_history and d.fell >= 5 and (d.fell <= 45 or stores) and time.time() - (d.fell_at or 0) < 7 * 86400
+                and not (near and d.fell > (d.vs_others or 0) + 25)):
+            found.append((d.fell, "fell"))
+        if stores >= 2 and (d.vs_others or 0) >= 5 and not (d.others_from_listing and p.category != "mobiles"):
+            found.append((d.vs_others, "market"))
+        if p.coupon_price and p.coupon_price < p.price * 0.95:
+            found.append(((p.price - p.coupon_price) / p.price * 100, "coupon"))
+        return max(found) if found else None
+
+    @classmethod
+    def saving_pct(cls, p: Product, d: DealInfo) -> float:
+        found = cls.proof(p, d)
+        return round(found[0], 1) if found else 0.0
+
+    HOT = "🔥 الحق! عرض جامد جدًا"           # how such an alert's reason starts
+    HOT_PER_DAY = 3                          # and three hours apart: said all day long it means nothing
+
+    def hot(self, p: Product, d: DealInfo) -> str | None:
+        """The few deals worth shouting about: big, proven, a big thing, and nobody sells it for less."""
+        from .verify import is_used
+        found = self.proof(p, d)
+        if not found or found[1] == "coupon" or d.tax == "unpaid" or is_used(p.title, p.category) or self.hollow(p, d):
+            return None
+        phone = p.category == "mobiles"
+        if not phone and p.category not in BIG_THINGS or "استيراد" in p.title:       # "استيراد": came used from abroad
+            return None
+        if (phone and re.search(r"\|0(\||$)", product_key(p.brand, p.title, p.category) or "|0")
+                or p.store in ("noon", "amazon") and len(p.title.split()) < 5):
+            return None                      # "Dell Inspiron 5580", "Galaxy A07": which one? the price may be another's
+        if d.cheapest_other and p.price > d.cheapest_other[1] * 0.95:
+            return None                      # it fell to what the others ask: a normal price now
+        off, how = found
+        saved = (d.fell_from if how == "fell" else d.cheapest_other[1]) - p.price
+        if not (off >= 10 and saved >= 1500 if phone else off >= 20 and saved >= 2000 or off >= 15 and saved >= 5000):
+            return None
+        return f"{self.HOT}: " + (f"خصم <b>{off:.0f}%</b>" if how == "fell" else f"أرخص بـ <b>{off:.0f}%</b> من أي متجر تاني")
+
+    def hot_left(self, chat_id) -> bool:
+        """May this chat get another one now?"""
+        times = [t for t in json.loads(self.db.meta_get(f"hot:{chat_id}", "[]") or "[]") if time.time() - t < 86400]
+        return len(times) < self.HOT_PER_DAY and not (times and time.time() - times[-1] < 3 * 3600)
+
+    def hot_sent(self, chat_id) -> None:
+        times = [t for t in json.loads(self.db.meta_get(f"hot:{chat_id}", "[]") or "[]") if time.time() - t < 86400]
+        self.db.meta_set(f"hot:{chat_id}", json.dumps([*times, int(time.time())]))
+
+    def why(self, p: Product, d: DealInfo) -> str:
+        """One line that can be checked: what it cost and when, or where the nearest price is."""
+        off, how = self.proof(p, d) or (0, "")
+        if how == "fell":
+            return f"📉 كان {d.fell_from:,.0f} يوم {time.strftime('%d/%m', time.localtime(d.fell_from_ts))}"
+        if how == "market":
+            return f"✅ أرخص من باقي المتاجر بـ {off:.0f}%"
+        return f"🎟️ {p.coupon_price:,.0f} بالكوبون" if how == "coupon" else ""
 
     def deals_for_app(self) -> dict:
-        """The /top deals for the Mini App: phones, and a mix of every section, each with why it's a deal."""
+        """The proven deals for the Mini App: phones, each kind of the prices page, and a mix of every section."""
+        from .webexport import TILES, is_tile
         def row(p: Product, d) -> dict:
-            save = self.saving_pct(p, d)
-            if d.has_history and d.best_drop >= save:
-                why = f"📉 نزل {save:.0f}% عن سعره الأيام اللي فاتت"
-            elif p.coupon_price and (p.price - p.coupon_price) / p.price * 100 >= save - 0.1:
-                why = f"🎟️ {p.coupon_price:,.0f} بالكوبون"
-            elif d.vs_others is not None and d.vs_others >= save - 0.1:
-                why = f"✅ أرخص من باقي المتاجر بـ {d.vs_others:.0f}%"
-            elif d.claim_verified:
-                why = f"✅ خصم {d.claimed_discount:.0f}% واتأكدنا منه"
-            else:
-                why = f"خصم {d.claimed_discount:.0f}% حسب المتجر"
             other = d.cheapest_other
             return {"t": p.title[:120], "s": p.store, "p": round(p.price), "u": p.url, "c": p.category or "",
-                    "w": round(p.list_price) if p.list_price and p.list_price > p.price else None,
-                    "v": round(save), "y": why, "o": [other[0], round(other[1])] if other else None}
-        return {"phones": [row(p, d) for p, d in self.top_deals(limit=30, section="mobiles")],
-                "all": [row(p, d) for p, d in self.top_deals(limit=60, section=None)]}
+                    "v": round(self.saving_pct(p, d)), "y": self.why(p, d), "x": 1 if d.tax == "unpaid" else 0,
+                    "o": [other[0], round(other[1])] if other else None}
+        mix = self.top_deals(limit=60, section=None)
+        if "_top_scored" not in self.__dict__:       # the mix came ready from the other process
+            self._top_deals(None, 60, None)
+        gone = {k for (k,) in self.db.con.execute("SELECT key FROM products WHERE oos_at>=?", (int(time.time()) - 86400,))}
+        out = {"phones": [row(p, d) for p, d in self.top_deals(limit=30, section="mobiles")], "all": [row(p, d) for p, d in mix]}
+        for key in TILES:
+            out[key] = [row(p, d) for p, d in self._top_scored
+                        if p.key not in gone and is_tile(key, p.category, p.title, p.price)][:30]
+        return out
 
     TOP_TTL = 90 * 60          # prices change only in a crawl, and every crawl refreshes it (warm_top)
 
@@ -864,32 +917,36 @@ class Scanner:
             if section != "mobiles" and p.price < self.cfg.other_min_price:
                 continue
             d = analyze(self.db, p)
-            score = self.saving_pct(p, d)
-            if score > 0:
-                proven = (d.has_history and d.best_drop > 0) or d.vs_others is not None or d.claim_verified
-                if p.category == "mobiles" and not (d.has_history and d.best_drop >= 5):
-                    mk = product_key(p.brand, p.title, p.category)
-                    if mk and mk.endswith("|0"):
-                        continue          # storage not written: a comparison could be with a bigger version
-                if not proven:
-                    score *= 0.5          # only the store's word for it: behind the deals we could check
-                out.append((score, p, d))
+            found = self.proof(p, d)
+            if found and not (found[1] == "fell" and self.hollow(p, d)):
+                if p.category == "mobiles" and found[1] == "market" and (product_key(p.brand, p.title, p.category) or "").endswith("|0"):
+                    continue              # storage not written: a comparison could be with a bigger version
+                out.append((found[0] + min(self.saved(p.price, min(found[0], 70)) / 250, 25), p, d))   # percent and pounds
         out.sort(key=lambda x: -x[0])
-        result, titles, per_section = [], set(), {}
-        for _, p, d in out:   # the same phone in several colours shows up once
-            t = (p.store, product_key(p.brand, p.title, p.category) or p.title.rsplit("-", 1)[0].strip())
-            if t in titles:
-                continue
+        if section is None and brand is None:
+            self._top_scored = [(p, d) for _, p, d in self._once(out)]
+        result, per_section = [], {}
+        for _, p, d in self._once(out):
             if section is None:           # everything: a mix, not ten jackets
                 sec = p.category or "أخرى"
-                if per_section.get(sec, 0) >= 2:
+                if per_section.get(sec, 0) >= 3:
                     continue
                 per_section[sec] = per_section.get(sec, 0) + 1
-            titles.add(t)
             result.append((p, d))
             if len(result) >= limit:
                 break
         return result
+
+    @staticmethod
+    def _once(scored: list) -> list:
+        """The same thing in several colours shows up once."""
+        seen, out = set(), []
+        for x in scored:
+            t = (x[1].store, product_key(x[1].brand, x[1].title, x[1].category) or x[1].title.rsplit("-", 1)[0].strip())
+            if t not in seen:
+                seen.add(t)
+                out.append(x)
+        return out
 
     # ---------- keyword watches: "تابعلي ثلاجة توشيبا 18 قدم" ----------
     def keyword_matches(self, keyword: str, stores: str | None = None) -> list:

@@ -14,6 +14,8 @@ from .stores import Product
 DAY = 86400
 MIN_POINTS = 3            # need at least this many observations...
 MIN_SPAN = 1 * DAY        # ...spread over at least this long, before calling a deal
+NOT_A_PRICE = 2.5         # an earlier reading over this many times today's price was never a price: Jumia sellers list
+                          # tea at 10,000 and cookers at 150,000 until they type the real one ("نزل 92%")
 
 
 @dataclass
@@ -35,6 +37,10 @@ class DealInfo:
     vs_others: float | None = None # % cheaper than the cheapest other store (negative = pricier)
     others_from_listing: bool = False  # comparison taken from a comparison site's grouping, not our own match
     tax: str | None = None         # 'paid' / 'unpaid' if the listing says so
+    fell: float = 0.0              # % below the lowest price it had in the last 30 days, before today's
+    fell_from: float | None = None # that price...
+    fell_from_ts: int | None = None  # ...the last time we saw it...
+    fell_at: int | None = None     # ...and since when it has today's price
 
     @property
     def claim_verified(self) -> bool | None:
@@ -70,6 +76,22 @@ def pct(old: float | None, new: float) -> float:
     return round((old - new) / old * 100, 1)
 
 
+def real_fall(rows, price: float, now: int) -> tuple[float, float, int, int] | None:
+    """(percent, the price before, when it was last seen, since when it's today's price), or None. Before means the LOWEST
+    price of the 30 days before: a TV that went 24,999, 29,999, 23,499 is 6% off, not 22%, and a price that was raised
+    and brought back is no fall at all. rows: oldest first."""
+    at, i = now, len(rows)
+    while i and (abs(rows[i - 1]["price"] - price) <= price * 0.005         # the last steps of one fall are that fall
+                 or price < rows[i - 1]["price"] <= price * 1.03 and rows[i - 1]["ts"] >= now - 2 * DAY):
+        i -= 1
+        at = rows[i]["ts"]
+    before = [r for r in rows[:i] if r["ts"] >= now - 30 * DAY]
+    low = min((r["price"] for r in before), default=0)
+    if low <= price * 1.005:
+        return None
+    return pct(low, price), low, max(r["ts"] for r in before if r["price"] <= low * 1.005), at
+
+
 _STORE_NAMES = {"amazon": "amazon", "amazon eg": "amazon", "amazon.eg": "amazon", "amazon egypt": "amazon",
                 "noon": "noon", "noon egypt": "noon", "jumia": "jumia", "jumia egypt": "jumia", "b.tech": "btech",
                 "btech": "btech", "b tech": "btech", "dream 2000": "dream2000", "dream2000": "dream2000",
@@ -89,7 +111,7 @@ def store_id(name: str) -> str:
 def analyze(db: DB, p: Product, now: int | None = None) -> DealInfo:
     """Call after db.record(p): the current price is the newest history point."""
     now = now or int(time.time())
-    all_rows = db.history(p.key, 0)
+    all_rows = [r for r in db.history(p.key, 0) if r["price"] <= p.price * NOT_A_PRICE]
     rows30 = [r for r in all_rows if r["ts"] >= now - 30 * DAY]
     # history *before* the current observation
     past = all_rows[:-1] if all_rows and all_rows[-1]["price"] == p.price else all_rows
@@ -121,9 +143,13 @@ def analyze(db: DB, p: Product, now: int | None = None) -> DealInfo:
     if prices30:
         mid = sorted(prices30)[len(prices30) // 2]
         info.drop_vs_avg = min(info.drop_vs_avg, max(0.0, pct(mid, p.price)))   # one odd high reading can't make a drop
+    fall = real_fall(all_rows, p.price, now)
+    if fall:
+        info.fell, info.fell_from, info.fell_from_ts, info.fell_at = fall
+    info.drop_vs_avg, info.drop_vs_prev = min(info.drop_vs_avg, info.fell), min(info.drop_vs_prev, info.fell)
     info.is_all_time_low = info.all_time_low is not None and p.best_price < info.all_time_low
     if p.coupon_price and p.coupon_price < p.price:
-        info.drop_with_coupon = max(0.0, pct(info.avg30 or info.prev or p.price, p.coupon_price))
+        info.drop_with_coupon = max(0.0, pct(min(info.fell_from or p.price, info.avg30 or p.price), p.coupon_price))
     from .verify import other_stores, product_key, tax_status
     row = db.product(p.key)
     key = row["model_key"] if row is not None else product_key(p.brand, p.title, p.category)

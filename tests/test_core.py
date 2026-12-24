@@ -117,6 +117,7 @@ def test_crawl_flow():
 
     store = FakeStore()
     sc = Scanner(cfg, db, {"amazon": store}, notify)
+    sc.HOT_PER_DAY = 0                     # the ordinary alerts; the loud ones have a test of their own
     db.ensure_user(7)                      # default min_drop 20 -> samsung 15
     db.ensure_user(8)
     db.set_user(8, stores="jumia")         # does not want Amazon
@@ -220,7 +221,7 @@ def test_top_and_coupon_groups():
     for p in (a, b, c):
         db.record(p)
     top = sc.top_deals()
-    assert [p.sku for p, _ in top] == ["B", "C"]   # 10% coupon beats an unverified 16.7% store claim
+    assert [p.sku for p, _ in top] == ["B"]        # C is 16.7% off by the store's word alone: no deal
     e = P(5000, lp=9000, sku="E"); e.category, e.brand, e.title = "mobiles", "infinix", "Infinix Hot 70"
     db.record(e)
     assert "E" not in [p.sku for p, _ in sc.top_deals()]      # storage not written: not a "top deal"
@@ -1857,6 +1858,88 @@ def test_a_drop_that_is_going_back_up_is_no_deal():
         db.record(low, now + 60)
         assert analyze(db, low, now + 60).drop_vs_avg > 25                   # a new low still counts
         db.con.close()
+
+
+def _history(db, p, *points):
+    """points: (days ago, price); the last one is the product as it is now."""
+    now = int(time.time())
+    for ago, price in points:
+        p.price = price
+        db.record(p, now - int(ago * DAY))
+    return p
+
+
+def test_a_price_nobody_ever_paid_is_no_fall():
+    from pricebot.deals import analyze
+    db, sc = DB(":memory:"), None
+    sc = Scanner(Config(), db, {}, None)
+    tea = _history(db, _prod("jumia", "t", "Ahmad Tea شاي", 1), (6, 10000), (5, 10000), (3, 10000), (0, 650))
+    d = analyze(db, tea)
+    assert d.fell == d.best_drop == 0 and sc.proof(tea, d) is None            # was "نزل 91%"
+    # raised and brought back: it costs what it did last week
+    dock = _history(db, _prod("noon", "d", "Manhattan USB-C docking converter", 1), (6, 1449), (4, 1255), (3, 2300), (2, 2300), (0, 1255))
+    d = analyze(db, dock)
+    assert d.fell == d.best_drop == 0 and sc.proof(dock, d) is None
+    # 24,999 -> 29,999 -> 23,499 is 6%, not 22%
+    tv = _history(db, _prod("btech", "v", "شاشة تلفزيون سامسونج 55 بوصة", 1), (8, 24999), (5, 24999), (4, 29999), (2, 29999), (0, 23499))
+    d = analyze(db, tv)
+    assert 5.9 < d.fell < 6.1 and d.fell_from == 24999 and "24,999" in sc.why(tv, d)
+    # a real one
+    dish = _history(db, _prod("vodafone", "b", "غسالة أطباق بوش 13 فرد", 1, category="غسالات"), (8, 29999), (5, 29999), (2, 29999), (0, 22999))
+    d = analyze(db, dish)
+    assert 23 < d.fell < 24 and sc.proof(dish, d)[1] == "fell"
+    # the store's own "before" price proves nothing
+    shoe = _history(db, _prod("jumia", "s", "حذاء رياضي", 1), (0, 500))
+    shoe.list_price = 2000
+    assert sc.proof(shoe, analyze(db, shoe)) is None
+
+
+def test_hot_deals_shout_and_stay_few():
+    from pricebot.deals import analyze
+    from pricebot.messages import hot_text
+    db, sent = DB(":memory:"), []
+
+    async def notify(chat, p, d, reason):
+        sent.append((p, d, reason))
+    cfg = Config(); cfg.channel_id = ""
+    sc = Scanner(cfg, db, {}, notify)
+    db.ensure_user(1)
+    dish = _history(db, _prod("vodafone", "b", "غسالة أطباق بوش 13 فرد", 1, category="غسالات"), (8, 29999), (5, 29999), (2, 29999), (0, 22999))
+    laptop = _history(db, _prod("xprs", "l", "Lenovo ThinkPad P14s", 1, category="لابتوب وكمبيوتر"), (8, 132000), (5, 132000), (2, 132000), (0, 99990))
+    used = _history(db, _prod("btech", "u", "لاب توب استيراد اتش بي", 1, category="لابتوب وكمبيوتر"), (8, 45000), (5, 45000), (2, 45000), (0, 30000))
+    small = _history(db, _prod("jumia", "g", "Battlefield 6 PS5", 1, category="ألعاب وبلايستيشن"), (8, 4125), (5, 4125), (2, 4125), (0, 2525))
+    vague = _history(db, _prod("noon", "i", "Dell Inspiron 5580", 1, category="لابتوب وكمبيوتر"), (8, 20000), (5, 20000), (2, 20000), (0, 13000))
+    assert sc.hot(vague, analyze(db, vague)) is None
+    assert sc.hot(used, analyze(db, used)) is None and sc.hot(small, analyze(db, small)) is None
+
+    async def go(*items):
+        for p in items:
+            await sc.handle(p, analyze(db, p), db.users(), {}, True)
+    asyncio.run(go(dish, laptop))
+    assert [r.startswith(sc.HOT) for _, _, r in sent][:1] == [True]
+    assert sum(r.startswith(sc.HOT) for _, _, r in sent) == 1                  # the next one hours later
+    text = hot_text(*sent[0])
+    assert "الحق" in text and "<b>23%</b>" in text and "7,000" in text and "22,999" in text and "29,999" in text
+    assert "None" not in text and "href=" in text
+    # another store sells it for as much: a normal price now, nothing to shout about
+    a17 = _history(db, _prod("jumia", "a", "Samsung Galaxy A17 256GB", 1, category="mobiles"), (8, 19964), (5, 19964), (2, 19964), (0, 16698))
+    assert sc.hot(a17, analyze(db, a17))
+    db.record(_prod("xprs", "a", "Samsung Galaxy A17 256GB", 16699, category="mobiles"))
+    assert sc.hot(a17, analyze(db, a17)) is None
+
+
+def test_deals_of_each_kind_hold_that_kind():
+    from pricebot.webexport import is_tile
+    assert is_tile("laptop", "لابتوب وكمبيوتر", "Lenovo ThinkPad P14s, 32GB Ram, 512GB SSD", 99990)
+    assert not is_tile("laptop", "لابتوب وكمبيوتر", "Kingston 32GB RAM for laptop DDR5 memory", 9000)
+    assert not is_tile("tv", "تلفزيونات", "شاشة فيو سونيك جيمينج مقاس 27 بوصه", 7999)
+    assert is_tile("tv", "تلفزيونات", "شاشة تلفزيون هاير ، مقاس 32 بوصة ، ليد", 6299)
+    assert not is_tile("tablet", "تابلت", "Joyroom Stylus Pen for iPad", 3500)
+    db = DB(":memory:")
+    _history(db, _prod("xprs", "l", "Lenovo ThinkPad P14s, 32GB Ram", 1, category="لابتوب وكمبيوتر"), (8, 132000), (5, 132000), (2, 132000), (0, 99990))
+    _history(db, _prod("noon", "p", "Joyroom Stylus Pen for iPad", 1, category="تابلت"), (8, 5000), (5, 5000), (2, 5000), (0, 3500))
+    out = Scanner(Config(), db, {}, None).deals_for_app()
+    assert [x["s"] for x in out["laptop"]] == ["xprs"] and out["tablet"] == [] and len(out["all"]) == 2
 
 
 def test_ram_sizes_under_one_key():

@@ -31,7 +31,7 @@ from .deals import DAY, DealInfo
 from .catalog import short_title, SECTION_NAMES, find_section, normalize_brand
 from .words import count
 from .messages import (offer_text, stores_word, seen_ago, trending_text, weekly_market_text, fake_text, ranking_text, installment_digest_text, market_text, monthly_text, installment_map_text, HELP, HELP_ALL, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text,
-                       keyword_alert_text, price_text, ready, ready_first, budget_text)
+                       keyword_alert_text, hot_text, price_text, ready, ready_first, budget_text)
 from .scanner import Scanner
 from .stores.couponsites import CouponSites
 from .stores import STORE_LABELS, Amazon, BTech, Dream2000, Vodafone, AlSheikh, Mobilaty, TwoB, Orange, Raya, Tradeline, Kimo, Xprs, Jumia, Noon, Phones7, Product, StoreBlocked, StoreUnavailable
@@ -87,10 +87,10 @@ class PriceBot:
         self._register()
 
     # ---------- sending ----------
-    def deal_keyboard(self, p: Product) -> Kb:
+    def deal_keyboard(self, p: Product, hot: bool = False) -> Kb:
         url = self.stores[p.store].affiliate_url(p)
         return Kb([
-            [Btn(f"🛒 افتح على {STORE_LABELS.get(p.store, p.store)}", url=url)],
+            [Btn(f"{'🔥 افتح العرض' if hot else '🛒 افتح'} على {STORE_LABELS.get(p.store, p.store)}", url=url)],
             [Btn("🎯 تابع المنتج", callback_data=f"tw:{p.key}"),
              Btn("📈 تاريخ السعر", callback_data=f"hist:{p.key}")],
         ])
@@ -122,9 +122,11 @@ class PriceBot:
                 return
         row = self.db.con.execute("SELECT key, model_key FROM products WHERE key=?", (p.key,)).fetchone()
         verdict = self.db.price_verdict(self.db.model_keys(row), p.price) if row else None
-        text = deal_text(p, d, reason, verdict)
-        await self.deliver(chat_id, text, self.deal_keyboard(p), photo=p.image if len(text) <= 1000 else None,
-                           prio=self.scanner.worth(p, d) if getattr(self, "scanner", None) else Scanner.saving_pct(p, d))
+        hot = reason.startswith(Scanner.HOT)
+        text = hot_text(p, d, reason) if hot else deal_text(p, d, reason, verdict)
+        await self.deliver(chat_id, text, self.deal_keyboard(p, hot), photo=p.image if len(text) <= 1000 else None,
+                           prio=(1000 if hot else 0) + (self.scanner.worth(p, d) if getattr(self, "scanner", None)
+                                                        else Scanner.saving_pct(p, d)))        # a hot one goes out first
 
     # ---------- alerts go out one at a time: a minute or two apart, never ten at once ----------
     PACE = (60, 120)          # seconds between two alerts to the same chat (random, so it feels natural)
@@ -1099,17 +1101,9 @@ class PriceBot:
         lines = [f"🏆 <b>أحسن عروض {what} دلوقتي</b>" + (f" — {html.escape(brand)}" if brand else ""), ""]
         rows = []
         for n, (p, d) in enumerate(deals, 1):
-            save = self.scanner.saving_pct(p, d)
-            if d.has_history and d.best_drop >= save:
-                why = f"📉 نزل {save:.0f}%"
-            elif p.coupon_price and (p.price - p.coupon_price) / p.price * 100 >= save - 0.1:
-                why = f"🎟️ {egp(p.coupon_price)} بالكوبون"
-            elif d.vs_others is not None and d.vs_others >= save - 0.1:
-                why = f"✅ أرخص من باقي المتاجر بـ {d.vs_others:.0f}%"
-            elif d.claim_verified:
-                why = f"✅ خصم {d.claimed_discount:.0f}% (اتأكدنا)"
-            else:
-                why = f"❓ خصم {d.claimed_discount:.0f}% حسب المتجر (مش لاقيين مقارنة)"
+            why = self.scanner.why(p, d)
+            if why.startswith("📉"):
+                why += f" (نزل {d.fell:.0f}%)"
             star = "⭐ " if (p.brand or "") in self.cfg.favorite_brands else ""
             other = d.cheapest_other
             cmp_txt = f"\n    🔎 {STORE_LABELS.get(other[0], other[0])}: {egp(other[1])}" if other else ""

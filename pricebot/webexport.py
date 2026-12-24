@@ -49,12 +49,15 @@ def build(db, now: int | None = None) -> dict:
     # the lowest price of each model per day, over the last 30 days
     days: dict[str, dict[int, float]] = {}
     before: dict[str, tuple[int, float]] = {}       # each listing's price as it stood a day ago (same store)
+    lowest: dict[str, float] = {}                   # and the least it asked in the two weeks before that
     cutoff = now - 20 * 3600
     for key, price, ts in db.con.execute(
             "SELECT p.key, p.price, p.ts FROM prices p JOIN products r ON r.key=p.key "
             "WHERE r.category='mobiles' AND p.ts>=?", (now - HISTORY_DAYS * 86400,)):
         if ts <= cutoff and (key not in before or ts > before[key][0]):
             before[key] = (ts, price)
+        if now - 14 * 86400 <= ts <= cutoff:
+            lowest[key] = min(lowest.get(key, price), price)
         mk = key_model.get(key)
         if mk:
             d = ts // 86400
@@ -63,7 +66,10 @@ def build(db, now: int | None = None) -> dict:
     out_models = []
     for mk, m in models.items():
         for o in m["o"].values():
-            was = before.get(o.pop("_k"), (0, 0))[1]
+            key = o.pop("_k")
+            was = before.get(key, (0, 0))[1]
+            if was > o["p"] >= lowest.get(key, 0) * 0.995:
+                was = 0                            # raised, then brought back to what it was: not today's drop
             o["y"] = round(was) if was and round(was) != o["p"] else None   # the same store's price yesterday
         offers = sorted(m["o"].values(), key=lambda o: o["p"])
         low = offers[0]["p"]
@@ -268,6 +274,21 @@ _NOT_IT = re.compile(r"(?i)water dispenser|dispenser|مبرد مياه|receiver|
                      r"|\bfor (?:apple |samsung |galaxy |huawei )?watch|audio interface|ترابيزة|طاولة|شاشة لمس محمولة")
 
 
+_SIZES = re.compile(r"(?i)\d+\s*(?:gb|tb|جيجا\w*|تيرا\w*)[\s,+-]*(?:l?p?ddr\d\w*|nvme|m\.2|pcie|unified)?[\s,+-]*(?:ram|ssd|memory)\b")
+_MONITOR = re.compile(r"(?i)جيمينج|viewsonic|فيو ?سونيك|للعناية بالعين|شاشة ستاندرد|\b(?:19|2[0-7])(?:\.\d)?[\s-]*(?:بوص|inch|\")")
+
+
+def is_tile(key: str, section: str | None, title: str, price: float) -> bool:
+    """Is it that kind of thing itself (a tablet, not the pen and the bag filed with the tablets)?"""
+    where, words, least = TILES[key]
+    if key == "laptop":
+        title = _SIZES.sub(" ", title)             # "16GB RAM, 512GB SSD" is what's in it, not a memory stick
+    if key == "tv" and _MONITOR.search(title):
+        return False
+    return (section == where and price >= least and bool(re.search(words, title, re.I)) and not _ACC.search(title)
+            and not _NOT_IT.search(title))
+
+
 def build_browse(records: list[list], cats: list[str], offers: list | None = None, meta_names: list[str] = ()) -> dict[str, dict]:
     """For each tile: those things themselves (not their parts and covers), sold by the most stores first, and the
     top makers each with a list of its own, so picking one maker still finds plenty. Each item is its record, then
@@ -276,12 +297,11 @@ def build_browse(records: list[list], cats: list[str], offers: list | None = Non
     from .ardesc import describe
     at = {id(r): i for i, r in enumerate(records)}
     out = {}
-    for key, (section, words_rx, least) in TILES.items():
+    for key, (section, _, _) in TILES.items():
         if section not in cats:
             continue
-        c, rx = cats.index(section), re.compile(words_rx, re.I)
-        real = sorted((r for r in records if r[5] == c and r[1] >= least and rx.search(r[0])
-                       and not _ACC.search(r[0]) and not _NOT_IT.search(r[0])), key=lambda r: (-r[6], r[1]))
+        c = cats.index(section)
+        real = sorted((r for r in records if r[5] == c and is_tile(key, section, r[0], r[1])), key=lambda r: (-r[6], r[1]))
         if not real:
             continue
         makers = Counter(b for b in (brand_of(r[0]) for r in real) if b)

@@ -218,10 +218,11 @@
 
 <section class="view" id="v-deals" hidden>
   <main>
-    <div class="cats" id="dealtabs" style="padding-top:12px">
-      <button data-d="phones" aria-pressed="true">📱 موبايلات</button><button data-d="all" aria-pressed="false">🛍️ كل الأقسام</button><button data-d="drops" aria-pressed="false">📉 نزلت النهارده</button>
+    <div class="kinds" id="dealkinds" role="group" aria-label="نوع العروض" style="padding:12px 0 2px"></div>
+    <div class="cats" id="dealtabs">
+      <button data-d="all" aria-pressed="false">🛍️ كل الأقسام</button><button data-d="drops" aria-pressed="false">📉 موبايلات نزلت النهارده</button>
     </div>
-    <p class="sub">عروض البوت اتأكد منها: نزلت فعلاً عن سعرها، أو أرخص من متجرين تانيين على الأقل، أو بكوبون. الخصومات الوهمية مش هنا.</p>
+    <p class="sub">كل عرض هنا راجعناه: نزل تحت كل الأسعار اللي سجلناها ليه قبل كده، أو أرخص من متجرين تانيين على الأقل، أو بكوبون. اللي سعره طلع ورجع مش بنحسبه خصم.</p>
     <div id="deals"></div>
   </main>
 </section>
@@ -559,8 +560,8 @@ let kind = "phones", kindData = null, phoneBrands = "";
 function setKind(k) {
   kind = k; brand = ""; onlyFavs = false; budget = ""; kindData = null; $("#q").value = "";
   document.querySelectorAll("#budget button[data-k]").forEach(b => b.setAttribute("aria-pressed", "false"));
-  const [, , many, one] = KINDS.find(x => x[0] === k);
-  $("#kindname").textContent = one;
+  const many = KINDS.find(x => x[0] === k)[2];
+  heading();
   $("#kinds").innerHTML = KINDS.map(([key, icon, name]) =>
     `<button data-kind="${key}" aria-pressed="${key === k}"><span aria-hidden="true">${icon}</span>${name}</button>`).join("");
   document.querySelectorAll(".phones-only").forEach(el => el.hidden = k !== "phones");
@@ -1005,9 +1006,17 @@ function todayDrops() {   // the cheapest store's own price vs what the same sto
   }
   return out.sort((a, b) => b.pct - a.pct);
 }
+const dealsOf = k => (D && D.deals && D.deals[k]) || [];
+function heading() {      // "أرخص لابتوب في مصر" follows the page that is open
+  const k = $("#v-deals").hidden ? ($("#v-prices").hidden ? "phones" : kind) : dealKind;
+  $("#kindname").textContent = k === "all" ? "حاجة" : (KINDS.find(x => x[0] === k) || KINDS[0])[3];
+}
 function renderDeals() {
+  heading();
+  $("#dealkinds").innerHTML = KINDS.map(([key, icon, name]) =>
+    `<button data-d="${key}" aria-pressed="${key === dealKind}"><span aria-hidden="true">${icon}</span>${name}</button>`).join("");
+  document.querySelectorAll("#dealtabs button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.d === dealKind)));
   if (dealKind === "drops") {
-    document.querySelectorAll("#dealtabs button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.d === dealKind)));
     const drops = todayDrops();
     $("#deals").innerHTML = drops.length ? `<p class="sub">${drops.length} موبايل المتجر الأرخص فيه نزّل سعره عن امبارح:</p>` +
       drops.slice(0, 40).map(x => `<div class="card item deal">
@@ -1018,15 +1027,14 @@ function renderDeals() {
       : `<p class="empty">مفيش موبايل نزل النهارده عن امبارح لحد دلوقتي. البوت بيراجع كل ربع ساعة.</p>`;
     return;
   }
-  const list = (D.deals && D.deals[dealKind]) || [];
-  document.querySelectorAll("#dealtabs button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.d === dealKind)));
+  const list = dealsOf(dealKind);
   $("#deals").innerHTML = list.length ? list.map(x => `<div class="card item deal">
       <span class="t">${esc(x.t)}</span><span class="p">${fmt(x.p)}</span>
       <button class="open" data-u="${esc(x.u)}">افتح</button>
       <span class="meta"><span class="pct">−${x.v}%</span> <span class="why">${esc(x.y)}</span><br>
-        في <bdi>${esc(LABEL[x.s] || x.s)}</bdi>${x.w ? ` · كان <s>${fmt(x.w)}</s>` : ""}${x.o ? ` · نفسه في <bdi>${esc(LABEL[x.o[0]] || x.o[0])}</bdi> بـ ${fmt(x.o[1])}` : ""}
-        ${dealKind === "all" && x.c ? ` · ${esc(x.c)}` : ""}</span></div>`).join("")
-    : `<p class="empty">مفيش عروض قوية دلوقتي. البوت بيدوّر كل ربع ساعة.</p>`;
+        في <bdi>${esc(LABEL[x.s] || x.s)}</bdi>${x.o ? ` · نفسه في <bdi>${esc(LABEL[x.o[0]] || x.o[0])}</bdi> بـ ${fmt(x.o[1])}` : ""}
+        ${dealKind === "all" && x.c ? ` · ${esc(x.c === "mobiles" ? "موبايلات" : x.c)}` : ""}${x.x ? " · 🧾 ضريبته مش مدفوعة" : ""}</span></div>`).join("")
+    : `<p class="empty">مفيش عرض حقيقي هنا دلوقتي. أول ما يظهر واحد هتلاقيه.</p>`;
 }
 
 // ---- installments
@@ -1165,7 +1173,7 @@ document.addEventListener("click", e => {
   if (open) { e.stopPropagation(); openLink(open.dataset.u); return; }
   const card = e.target.closest(".model");
   if (card && !e.target.closest(".more")) expand(card);
-  const dealBtn = e.target.closest("#dealtabs button");
+  const dealBtn = e.target.closest("#dealtabs button, #dealkinds button");
   if (dealBtn) { dealKind = dealBtn.dataset.d; renderDeals(); return; }
   const catBtn = e.target.closest(".cats button");
   if (catBtn) { searchCat = +catBtn.dataset.c; showHits(searchSeq); return; }
@@ -1194,7 +1202,7 @@ document.addEventListener("click", e => {
     document.querySelectorAll(".view").forEach(v => v.hidden = v.id !== "v-" + tab.dataset.v);
     if (tab.dataset.v === "inst") renderFits();
     if (tab.dataset.v === "market") renderMarket();
-    if (tab.dataset.v === "deals") renderDeals();
+    if (tab.dataset.v === "deals") renderDeals(); else heading();
     window.scrollTo(0, 0);
   }
 });

@@ -81,9 +81,12 @@ def pack_lists(data: dict) -> bytes:
     return out.getvalue()
 
 
+RULES = 2                   # what counts as a deal: lists made by older rules are worked out again
+
+
 def save_lists(bot) -> None:
     path = lists_file(bot.db.path)
-    data = {"top": {k: v[:3] for k, v in bot.scanner.__dict__.get("_top_cache", {}).items()},
+    data = {"rules": RULES, "top": {k: v[:3] for k, v in bot.scanner.__dict__.get("_top_cache", {}).items()},
             "week": dict(bot.__dict__.get("_week_cache", {})), "texts": bot.__dict__.get("_texts", {})}
     write_lists(path, pack_lists(data))
 
@@ -108,6 +111,8 @@ def load_lists(bot) -> int:
     top = bot.scanner.__dict__.setdefault("_top_cache", {})
     stock = getattr(bot.db, "stock_version", 0)
     n = 0
+    if data.get("rules") != RULES:
+        data["top"] = {}
     for k, (at, limit, result) in data.get("top", {}).items():
         if k not in top or top[k][0] < at:
             top[k] = (at, limit, result, stock)
