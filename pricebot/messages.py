@@ -273,6 +273,31 @@ def stores_word(n: int) -> str:
     return "متجر واحد" if n == 1 else "متجرين" if n == 2 else f"{n} متاجر" if n <= 10 else f"{n} متجر"
 
 
+def ready(row) -> bool:
+    """An offer to use as you buy it: not one whose tax is still to be paid, and not a used one."""
+    from .verify import is_used
+    return (row["tax"] or "") != "unpaid" and not is_used(row["title"] or "", _cat(row))
+
+
+def ready_first(rows: list) -> list:
+    """One phone in several versions (rows are sorted cheapest first): the ones ready to use lead. "أرخص سعر 64,250" for
+    an iPhone 17 Pro Max was one with its tax still to be paid (some 38% more), while the cheapest taxed one in the
+    country, 88,900 at the same store, wasn't in the answer at all."""
+    base = lambda r: "|".join((r["model_key"] or r["key"]).split("|")[:2])
+    good = [r for r in rows if ready(r)] if len({base(r) for r in rows[:8]}) == 1 else []
+    if not good or len({base(r) for r in (rows[0], *good[:8])}) != 1:
+        return rows
+    return good + [r for r in rows if not ready(r)]
+
+
+def odd_note(row) -> str:
+    """'🧾 ضريبة مش مدفوعة' or '♻️ مجدد' on an offer that isn't ready(), else ''."""
+    from .verify import is_used
+    if is_used(row["title"] or "", _cat(row)):
+        return "♻️ مستعمل" if re.search(r"\(\S* ?used\)|مستعمل", row["title"], re.I) else "♻️ مجدد"
+    return "🧾 ضريبة مش مدفوعة" if row["tax"] == "unpaid" else ""
+
+
 def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 6, verdict: str | None = None,
                plan_of=None, installments_only: bool = False, bank: str | None = None) -> str:
     """Answer to "how much is X", short and plain: the cheapest price, one line on whether it's a good time,
@@ -282,7 +307,7 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 6, ver
     plan_of = plan_of or (lambda r: None)
     stores = {}
     for r in rows:
-        stores.setdefault(r["store"], r)          # rows are sorted cheapest first
+        stores.setdefault(r["store"], r)          # rows are sorted cheapest first (see ready_first)
     base = lambda r: "|".join((r["model_key"] or r["key"]).split("|")[:2])
     one_model = len({base(r) for r in rows[:8]}) == 1
     best = rows[0]
@@ -292,6 +317,13 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 6, ver
                  + (" (🧾 الضريبة مش مدفوعة)" if best["tax"] == "unpaid" else "") + seen_ago(best))
     lines.append(f'    <a href="{html.escape(shop(best))}">{html.escape(short_title(best["title"], 80))}</a>'
                  + what_is(best["title"], _cat(best), "\n    "))
+    if ready(best):                                  # the same phone for less, but not the same thing
+        for sign, words in (("🧾", "نسخة ضريبتها مش مدفوعة"), ("♻️", "مجدد أو مستعمل")):
+            r = next((r for r in rows if odd_note(r).startswith(sign) and r["last_price"] < best["last_price"]), None)
+            if one_model and r:
+                lines.append(f'{sign} {words}: {egp(r["last_price"])} في <a href="{html.escape(shop(r))}">'
+                             f'{STORE_LABELS.get(r["store"], r["store"])}</a>'
+                             + (" (هتدفع الضريبة عشان يشتغل على الشبكة)" if sign == "🧾" else ""))
     if verdict:
         lines.append(verdict)
     elif one_model:                                  # averages of different products mean nothing
@@ -348,8 +380,8 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 6, ver
             notes.append("🎭 خصم وهمي")
         elif lp and lp >= r["last_price"] * 1.05:
             was = f" <s>{egp(lp)}</s>"
-        if r["tax"] == "unpaid":
-            notes.append("🧾 ضريبة مش مدفوعة")
+        if odd_note(r):
+            notes.append(odd_note(r))
         if r is not best and time.time() - (r["last_seen"] or 0) > 86400:    # the first line already says its own age
             notes.append(seen_ago(r).strip(" ()").replace("السعر ده ", ""))
         if installments_only and plan_of(r):

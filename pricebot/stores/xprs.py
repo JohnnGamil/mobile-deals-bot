@@ -7,6 +7,7 @@ URLs, cart, checkout and account are closed, and those are never used).
 """
 from __future__ import annotations
 
+from ..verify import is_used
 from .dream2000 import Dream2000
 
 
@@ -24,7 +25,7 @@ class Xprs(Dream2000):
 
     def skip(self, item: dict) -> bool:
         t = (item.get("title") or "").lower()
-        return "used" in t.split() or "refurbished" in t or "مستعمل" in t
+        return "used" in t.split() or is_used(t, "mobiles")
 
     def is_phone_type(self, kind: str) -> bool:
         return kind.strip().lower() in ("mobile phones", "mobile", "mobiles", "smartphones")

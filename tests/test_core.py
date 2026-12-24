@@ -3774,3 +3774,48 @@ def test_a_git_command_that_hangs_is_left_in_time():
         assert time.time() - t < 10
     r = sync._run([sys.executable, "-c", "print('ok')"])
     assert r.returncode == 0 and r.stdout.strip() == "ok"
+
+
+def test_the_cheapest_price_is_for_a_phone_ready_to_use():
+    """"أرخص سعر 64,250" for an iPhone 17 Pro Max was one with its tax still to be paid, and the cheapest taxed one
+    (88,900 at the same store) wasn't in the answer. A renewed phone led the same way."""
+    import re, tempfile
+    from pricebot.messages import price_text, ready_first
+    from pricebot.verify import is_used, product_key
+    assert is_used("RENEWED آيفون 13 مجدد", "mobiles") and is_used("لابتوب مُجدد", "لابتوب وكمبيوتر")
+    assert is_used("Canon EOS 2000D (Used)", "كاميرات") and is_used("Galax RTX 3050 - Used Like New")
+    assert not is_used("سيروم هيالو (إصدار مجدد)", "تجميل وعناية") and not is_used("ايفون 13 غير مستعمل", "mobiles")
+    assert not is_used("Stand used for phones", "أخرى")
+    assert product_key("apple", "RENEWED آيفون 13 مجدد 128 جيجابايت", "mobiles") == "apple|iphone13|128|used"
+    db = DB(os.path.join(tempfile.mkdtemp(dir=os.environ.get("TEMP")), "x.db"))
+    name = "ايفون 17 برو ماكس - {} / 256 جيجابايت / {}"
+    for i, (store, title, price) in enumerate([
+            ("alsheikh", name.format("غير مدفوع الضريبة", "برتقالي"), 64250), ("alsheikh", name.format("غير مدفوع الضريبة", "ازرق"), 66000),
+            ("alsheikh", name.format("مدفوع الضريبة", "برتقالي"), 88900), ("jumia", "Apple iPhone 17 Pro Max 256GB", 93300),
+            ("jumia", "RENEWED Apple iPhone 17 Pro Max 256GB", 70000), ("kimo", name.format("غير مدفوع الضريبة", "فضي"), 65000)]):
+        db.record(_prod(store, f"p{i}", title, price))
+    rows = ready_first(db.search("ايفون 17 برو ماكس"))
+    text = re.sub("<[^>]+>", "", price_text("ايفون 17 برو ماكس", rows, {}, {}))
+    assert "أرخص سعر: 88,900 ج.م في Alsheikh" in text, text
+    assert "نسخة ضريبتها مش مدفوعة: 64,250 ج.م في Alsheikh" in text and "مجدد أو مستعمل: 70,000 ج.م في Jumia" in text
+    shops = text.split("أرخص المتاجر:")[1]
+    assert "Alsheikh — 88,900" in shops and "Jumia — 93,300" in shops                 # each store's own ready one
+    assert "Kimo Store — 65,000 ج.م · 🧾 ضريبة مش مدفوعة" in shops                     # it has nothing else
+    # nothing but such ones: the cheapest of them, said plainly
+    only = [r for r in rows if r["tax"] == "unpaid"]
+    assert ready_first(only) == only and "64,250 ج.م في Alsheikh (🧾 الضريبة مش مدفوعة)" in re.sub(
+        "<[^>]+>", "", price_text("x", only, {}, {}))
+    mixed = [rows[0], {**dict(rows[1]), "model_key": "apple|iphone16|128"}]
+    assert ready_first(mixed) == mixed                                                 # different phones: by price
+
+
+def test_a_budget_answer_names_each_choice_once():
+    """Three lines of "Samsung Galaxy S26 · Noon": the store's listings don't say their storage."""
+    import tempfile
+    db = DB(os.path.join(tempfile.mkdtemp(dir=os.environ.get("TEMP")), "x.db"))
+    for i, price in enumerate((49999, 49999, 49499)):
+        db.record(_prod("noon", f"n{i}", "Samsung Galaxy S26", price))
+    db.record(_prod("jumia", "j", "Samsung Galaxy S26", 49800))
+    section, models = db.budget_search("موبايل", None, 50000)
+    got = sorted((m["row"]["store"], m["row"]["last_price"]) for m in models)
+    assert got == [("jumia", 49800), ("noon", 49499)], got

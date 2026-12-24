@@ -31,7 +31,7 @@ from .deals import DAY, DealInfo
 from .catalog import short_title, SECTION_NAMES, find_section, normalize_brand
 from .words import count
 from .messages import (offer_text, stores_word, seen_ago, trending_text, weekly_market_text, fake_text, ranking_text, installment_digest_text, market_text, monthly_text, installment_map_text, HELP, HELP_ALL, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text,
-                       keyword_alert_text, price_text, budget_text)
+                       keyword_alert_text, price_text, ready, ready_first, budget_text)
 from .scanner import Scanner
 from .stores.couponsites import CouponSites
 from .stores import STORE_LABELS, Amazon, BTech, Dream2000, Vodafone, AlSheikh, Mobilaty, TwoB, Orange, Raya, Tradeline, Kimo, Xprs, Jumia, Noon, Phones7, Product, StoreBlocked, StoreUnavailable
@@ -1453,7 +1453,8 @@ class PriceBot:
             self.db.log_search(query, u.effective_chat.id)
         except Exception:
             log.exception("search log failed")
-        keys = [r["key"] for r in rows[:300]]
+        rows = ready_first(rows)
+        keys = [r["key"] for r in rows[:300] if ready(r) == ready(rows[0])]
         stats = self.db.price_stats(keys, 0)
         stats30 = self.db.price_stats(keys, int(time.time()) - 30 * DAY)
         qid = str(abs(hash(query)) % 10**8)

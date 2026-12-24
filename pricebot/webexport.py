@@ -434,4 +434,4 @@ def display_name(key: str, titles: list[str]) -> str | None:
             words.append(t.title() if not t.isdigit() else t)
     size = int(gb) if gb.isdigit() else 0
     storage = "" if not size else (f"{size // 1024}TB" if size >= 1024 else f"{size}GB")
-    return " ".join(w for w in [brand, *words, storage] if w)
+    return " ".join(w for w in [brand, *words, storage, "(مجدد)" if parts[-1] == "used" else ""] if w)

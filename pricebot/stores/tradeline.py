@@ -7,6 +7,7 @@ cart and checkout are closed, and those are never used).
 """
 from __future__ import annotations
 
+from ..verify import is_used
 from .dream2000 import Dream2000
 
 # Tradeline's own product types, named the way the section rules understand
@@ -32,7 +33,7 @@ class Tradeline(Dream2000):
 
     def skip(self, item: dict) -> bool:
         t = (item.get("title") or "").lower()
-        return "refurbished" in t or "gift card" in t
+        return is_used(t, "mobiles") or "gift card" in t
 
     def is_phone_type(self, kind: str) -> bool:
         return kind.strip().lower() == "iphone"

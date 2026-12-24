@@ -7,6 +7,7 @@ comparable with new ones.
 """
 from __future__ import annotations
 
+from ..verify import is_used
 from .dream2000 import Dream2000
 
 KINDS = {"MOBILE PHONE": "موبايل", "TABLETS": "تابلت", "LAPTOP": "لابتوب", "LAPTOPS": "لابتوب",
@@ -38,7 +39,7 @@ class Kimo(Dream2000):
     def skip(self, item: dict) -> bool:
         kind = (item.get("product_type") or "").upper()
         t = (item.get("title") or "").lower()
-        return "USED" in kind or "REFURBISHED" in kind or "used" in t.split() or "refurbished" in t or "مستعمل" in t
+        return "USED" in kind or "REFURBISHED" in kind or "used" in t.split() or is_used(t, "mobiles")
 
     def is_phone_type(self, kind: str) -> bool:
         return kind.strip().upper() == "MOBILE PHONE"

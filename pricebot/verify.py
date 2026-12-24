@@ -252,11 +252,26 @@ def below_flagship_floor(model_key: str | None, price: float) -> bool:
     return bool(model_key) and any(rx.search(model_key) and price < floor for rx, floor in FLAGSHIP_FLOORS)
 
 
+USED = re.compile(r"\brenewed\b|\brefurb(?:ished)?\b|\((?:original )?used\)|\bused[\s-]+like\b|\blike[\s-]+new\b|"
+                  r"\bpre-?owned\b", re.I)
+_USED_AR = re.compile(r"(?<!غير )(?<!مش )(?<!ليس )(?:مستعمل|مجدد)")
+_ELECTRONICS = frozenset({"mobiles", "لابتوب وكمبيوتر", "تابلت", "تلفزيونات", "كاميرات"})     # a cream renews skin
+
+
+def is_used(title: str, category: str | None = None) -> bool:
+    """The listing says it's a used or a renewed one."""
+    return bool(USED.search(title) or category in _ELECTRONICS
+                and _USED_AR.search(re.sub("[\u064b-\u0652]", "", title)))
+
+
 def product_key(brand: str | None, title: str, category: str | None) -> str | None:
     """Key that is the same for the same product on every store (None = can't tell).
-    An untaxed / international version is a different offer: it only meets other untaxed ones."""
+    An untaxed / international version is a different offer: it only meets other untaxed ones. So is a renewed one:
+    Jumia's "RENEWED آيفون 13 مجدد" was the cheapest iPhone 13 in the country."""
     key = _product_key(brand, title, category)
-    if key and tax_status(title) == "unpaid":
+    if key and is_used(title, category):
+        key += "|used"
+    elif key and tax_status(title) == "unpaid":
         key += "|unpaid"
     return key
 

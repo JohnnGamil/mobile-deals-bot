@@ -301,14 +301,19 @@ class DB:
         if self.meta_get("keys_version") != KEYS_VERSION:
             self._rekey()
             self.meta_set("keys_version", KEYS_VERSION)
+            self.meta_set("used_keys", "1")
+        elif self.meta_get("used_keys") != "1":     # renewed and used ones got a key of their own
+            self._rekey("WHERE " + " OR ".join(f"title LIKE '%{w}%'" for w in ("renewed", "refurb", "used", "like new",
+                                                                               "owned", "مستعمل", "جدد")))
+            self.meta_set("used_keys", "1")
         self.con.commit()
 
-    def _rekey(self) -> None:
+    def _rekey(self, which: str = "") -> None:
         """Recompute brand, section and model key of stored products after the matching rules improved."""
         from .catalog import (is_accessory_title, is_tablet_title, looks_like_brand_phone, normalize_brand,
                               normalize_text, section_for)
         from .verify import product_key
-        rows = self.con.execute("SELECT key, title, brand, category, last_price FROM products").fetchall()
+        rows = self.con.execute(f"SELECT key, title, brand, category, last_price FROM products {which}").fetchall()
         for r in rows:
             title = html.unescape(r["title"] or "")
             if title != r["title"]:               # saved before titles were unescaped ('&quot;')
@@ -827,7 +832,9 @@ class DB:
         rank = (lambda r: (scored[r["key"]], r["last_price"])) if score else (lambda r: r["last_price"])
         models: dict[str, dict] = {}
         for r in rows:
-            mk = r["model_key"] if r["model_key"] and "|0" not in r["model_key"] else r["key"]
+            mk = r["model_key"] or r["key"]
+            if "|0" in mk:             # no storage in its name: the same words in the same store are one choice, not
+                mk += "@" + r["store"]     # three lines of "Samsung Galaxy S26 · Noon"
             m = models.get(mk)
             if m is None:
                 models[mk] = {"row": r, "stores": {r["store"]}}
