@@ -49,9 +49,26 @@ def _git(work: Path, *args: str, check: bool = True, capture: bool = False) -> s
     # a stalled connection (GitHub slow) aborts after 60 s instead of hanging: a hung fetch outlived the bot's
     # restart and kept .git/shallow.lock, so every later sync failed
     net = ["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60"]
-    return subprocess.run(["git", "-C", str(work), *net, *args], check=check, timeout=300,
-                          capture_output=True, creationflags=NO_WINDOW,
-                          text=not capture if capture else True)
+    r = _run(["git", "-C", str(work), *net, *args], text=not capture)
+    if check:
+        r.check_returncode()
+    return r
+
+
+def _run(args: list[str], text: bool = True, timeout: float = 300) -> subprocess.CompletedProcess:
+    """subprocess.run() that also ends in time when the program left a child of its own behind: git.exe on Windows is
+    two programs, and after stopping the first, run() waits for the second for as long as it lives."""
+    p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=text,
+                         creationflags=NO_WINDOW)
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], stdin=subprocess.DEVNULL, capture_output=True,
+                           creationflags=NO_WINDOW, timeout=30)
+        p.kill()
+        raise
+    return subprocess.CompletedProcess(args, p.returncode, out, err)
 
 
 def clear_stale_locks(work: Path, older_than: float = 600) -> list[str]:
@@ -244,8 +261,7 @@ def fetch(merged_at: float) -> tuple[str, dict] | None:
     stamp = json.loads(_git(work, "show", "FETCH_HEAD:stamp.json").stdout or "{}")
     if stamp.get("saved_at", 0) <= merged_at:
         return None                       # already merged that one
-    blob = subprocess.run(["git", "-C", str(work), "show", f"FETCH_HEAD:{DATA_FILE}"], capture_output=True,
-                          timeout=300, creationflags=NO_WINDOW).stdout
+    blob = _run(["git", "-C", str(work), "show", f"FETCH_HEAD:{DATA_FILE}"], text=False).stdout
     fd, path = tempfile.mkstemp(suffix=".db")
     os.close(fd)
     try:

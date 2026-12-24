@@ -154,9 +154,21 @@ async def start(bot, kind: str, *flags: str) -> int | None:
 # ---------- the worker's side ----------
 def _stop_with_parent() -> None:
     """The bot holds the other end of our stdin: when that closes, the bot is gone and so are we."""
+    # On Windows a program that starts with a stdin somebody is reading from waits for that read to end, for ever: git
+    # hung so inside the first crawl. The programs we start get an empty stdin, and the pipe is kept for the watch alone
+    pipe, empty = os.dup(0), os.open(os.devnull, os.O_RDONLY)
+    os.dup2(empty, 0)
+    os.close(empty)
+    if os.name == "nt":
+        import ctypes
+        import msvcrt
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.SetStdHandle.argtypes = [ctypes.c_ulong, ctypes.c_void_p]
+        kernel.SetStdHandle(0xFFFFFFF6, msvcrt.get_osfhandle(0))          # STD_INPUT_HANDLE
+
     def watch() -> None:
         try:
-            while sys.stdin.buffer.read(1):
+            while os.read(pipe, 1):
                 pass
         except Exception:
             pass

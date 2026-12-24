@@ -3740,3 +3740,37 @@ def test_a_new_server_starts_from_the_shared_copy_without_its_quarrels():
     finally:
         web.shutdown()
         back()
+
+
+def test_programs_started_by_the_worker_dont_wait_for_its_stdin():
+    """The first live crawl in its own process hung in "git ls-remote": on Windows a program whose stdin is being read
+    by somebody doesn't even start. And the worker still has to notice that the bot is gone."""
+    import subprocess, sys
+    code = ("import subprocess, sys, time; from pricebot.worker import _stop_with_parent; _stop_with_parent(); time.sleep(0.3); "
+            "r = subprocess.run([sys.executable, '-c', 'import sys; print(len(sys.stdin.read()))'], capture_output=True, text=True, "
+            "timeout=15); print('child', r.stdout.strip(), flush=True); time.sleep(30); print('still here', flush=True)")
+    p = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                         cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    try:
+        assert p.stdout.readline().strip() == "child 0"
+        t = time.time()
+        p.stdin.close()                                     # the bot stops
+        assert p.wait(10) == 0 and time.time() - t < 10 and p.stdout.read() == ""
+    finally:
+        p.kill()
+
+
+def test_a_git_command_that_hangs_is_left_in_time():
+    """git.exe on Windows is two programs: after stopping the first, subprocess.run() waited for the second for ever."""
+    import subprocess, sys
+    from pricebot import sync
+    nap = "import time; time.sleep(20)"
+    two = f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {nap!r}]).wait()"
+    t = time.time()
+    try:
+        sync._run([sys.executable, "-c", two], timeout=1.5)
+        raise AssertionError("no timeout")
+    except subprocess.TimeoutExpired:
+        assert time.time() - t < 10
+    r = sync._run([sys.executable, "-c", "print('ok')"])
+    assert r.returncode == 0 and r.stdout.strip() == "ok"
