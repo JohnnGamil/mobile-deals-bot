@@ -81,6 +81,8 @@ THINGS: list[tuple[str, str]] = [
     ("واقي شمس|صن بلوك|صن سكرين|sunscreen|sunblock|sun screen", ""),
     ("مبرد مياه|كولدير|كولدير مياه|water dispenser", ""),
     ("سماعة بلوتوث|speaker|speakers|سبيكر|مكبر صوت", ""),
+    ("حامل شاشة|حامل شاشه|ذراع شاشة|دراع شاشة|ستاند شاشة|حامل تلفزيون|حامل تليفزيون|حامل&تلفزيون|حامل&تليفزيون|حامل&شاشه|tv mount|tv bracket|monitor arm|monitor stand|wall mount", ""),
+    ("ريموت|ريموت كنترول|جهاز تحكم عن بعد|جهاز التحكم عن بعد|remote control|remote", ""),
 ]
 # brand and model words: the same name, not the maker's whole range ("redmi" isn't every Xiaomi)
 NAMES: list[tuple[str, str]] = [
@@ -114,7 +116,7 @@ NAMES: list[tuple[str, str]] = [
     ("كينوود|kenwood", ""), ("بلاك اند ديكر|بلاك أند ديكر|بلاك ديكر|black+decker|black & decker|black and decker", ""),
     ("سوكاني|sokany", ""), ("جي بي ال|jbl", ""), ("انكر|أنكر|anker", ""), ("تي سي ال|tcl", ""),
     ("هايسنس|hisense", ""), ("كانون|canon", ""), ("نيكون|nikon", ""), ("دي لينك|d-link|dlink|d link", ""),
-    ("تي بي لينك|tp-link|tplink|tp link", ""), ("انستا 360|انستا360|insta 360|insta360", ""), ("اسكرينة|سكرينة|اسكرينات|سكرينات|اسكرينه|واقي شاشة|واقي الشاشة|screen protector", "حماية شاشة|حماية الشاشة|حماية للشاشة|سكرين|tempered glass|زجاج مقوى"),
+    ("تي بي لينك|tp-link|tplink|tp link", ""), ("انستا 360|انستا360|insta 360|insta360", ""), ("اسكرينة|شاشة حماية|شاشات حماية|سكرينة|اسكرينات|سكرينات|اسكرينه|واقي شاشة|واقي الشاشة|screen protector", "حماية شاشة|حماية الشاشة|حماية للشاشة|سكرين|tempered glass|زجاج مقوى"),
     ("دراع تحكم|ذراع تحكم|يد تحكم|يد التحكم|وحدة تحكم|دراع|controller", "ذراع&بلايستيشن|dualsense|دوال سينس|dualshock"), ("جارمن|جارمين|garmin", ""), ("امازفيت|أمازفيت|amazfit", ""),
     ("برو ماكس|بروماكس|pro max|promax", ""), ("برو بلس|pro plus|pro+", ""), ("برو|pro", ""), ("ماكس|max", ""),
     ("الترا|ألترا|أولترا|اولترا|التره|ultra", ""), ("بلس|plus", ""), ("لايت|lite", ""), ("ميني|mini", ""),
@@ -126,66 +128,69 @@ NAMES: list[tuple[str, str]] = [
 # names that mean something else too. The first ~10 words of a title with one of these are not the thing itself, unless
 # the search says that word as well: "خلاط" is a blender ("خلاط حمام" still finds the taps), "تابلت" isn't vitamin tablets.
 NOT_IT: dict[str, str] = {
+    "ريموت": r"جراب|غطاء|حامل|لعبه|سياره|طائره|هليكوبتر|درون|drone|car(?![a-z])|toy|مروحه|لمبه|led|cover|case|سخان|دفايه|فانوس|شريط|كاميرا|نجفه|كرسي",
+    "حامل شاشة": r"موبايل|هاتف|سياره|laptop|لابتوب|تابلت|tablet|صينيه|ضغط الدم|حلاقه|سماعه|phone",
+    "ديب فريزر": r"tupperware|mates|علبه|bag|اكياس|container|label",
     "جراب": r"smart ?watch .{0,30}case with|(?<![a-z])gps(?![a-z])|cellular|(?:alumin\w*|titanium|steel|resin|black|gold|silver) case with|drain|book cover",
-    "فرن": r"طاجن|صينيه|صواني|قفل|قفاز|جوانتي|mitts?|tray|dish|منظف|cleaner|thermometer",
+    "فرن": r"خشب|حطب|casserole|كسرول|crisper|مقاوم للفرن|للاستخدام في الفرن|صاج|طبق|pan(?![a-z])|طاجن|صينيه|صواني|قفل|قفاز|جوانتي|mitts?|tray|dish|منظف|cleaner|thermometer",
     "مبرد مياه": r"لعبه|cat |feeder|toy",
-    "زيت": r"قمع|رشاش|بخاخ|زجاجه|sprayer|dispenser|موزع",
-    "عصارة": r"مساحه|ممسحه|mop",
-    "ثلاجة": r"dispenser|موزع مياه|مبرد مياه|رحلات|سياره",
-    "تكييف": r"دايو|لانوس|متوافق|للشعر|لشعر|سبا |غطاء|ريموت|خدمه|صيانه|فلتر|cooler|سياره",
+    "زيت": r"مشط|فرشاه|فلتر زيت|طفايه|شعله|شمع|لوحه|قمع|رشاش|بخاخ|زجاجه|sprayer|dispenser|موزع",
+    "عصارة": r"ثوم|موب|شرشوبه|هراسه|مساحه|ممسحه|mop",
+    "ثلاجة": r"مفتاح|لوحه|منظم|علبه|مغناطيس|magnet|لمبه|ازاله|شماعه|معطر|مفرش|ملصق|ستيكر|dispenser|موزع مياه|مبرد مياه|رحلات|سياره",
+    "تكييف": r"صحراوي|ميني تكييف|محرك|شنطه|رشاش|تنظيف|سبراي|spray|كباستور|فريون|مواسير|دايو|لانوس|متوافق|للشعر|لشعر|سبا |غطاء|ريموت|خدمه|صيانه|فلتر|cooler|سياره",
     "ميكروويف": r"حاويه|حاويات|عبوه|عبوات|وجبات|كيس |البطاطس|bags|قفل|lock|حصيره|غطاء|طبق|اطباق|علبه|حافظ|container|dish",
-    "خلاط": r"blade|شفره(?! )|شفرات خلاط|سكينه|سكين |قلب خلاط|عمود |وعاء خلاط|عجين يدوي|دوار من|مياه|حوض|حمام|دش|صنبور|حنفي|بطاري|مكياج|ميكب|بيوتي|سيليكون|سليكون|سيلكون|نسكافيه|رغوه|للقهوه|لبن|خفق|faucet|"
+    "خلاط": r"دورق|jar(?![a-z])|كوتشه|جلده|غطاء|كوبلن|قاعده خلاط|ترس|blade|شفره(?! )|شفرات خلاط|سكينه|سكين |قلب خلاط|عمود |وعاء خلاط|عجين يدوي|دوار من|مياه|حوض|حمام|دش|صنبور|حنفي|بطاري|مكياج|ميكب|بيوتي|سيليكون|سليكون|سيلكون|نسكافيه|رغوه|للقهوه|لبن|خفق|faucet|"
             r"beauty|makeup|shower|basin|sink|tap(?![a-z])|froth|milk",
-    "لابتوب": r"cooler|cooling|claro macbook|henko|sleeve|macbook.{0,40}(?:case|cover)(?![a-z])|ماوس|mouse|قرص صلب|مروحه|سماعات|microphone|cooling|connector|مكتب|محطه عمل|طاوله|وسيط تخزين|بوسيط|(?:(?<![a-z])[a-z]?\d{4}[a-z]? ){3}|hard ?shell|شيل|^رام|ستيكر|شاشه حمايه|sticker|^هارد|^ram(?![a-z])|باور بانك|power ?bank",
+    "لابتوب": r"internal keyboard|لوحه مفاتيح|charger|شاحن|ميكروفون|بطاريه لاب|شاشه لاب|مفصل|hinge|ستاند|حقيبه|شنطه|^شاحن|cooler|cooling|claro macbook|henko|sleeve|macbook.{0,40}(?:case|cover)(?![a-z])|ماوس|mouse|قرص صلب|مروحه|سماعات|microphone|cooling|connector|مكتب|محطه عمل|طاوله|وسيط تخزين|بوسيط|(?:(?<![a-z])[a-z]?\d{4}[a-z]? ){3}|hard ?shell|شيل|^رام|ستيكر|شاشه حمايه|sticker|^هارد|^ram(?![a-z])|باور بانك|power ?bank",
     "ماك بوك": r"ستيكر|sticker|hub|shell|clear\)|claro|هب ",
-    "كاميرا": r"^شنط|شنط |سينسس|^عدسه|حامل كاميرا|ملحقات|سيلفي|camera baby|junction box|برايمر|عدسات|حقائب|حقيبه|شنطه|power supply|ادابتور|tempered|protector|مايك|ميكروفون|microphone|جاك|bnc|عدسه الكاميرا|حامي|ترايبود|tripod|lens protector",
-    "كاميرا مراقبة": r"مايك|ميكروفون|جاك|bnc|كابل|cable|power supply|ادابتور|microphone|hard",
-    "برفان": r"زجاجه رش|زجاجات|زجاجه بخاخ|فارغ|اعاده التعبئه|لاعاده|refill|atomi|car perfume|سياره|معطر|air freshener|empty",
-    "شاشة كمبيوتر": r"riser|selfie|blood|pressure|oximeter|heart|baby|pin(?![a-z])|laptop monitor|car |rear|ضغط الدم|نبض|baby|mount|stand|arm(?![a-z])|"
+    "كاميرا": r"بور كاميرا|سلك كاميرا|باور كاميرا|^شنط|شنط |سينسس|^عدسه|حامل كاميرا|ملحقات|سيلفي|camera baby|junction box|برايمر|عدسات|حقائب|حقيبه|شنطه|power supply|ادابتور|tempered|protector|مايك|ميكروفون|microphone|جاك|bnc|عدسه الكاميرا|حامي|ترايبود|tripod|lens protector",
+    "كاميرا مراقبة": r"^سلك|سلك كاميرا|لوحه تحذير|sticker|مايك|ميكروفون|جاك|bnc|كابل|cable|power supply|ادابتور|microphone|hard",
+    "برفان": r"منظف|ملمع|شمع|فواحه|مبخره|شاور|شامبو|زجاجه رش|زجاجات|زجاجه بخاخ|فارغ|اعاده التعبئه|لاعاده|refill|atomi|car perfume|سياره|معطر|air freshener|empty",
+    "شاشة كمبيوتر": r"كارت|riser|selfie|blood|pressure|oximeter|heart|baby|pin(?![a-z])|laptop monitor|car |rear|ضغط الدم|نبض|baby|mount|stand|arm(?![a-z])|"
                     r"light ?bar|حامل|ذراع|sleep",
-    "شاشة تلفزيون": r"جهاز تحكم|العاب محمول|(?<![a-z])r36|ساعه|console|game ?stick|unit|وحده|ترابيزه|حامل|ريموت|remote|mount|bracket|receiver|رسيفر|tv ?box|تي في بوكس|"
+    "شاشة تلفزيون": r"كارت|قلم|فانوس|سكاتش|موبايل|هاتف|تليفون|blanket|بطانيه|كشاف|كابل|cable|سلك|ساوند|نظاره|سماعه|راديو|خرم|دريل|عداد|ميزان|ترمومتر|جهاز تحكم|العاب محمول|(?<![a-z])r36|ساعه|console|game ?stick|unit|وحده|ترابيزه|حامل|ريموت|remote|mount|bracket|receiver|رسيفر|tv ?box|تي في بوكس|"
                     r"tv ?stick|اسكرين|حمايه",
-    "دراجة": r"bike neck|t-shirt|شبك|متوسيكل|موتوسيكل|البطن|تدوير|تمارين|رفرف|سلسل|ربط العجل|قياده|قناع|مرايا|مرايه|مراه|نظار|بيتزا|تقطيع|خوذ|قفل|زيت|نوابض|حامل|قياده|ضوء|كشاف|جراب|قفاز|منفاخ|helmet|lock|light|glove|"
+    "دراجة": r"فخار|مداليه|ميداليه|ميشلان|اضاءه|شورت|كاوتش|جرس|بنطلون|سرج|شنطه|حقيبه|نموذج|مجسم|bike neck|t-shirt|شبك|متوسيكل|موتوسيكل|البطن|تدوير|تمارين|رفرف|سلسل|ربط العجل|قياده|قناع|مرايا|مرايه|مراه|نظار|بيتزا|تقطيع|خوذ|قفل|زيت|نوابض|حامل|قياده|ضوء|كشاف|جراب|قفاز|منفاخ|helmet|lock|light|glove|"
              r"mirror|holder|pump|oil|lifebuoy|تحكم|مقود|جنزير|كرسي|غطاء|رافعه",
-    "سكوتر": r"handlebar|استك|خوزه|خوذه|switch|charger|شاحن|motul|زيت|مقبض|عروسه|دميه|قطع|holder|حامل|oil|battery|بطاريه|toy|شنطه",
-    "مكواة": r"شوز|واقي|iron-on|iron mind|nails|transfers|تمرين|حامل|(?<![a-z])wall iron|شعر|فرد|تجعيد|لحام|بيبي ليس|ruler|مسطره|hair|curl|solder|سيليكون لمكواه|straightener|طاوله|ترابيزه|golf",
-    "سماعة": r"سلسله|اشرطه مغناطيسيه|حجر|بطاريه سماع|battery for|طبيه|طبي |stethoscope|جراب|كفر|موزع|حامل|stand",
+    "سكوتر": r"astronaut|عجله سكوتر|كاوتش|مجسم|handlebar|استك|خوزه|خوذه|switch|charger|شاحن|motul|زيت|مقبض|عروسه|دميه|قطع|holder|حامل|oil|battery|بطاريه|toy|شنطه",
+    "مكواة": r"chelat|fertil|سماد|حديد مخلبي|extension|straightened|wiper|supplement|tablets|capsule|شعر مستعار|مساحه|\d ?mg(?![a-z])|شوز|واقي|iron-on|iron mind|nails|transfers|تمرين|حامل|(?<![a-z])wall iron|شعر|فرد|تجعيد|لحام|بيبي ليس|ruler|مسطره|hair|curl|solder|سيليكون لمكواه|straightener|طاوله|ترابيزه|golf",
+    "سماعة": r"غطاء سماعه|غطاء للسماعه|وسائد سماعه|سلسله|اشرطه مغناطيسيه|حجر|بطاريه سماع|battery for|طبيه|طبي |stethoscope|جراب|كفر|موزع|حامل|stand",
     "ايربودز": r"جراب|كفر|case for|cover",
     "كيبورد": r"keychain|ميداليه|clicker|ملصق|ستيكر|sticker|موسيق|بيانو|piano|اورج|cleaning|تنظيف|غطاء|cover",
-    "ماوس": r"ماوس باد|ماوسباد|باد ماوس|لوحه ماوس|mouse ?pad|mouse ?mat|موس حلاق|حلاقه|شفره|شفرات|مصيده|lint|desk ?mat|جل مريح",
+    "ماوس": r"dorco|gillette|جيليت|\d موس|ديسبلاي بوكس|ماوس باد|ماوسباد|باد ماوس|لوحه ماوس|mouse ?pad|mouse ?mat|موس حلاق|حلاقه|شفره|شفرات|مصيده|lint|desk ?mat|جل مريح",
     "فلاشة": r"بلوتوث|واي فاي|واى فاى|wifi|wi-fi|bluetooth|قارئ|reader|محول",
-    "عجانة": r"stir ?bar|stirrer|magnetic|amplifier|audio|dj(?![a-z])|coffee|milk|medstar|رغوه|رمل|cement|اسمنت|دهان|paint",
+    "عجانة": r"بيض|keychain|ميداليه|عجان ستانلس|عجان استانلس|بوله|طبق|يدوي|stir ?bar|stirrer|magnetic|amplifier|audio|dj(?![a-z])|coffee|milk|medstar|رغوه|رمل|cement|اسمنت|دهان|paint",
     "حفاضات": r"كريم|cream|rash|مناديل|wipes|شنطه|حقيبه|سله",
-    "مرتبة": r"رافع|للقطط|للكلاب|سباحه|عائمه|حامي|ملاءه|واقي|غطاء|رافعه|منظمه|protector|شاطئ|حمام السباحه|لمراتب",
-    "غسالة أطباق": r"cleaver|knife|finish|اقراص|tablet|ملح|salt|rinse|سكين",
-    "غسالة": r"لغسال|مسحوق|اقراص|سائل|مسدس|مكياج|فرش |اكواب|الاكواب|كوبايات|usb|حنفيه|خرطوم|سيارات|سياره|car wash|pressure washer|cleaver|safe|صغيره محموله|قاعده",
-    "مكنسة": r"مجرفه|ممسحه|مساحه|جاروف|جاروفه|ميكروفايبر|ناعمه|يدويه للارض|فرشاه|hose|سيليكون|قش|broom|dustpan|كيس|اكياس",
-    "مروحة": r"مكثف|كباستور|capacitor|paint|brush|rack fan|مقعد|مشبك|يواس بي|سياره|مكتب متنقل|مروحه يد|يدويه|قابله للطي|محمول|للهواتف|شواء|للنار|موبايل|usb|لاب توب|لابتوب|cpu|case fan|argb|rgb|portable|handheld|صغيره|ميني|mini",
+    "مرتبة": r"مسبح|عوام|دفايه سرير|رافع|للقطط|للكلاب|سباحه|عائمه|حامي|ملاءه|واقي|غطاء|رافعه|منظمه|protector|شاطئ|حمام السباحه|لمراتب",
+    "غسالة أطباق": r"^\W*(?:[a-z]+ )?باب|door|رف |وصله|خرطوم|cleaver|knife|finish|اقراص|tablet|ملح|salt|rinse|سكين",
+    "غسالة": r"ضغط|كاوتش|باب |لغسال|مسحوق|اقراص|سائل|مسدس|مكياج|فرش |اكواب|الاكواب|كوبايات|usb|حنفيه|خرطوم|سيارات|سياره|car wash|pressure washer|cleaver|safe|صغيره محموله|قاعده",
+    "مكنسة": r"موصل|انبوب|مفتاح|يد استيل|مقبض|مكنسه يد(?![\u0621-\u064a])|مجرفه|ممسحه|مساحه|جاروف|جاروفه|ميكروفايبر|ناعمه|يدويه للارض|فرشاه|hose|سيليكون|قش|broom|dustpan|كيس|اكياس",
+    "مروحة": r"محرك|موصل|طبله|حزام|el fan|ذباب|الحشرات|تركيبات|ريشه|تصميم مضغوط|شبكه مروحه|موتور|مكثف|كباستور|capacitor|paint|brush|rack fan|مقعد|مشبك|يواس بي|سياره|مكتب متنقل|مروحه يد|يدويه|قابله للطي|محمول|للهواتف|شواء|للنار|موبايل|usb|لاب توب|لابتوب|cpu|case fan|argb|rgb|portable|handheld|صغيره|ميني|mini",
     "ايباد": r"ل ايباد|لجهاز|origami|pipetto|قلم|pencil|keyboard|كيبورد|audio|interface|mouse|ماوس|هب |hub|موزع|case|جراب|استاند|stylus",
     "ابل واتش": r"band|strap|link|bracelet|سوار|حزام|استيك|جراب|واقي|case|charger|شاحن|protector",
-    "ساعة ذكية": r"strap|band for|سوار|حزام|استيك|شاحن|قاعده|حلقه|جراب",
-    "راوتر": r"للخشب|بنطه|كعب|قلم|سنون|rotring|صندوق|تخزين|حامل|ups|tl-wn|power",
+    "ساعة ذكية": r"mesh|steel band|self-adjustable|watch band|loop(?! .*gps)|starp|protector|سكرين|strap|band for|سوار|حزام|استيك|شاحن|قاعده|حلقه|جراب",
+    "راوتر": r"ls10\d|ls100|sg10\d|sf10\d|سويتش|switch(?![a-z])|للخشب|بنطه|كعب|قلم|سنون|rotring|صندوق|تخزين|حامل|ups|tl-wn|power",
     "مكنة حلاقة": r"nail|اظافر|ظفر|شاحن|كابل|زيت",
-    "كنبة": r"اغطيه|غطاء|غطا|cover|blanket|بطانيه|صينيه|مقعد دعم|غطاء|كفر|مفرش|cover|لازاله|وبر|طقم 2",
+    "كنبة": r"مصد|للنفخ|لاصق|رجل كنب|اغطيه|غطاء|غطا|cover|blanket|بطانيه|صينيه|مقعد دعم|غطاء|كفر|مفرش|cover|لازاله|وبر|طقم 2",
     "بوتاجاز": r"رحلات|غطاء|منظف|حاميه|ورق|pressure cooker|rice cooker|فرشاه",
-    "سخان مياه": r"طهي|طبخ|سطح|لحام|شمع|رضاع|ببرون|طعام|لانش|تخييم|دكان|stove|food|bottle|wax|موقد|تصميم خشبي|hot ?plate|بلاطه|بوتاجاز|عينين|رضاع|ببرون|حمام السباحه|شمع|اكواب|كوب|ادابتور|محول|حجاره|بطاري",
-    "دفاية": r"رقبه|للتزلج|bean|قدم|زجاجه|water heater|مياه|food|ساعه|بطانيه",
-    "تابلت": r"موزع|drawing|رسم|كتابه|writing|هب |hub|origami|pipetto|servings|\d+ ?(?:tablets?|tabs?)(?![a-z0-9])|\d ?mg(?![a-z])|mcg|capsule|قرص|اقراص|كبسول|كتابه|للرسم|ورسم|رسم lcd|lcd writing|vitamin|"
+    "سخان مياه": r"مج |مجات|حقيبه|بعين|لتسخين وتحضير|الاطعمه|دفايه|طهي|طبخ|سطح|لحام|شمع|رضاع|ببرون|طعام|لانش|تخييم|دكان|stove|food|bottle|wax|موقد|تصميم خشبي|hot ?plate|بلاطه|بوتاجاز|عينين|رضاع|ببرون|حمام السباحه|شمع|اكواب|كوب|ادابتور|محول|حجاره|بطاري",
+    "دفاية": r"سكارف|كوفيه|scarf|وشاح|ايشارب|جوارب|شراب|رقبه|للتزلج|bean|قدم|زجاجه|water heater|مياه|food|ساعه|بطانيه",
+    "تابلت": r"keyboard|folio|audio|interface|usb ipad|كارت صوت|قلم|protector|applicator|ترايبود|tripod|مبدد|coated|حامل|شاحن|جراب|cooler|لالموبايلات|تبريد|سكرين|موزع|drawing|رسم|كتابه|writing|هب |hub|origami|pipetto|servings|\d+ ?(?:tablets?|tabs?)(?![a-z0-9])|\d ?mg(?![a-z])|mcg|capsule|قرص|اقراص|كبسول|كتابه|للرسم|ورسم|رسم lcd|lcd writing|vitamin|"
               r"supplement|muscle|omega|dishwasher",
     "طابعة": r"راس الطباعه|تنظيف|شريحه|شريط|شريط ملصقات|شرائط|ملصقات الطابعات|label tape|ورق|حبر|خرطوش|toner|paper|اظافر|ختامه|ختم|filament|فيلمنت|خيوط|حبر|cartridge|toner|تونر|ink bottle|ورق|paper|pen ",
-    "شفاط": r"لحام|قصدير|انف|nasal|لبن|حليب|ثدي|breast|solder|شفاطات|مشروبات|استخدام مره|شرب|قشات|شاليمو|شالمو|straw|ثدي|حليب|pump|مساحه|سياره|صدر|زجاج|كوب|كوباي|hoodie|neighborhood|قهوه|اسفنج|livelihood|childhood",
+    "شفاط": r"مفتاح|mouse|keyboard|ماوس|كيبورد|مج |مجات|ريشه|combo|بشفاط|وشفاط|زجاجه|لحام|قصدير|انف|nasal|لبن|حليب|ثدي|breast|solder|شفاطات|مشروبات|استخدام مره|شرب|قشات|شاليمو|شالمو|straw|ثدي|حليب|pump|مساحه|سياره|صدر|زجاج|كوب|كوباي|hoodie|neighborhood|قهوه|اسفنج|livelihood|childhood",
     "غلاية": r"bell|كنكه|فرشاه",
     "سشوار": r"دفيوزر|موزع|ناشر|ملحقات|diffuser|حامل|منشفه|فوطه|قبعه|غطاء",
-    "كوتشي": r"كوتشينه|socks|شراب|كروت|رباط|منظف|cleaner|laces",
+    "كوتشي": r"خلاط|كوتشه|كوتشينه|socks|شراب|كروت|رباط|منظف|cleaner|laces",
     "كرسي": r"مخده|الفوم الذاكره|من الفوم|مخدع|غطاء|سجاده|cover|mat(?![a-z])|عجلات كرسي|خاتم|مرحاض|حمام|سلم|غطاء|اغطيه|دعامه|مسند|وساده|سياره|cushion|cover|ايه الكرسي|اية|لعبه",
     "شاي": r"ملعقه|ملاعق|غلايه|كوب|ابريق|براد|مصفاه|spoon|cup|kettle|tree|صينيه|مج ",
     "قهوة": r"تقشير|scrub|ماكينه|مطحنه|كوب|machine|maker|grinder|tamper|فلتر|filter|stirrer|disposable|ماكينه|مكنه|كوب|ابريق|مطحنه|كنكه|غلايه|سخان|maker|machine|grinder|mug|cup|carafe|كاتل|ترابيزه|طاوله|table|فلتر|filter|مج |خلاط|مضرب|معطر|اله ",
     "شوكولاتة": r"بسكويت|قالب|mold|mould|بخور|حليب|لبن|مرطب|lip|شامبو|كريم|cream|قالب سيليكون|صبغه|لون",
-    "شاحن": r"شاحنه|لعبه|حلاقه|بطاريات|بطاريه|للحجاره|حجر|مروحه|battery charger",
-    "هارد ديسك": r"شيل|shell|ماك بوك|macbook|كادي|caddy|enclosure|هيكل|غلاف|cable|كابل|case|جراب|مفك|harden|محول|rock|hat(?![a-z])|cover",
+    "شاحن": r"3500 ?وات|مشترك|فيشه مصر|بابره|باطفال|حشرات|شاحنه|لعبه|حلاقه|بطاريات|بطاريه|للحجاره|حجر|مروحه|battery charger",
+    "هارد ديسك": r"intel core|انتل كور|vivobook|ryzen|رايزن|core ultra|كور i|core i|معالج|gelatin|capsul|candy|كبسول|hard ?wood|hard wax|شيل|shell|ماك بوك|macbook|كادي|caddy|enclosure|هيكل|غلاف|cable|كابل|case|جراب|مفك|harden|محول|rock|hat(?![a-z])|cover",
     "باور بانك": r"كابل|جراب|لمبات|حامل",
     "توستر": r"خبز توست|bags|اكياس",
-    "مفرمة": r"وعاء|لكبه|lathe|سلاح|knife|سكين|slicer|ثوم|هراسه|molokhia|ملوخيه|سداسيه|one piece|motor|شفره",
+    "مفرمة": r"صانع كبه|اداه كبه|مبشره|قوالب|قالب|وعاء|لكبه|lathe|سلاح|knife|سكين|slicer|ثوم|هراسه|molokhia|ملوخيه|سداسيه|one piece|motor|شفره",
     "قلاية هوائية": r"صينيه|حاويات|اواني|ورق|بطانه|liner|paper|accessor|ورق|سيليكون|سليكون|قوالب|قالب|liner|paper|ملحقات|طقم|رف |basket",
     "ماكينة قهوة": r"pitcher|منظف|descal|كبسولات|حامل|فلتر",
     "واقي شمس": r"زجاج|سياره|غطاء|شماعه|شمسيه|ملابس",
@@ -287,8 +292,12 @@ def is_console(kind) -> bool:
 
 
 # no such thing costs less: what does is a part, a toy or a mistake
-_LEAST = {_WHERE[norm(k)]: v for k, v in {"ميكروويف": 1500, "غسالة": 900, "خلاط": 250, "ثلاجة": 3000, "غسالة اطباق": 6000, "تكييف": 6000,
-                                          "بوتاجاز": 1200, "لابتوب": 2500}.items() if norm(k) in _WHERE}
+_LEAST = {_WHERE[norm(k)]: v for k, v in {
+    "ميكروويف": 1500, "غسالة": 900, "خلاط": 250, "ثلاجة": 3000, "غسالة اطباق": 6000, "تكييف": 6000, "بوتاجاز": 1200, "لابتوب": 2500,
+    "ديب فريزر": 4000, "سخان مياه": 700, "مكواة": 150, "شفاط": 500, "عجانة": 400, "شاشة تلفزيون": 1500, "شاشة كمبيوتر": 900, "تابلت": 1500,
+    "فرن": 900, "هارد ديسك": 250, "مرتبة": 600, "كنبة": 1200, "دراجة": 900, "طابعة": 500, "توستر": 400, "ماكينة قهوة": 300, "مبرد مياه": 1500,
+    "قلاية هوائية": 900, "كاميرا": 150, "مكنسة": 100, "سشوار": 120, "باور بانك": 120, "ايباد": 8000, "ماك بوك": 9000, "راوتر": 300, "مروحة": 90, "ساعة ذكية": 90,
+    "بلايستيشن 5": 15000, "بلايستيشن 4": 5000, "ابل واتش": 3000}.items() if norm(k) in _WHERE}
 
 
 def least(kind) -> int:

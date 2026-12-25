@@ -339,6 +339,10 @@ _UNITS = r"(?:kg|l|ml|w|hz|mah|mm|cm|inch|in|tb)?"
 _UNITS_GB = r"(?:kg|l|ml|w|hz|mah|mm|cm|inch|in|tb|gb)?"
 
 
+# a name that begins another word: "سوني" (Sony) in "سونيكس", "الجي" (LG) in "الجيل", "ميديا" (Midea) in "ميديا تك"
+_NOT_NEXT = {"سوني": "(?!كس)", "الجي": r"(?![\u0621-\u064a])", "ال جي": r"(?![\u0621-\u064a])", "ميديا": "(?! ?تك)"}
+
+
 def _has(t: str, alt: str, bound: bool = False) -> bool:
     if alt.isdigit():
         # numbers are whole numbers: "55" is not the "55" inside "g55c" or "1550". A unit written against it is
@@ -358,7 +362,9 @@ def _has(t: str, alt: str, bound: bool = False) -> bool:
             end = r"(?!\d)"
         return re.search(r"(?<![a-z])" + re.escape(alt) + (r"s?" if end and not alt[-1].isdigit() else "") + end, t) is not None
     if bound and len(alt) == 4 and " " not in alt:      # "كاتل" (a kettle) isn't in "ديكاتلون" (Decathlon)
-        return re.search(r"(?<![\u0621-\u064a])(?:وال|بال|لل|ال|و|ب|ل)?" + re.escape(alt) + (r"(?!كس)" if alt == "سوني" else ""), t) is not None
+        return re.search(r"(?<![\u0621-\u064a])(?:وال|بال|لل|ال|و|ب|ل)?" + re.escape(alt) + _NOT_NEXT.get(alt, ""), t) is not None
+    if alt in _NOT_NEXT:
+        return re.search(r"(?<![\u0621-\u064a])(?:وال|بال|لل|ال|و|ب|ل)?" + re.escape(alt) + _NOT_NEXT[alt], t) is not None
     if " " in alt:      # a brand of several words: as a phrase. "اس 11" (S11) isn't in "مقاس 11", nor "اي 11" in "اي 110"
         if re.match(r"[\u0621-\u064a]{1,3} ?\d", alt):
             return re.search(r"(?<![\u0621-\u064a])" + re.escape(alt) + r"(?!\d)", t) is not None

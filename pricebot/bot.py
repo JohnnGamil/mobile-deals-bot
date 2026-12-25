@@ -1433,6 +1433,10 @@ class PriceBot:
                 and (budget.low is None or r["last_price"] >= budget.low)
                 and (budget.high is None or r["last_price"] <= budget.high)]
         fixed = None
+        from .addons import nobody
+        if not rows and not budget.any and (none := nobody(query, self.db)):      # "بطارية a57": understood, and nobody sells one
+            await u.message.reply_text(none + f"\nأول ما ينزل أقولك: <code>/watch {html.escape(query)}</code>", parse_mode=ParseMode.HTML)
+            return
         if not rows:                                 # a typo? "سامسنج" -> "سامسونج"
             fixed = self.db.corrected(query)
             if fixed:
@@ -1515,8 +1519,11 @@ class PriceBot:
     def not_that_one(self, query: str, rows) -> tuple[str, str]:
         """(what the answer is about, the line that says it isn't what was asked). "S26 512" was answered with the
         S26 FE's price under the S26's name."""
+        from .addons import note
         from .webexport import display_name
         from .exact import missing
+        if line := note(query, rows, self.db):         # "اسكرينة a57": a cover that comes with one
+            return query, line
         miss = self.db.missing_phone(query, rows)
         if not miss:
             return (query, "") if not missing(query, rows) else (

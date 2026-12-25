@@ -512,6 +512,22 @@ class DB:
                                      [*chunk, since]).fetchall()
         return rows
 
+    def both(self, some, others, max_age: int) -> list:
+        """Products seen lately whose name holds one of these words and one of those."""
+        since, names = int(time.time()) - max_age, self.names()
+        if names:
+            ids = sorted(set(names.holding(list(some), since)) & set(names.holding(list(others), since)))
+        else:
+            either = lambda words: "(" + " OR ".join("instr(norm, ?)" for _ in words) + ")"
+            ids = [r[0] for r in self.con.execute("SELECT rowid FROM products INDEXED BY idx_products_seen_norm WHERE last_seen>=? AND "
+                                                  f"{either(some)} AND {either(others)}", [since, *some, *others])]
+        rows = []
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            rows += self.con.execute(f"SELECT * FROM products WHERE rowid IN ({','.join('?' * len(chunk))}) AND last_seen>=?",
+                                     [*chunk, since]).fetchall()
+        return rows
+
     # ---------- the names in memory (names.py) ----------
     NAMES_FROM = 20_000              # products; a smaller shop is searched from the file as fast
 
@@ -594,6 +610,10 @@ class DB:
         terms = query_terms(query)
         if not terms:
             return []
+        from . import addons
+        fitting = None if phones_only else addons.search(self, query, max_age)      # "اسكرينة a57": for that very phone, and no cover
+        if fitting is not None:
+            return sorted(fitting, key=lambda r: (r["last_price"], r["key"]))[:limit]
         if by_model := self._phone_rows(query, max_age):       # a phone was named: that phone and no other
             sound = [r for r in by_model if not self._suspiciously_cheap(r)] or by_model
             return sorted(sound, key=lambda r: (r["last_price"], r["key"]))[:limit]
@@ -668,6 +688,8 @@ class DB:
             out = whole or out
         # "كيبورد": keyboards, not a cleaning kit "for laptop - headphones - keyboard" (when there are keyboards)
         from .arname import asks_for_the_kind, is_kind
+        from .spellings import least
+        out = self._own_make(out, terms) if kinds and not is_part(query) else out
         sure = False                                   # every row was checked to be the thing itself
         if kinds:
             if not phones_only:                        # a phone with a "camera" or a gift charger is still a phone
@@ -677,20 +699,51 @@ class DB:
             if "تلفزيون" in kind and len(kinds) == 1:     # "شاشة": TVs, when there are any (not a phone's spare screen)
                 tvs = [r for r in out if r["category"] == "تلفزيونات"]
                 out = tvs if len(tvs) >= 3 else out
+            if any("شاش" in w or "تلفزيون" in w for w in kind):
+                from .heads import that_size
+                out = that_size(out, query)
             main = [r for r in out if is_kind(r["title"], kind, query)] if asks_for_the_kind(query, kind) else []
-            if len(main) >= 3 or len(main) * 2 >= len(out) > 0:
+            if main and least(kind):                   # "لابتوب توشيبا": the two there are, not the keyboards for one
+                main = [r for r in main if r["last_price"] >= least(kind)] or main
+            if len(main) >= 3 or len(main) * 2 >= len(out) > 0 or main and least(kind) and main[0]["last_price"] >= least(kind):
                 out, sure = main, True
-                from .spellings import least
-                out = [r for r in out if r["last_price"] >= least(kind)] or out
+            elif least(kind) and not main and asks_for_the_kind(query, kind):      # "لابتوب ال جي": there are only bags with that in them
+                out = []
         elif not named and not self._FOR_IT.search(q := normalize_text(query)):      # "gopro", "انستا 360": the thing, not what fits it
             itself = [r for r in out if not self._FOR_IT.search(r["norm"]) or len(q) > 25 and r["norm"].startswith(q)]
             out = itself or out
+        if not named:
+            from .heads import only_it
+            out = only_it(out, query, terms, checked=sure)      # "كرة قدم": not a bottle shaped like one
         out.sort(key=lambda r: (r["last_price"], r["key"]))     # ties in a fixed order
         if len(out) >= 6:   # and nothing at a sixth of the typical price is the same kind of product
             mid = out[len(out) // 2]["last_price"]
             exact = " ".join(normalize_text(query).split())       # its own full name was typed: never "too cheap"
             out = [r for r in out if r["last_price"] >= mid * (0.04 if sure else 0.15) or r["norm"].startswith(exact)]
         return out[:limit]
+
+    _FITS = re.compile(r"متوافق|يناسب|مناسب|compatible|(?<![a-z])for(?![a-z])|لهاتف|لهواتف|لموبايل|لاجهزه|لجهاز|بديل|شبه اصلي|كوبي|(?<![a-z])copy(?![a-z])|(?<![\u0621-\u064a])ل ?(?=سامسونج|ايفون|هواوي|شاومي|ابل|هونر)")
+
+    @classmethod
+    def _own_make(cls, rows: list, terms) -> list:
+        """"سماعة سامسونج": Samsung's, not Honor's "compatible with Samsung" (when there are Samsung's)."""
+        from .arname import _FITS_ONLY
+        from .catalog import _group_in
+        asked, apples = " ".join(g.asked for g in terms if getattr(g, "thing", False)), any("apple" in g for g in terms)
+        makers = [g for g in terms if getattr(g, "bound", False) and not getattr(g, "thing", False)]
+        if not makers:
+            return rows
+
+        def own(r) -> bool:
+            t = r["norm"]
+            if _FITS_ONLY.search(t) or apples and r["last_price"] < 700 and "سماع" in asked:      # nobody sells Apple's own for that
+                return False
+            m = cls._FITS.search(t)
+            if m is None:
+                return True
+            said = lambda text, g: _group_in(text, g) or apples and re.search(r"ايفون|iphone", text)
+            return all(_group_in(t[:m.start()], g) or (r["brand"] or "") in g and not said(t[m.start():], g) for g in makers)
+        return [r for r in rows if own(r)] or rows
 
     _PAD = re.compile(r"(?<![\u0621-\u064a])[دذ]راع(?= ?(?:تحكم|بلاي|بلاستيشن|سوني|اكس بوكس|ps|xbox|playstation))|يد (?:ال)?تحكم|controller|gamepad|dual ?s(?:ense|hock)|دوال ?(?:سينس|شوك)|وحده تحكم")
     _NOT_A_PAD = re.compile(r"console|كونسول|slim (?:digital|disc)|digital edition|disc (?:edition|version)|استيراد|سليم اصدار|\d ?tb|\d ?gb|تيرا|batter|بطاري|charg|شاحن|شحن|"

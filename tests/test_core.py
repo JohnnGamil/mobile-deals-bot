@@ -3033,7 +3033,8 @@ def test_a_phone_search_never_answers_with_a_cover_or_another_maker():
     assert {r["sku"] for r in db.search("موبايل")} == {"a", "c", "d", "f"}
     assert [r["sku"] for r in db.search("ايفون 17 احمر")] == ["f"]          # not in red: the phone all the same
     db.record(_prod("amazon", "g", "بطارية بديلة عامة لهاتف سامسونج جالاكسي إس 22 ألترا", 1800))
-    assert [r["sku"] for r in db.search("بطارية سامسونج s22")] == ["g"]
+    assert [r["sku"] for r in db.search("بطارية سامسونج s22 ultra")] == ["g"]
+    assert db.search("بطارية سامسونج s22") == []             # that one is for the Ultra: it does not fit
 
 
 def test_a_budget_understands_every_spelling_of_the_section():
@@ -4085,3 +4086,57 @@ def test_a_cover_is_for_the_phone_named_and_a_washer_washes_clothes():
     assert first("جراب ايفون 17") == [180] and first("جراب ايفون 17 برو ماكس") == [135]
     assert first("اسكرينة ايفون 17") == [75]
     assert first("غسالة") == [14999, 15999, 21999], first("غسالة")
+
+
+def _shop(*things):
+    db = DB(":memory:")
+    for i, (title, price, *cat) in enumerate(things):
+        db.record(_prod("jumia", f"i{i}", title, price, category=cat[0] if cat else None))
+    return lambda q: [int(r["sku"][1:]) for r in db.search(q)], db
+
+
+def test_a_screen_protector_is_not_a_cover_and_is_for_that_very_phone():
+    ask, db = _shop(("جراب سيليكون لموبايل سامسونج جالاكسي A57 شفاف", 90), ("واقي شاشة زجاجي ضد الكسر لهاتف سامسونج A57 - شفاف", 150),
+                    ("واقي عدسة الكاميرا سامسونج A57 / A37 / A36", 80), ("Samsung Galaxy A57 5G 256GB", 21000, "mobiles"),
+                    ("واقي شاشة زجاجي لهاتف سامسونج S26 الترا", 200), ("واقي شاشة زجاجي لهاتف سامسونج S26", 220),
+                    ("شاشة حماية من الزجاج لموبايل ايفون 13/13 برو/14", 60), ("زجاج حماية لعدسات كاميرا هاتف ايفون 13", 40))
+    for q in ("اسكرينة a57", "سكرينة سامسونج a57", "واقي شاشة a57", "اسكرينه لموبايل a57"):
+        assert ask(q) == [1], q
+    assert ask("جراب a57") == [0]
+    assert ask("عدسة كاميرا a36") == [2]                          # one title, three phones
+    assert ask("اسكرينة s26") == [5] and ask("اسكرينة s26 الترا") == [4]
+    assert ask("اسكرينة ايفون 13") == [6] and ask("اسكرينة ايفون 14") == [6]
+    assert ask("اسكرينة a16") == []
+
+
+def test_nobody_sells_one_for_that_phone_says_so():
+    from pricebot import addons
+    ask, db = _shop(("جراب سيليكون لموبايل سامسونج جالاكسي A57 شفاف", 90), ("Samsung Galaxy A57 5G 256GB", 21000, "mobiles"),
+                    ("راس شاحن سامسونج 25 وات تايب سي", 220), ("شاحن شاومي 33 وات", 180))
+    assert ask("بطارية a57") == [] and addons.nobody("بطارية a57", db)           # not the phone itself
+    assert ask("شاحن a57") == [2]                                              # the maker's own, and the answer says why
+    assert addons.note("شاحن a57", db.search("شاحن a57"), db).startswith("ℹ")
+    assert addons.note("جراب a57", db.search("جراب a57"), db) == ""
+
+
+def test_inches_and_watts_are_not_a_phone():
+    from pricebot import addons
+    ask, db = _shop(("شاشة تلفزيون سامسونج 32 بوصة LED", 8500), ("شاشة سامسونج S32 مقاس 27 بوصة", 5600), ("تلفزيون سامسونج 55 بوصة 4K", 20000),
+                    ("زجاجة ماء بغطاء مانع للتسرب 400 مل", 125), ("جراب لموبايل هونر 400 شفاف", 170), ("Honor 400 5G 256GB", 20000, "mobiles"))
+    for q in ("شاشة سامسونج 55", "شاشة شاومي 43", "شاحن سامسونج 25", "كابل سامسونج 60 وات"):
+        assert addons.wanted(q, db) is None, q
+    assert ask("شاشة سامسونج 55") == [2]
+    assert ask("شاشة سامسونج 32") == [0]                          # the 27 inch one is only called S32
+    assert ask("جراب هونر 400") == [4]                            # not the 400 ml bottle
+
+
+def test_what_a_title_begins_with_is_what_it_is():
+    ask, _ = _shop(("زجاجة مياه دائرية بتصميم شكل كرة قدم", 90), ("كرة قدم مقاس 5 جلد", 300), ("كرة قدم للتدريب", 250), ("كرة قدم بلاستيك", 120),
+                   ("فرشاة سيليكون لتنظيف زجاجة المياه", 34), ("زجاجة مياه 650 مل", 42), ("زجاجة مياه حرارية", 200), ("زجاجة مياه رياضية", 99))
+    assert ask("كرة قدم") == [3, 2, 1]
+    assert ask("زجاجة مياه") == [5, 0, 7, 6]
+
+
+def test_a_makers_own_and_not_what_only_fits_it():
+    ask, _ = _shop(("سماعة بلوتوث متوافقة مع سامسونج وايفون", 120), ("سماعة سامسونج سلكية 3.5 مم", 549), ("سماعة سامسونج تايب سي", 899))
+    assert ask("سماعة سامسونج") == [1, 2]
