@@ -97,6 +97,26 @@ class Names:
                     at = text.find(w, starts[i + 1])
         return list(found)
 
+    def beginning(self, words, since: float) -> list[tuple[int, str]]:
+        """(row, name) of every name with a word that begins like one of these: `matching` for plain words, many times faster."""
+        found: dict[int, str] = {}
+        for b in self.batches:
+            text, starts, n = b.text, b.starts, len(b.starts)
+            for word in words:
+                w, at = word.encode(), 0
+                while (at := text.find(w, at)) >= 0:
+                    if at and 97 <= text[at - 1] <= 122:           # inside another word
+                        at += 1
+                        continue
+                    i = bisect_right(starts, at) - 1
+                    end = starts[i + 1] if i + 1 < n else len(text)
+                    if b.seen[i] >= since and b.rowids[i] not in found:
+                        found[b.rowids[i]] = text[starts[i]:end - 1].decode()
+                    if i + 1 >= n:
+                        break
+                    at = end
+        return list(found.items())
+
     def matching(self, rx, since: float) -> list[tuple[int, str]]:
         """(row, name) of every name a pattern (over bytes) is found in."""
         found: dict[int, str] = {}

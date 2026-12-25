@@ -645,7 +645,8 @@ class DB:
                 con, known = self.reader(), self.names()     # 100,000 names to look through: the bot doesn't wait for it
                 try:
                     since = int(time.time()) - max_age
-                    names = [] if not look else known.matching(re.compile(look.pattern.encode()), since) if known else [
+                    names = [] if not look else known.beginning(begin, since) if known and all(re.fullmatch(r"[a-z0-9 ]+", b) for b in begin) else \
+                        known.matching(re.compile(look.pattern.encode()), since) if known else [
                         r for r in con.execute("SELECT rowid, norm FROM products INDEXED BY idx_products_seen_norm WHERE last_seen>=?",
                                                (since,)) if look.search(r[1])]
                     near = [r[0] for r in names if len(_AR3.findall(r[1])) < 3]
