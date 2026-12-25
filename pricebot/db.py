@@ -663,7 +663,8 @@ class DB:
                 if ids:
                     out += [r for r in self.con.execute(f"SELECT * FROM products WHERE rowid IN ({','.join('?' * len(ids))})", ids)
                             if r["key"] not in have]
-                main = [r for r in out if called(r["title"])]        # the thing itself, not a title that only mentions it
+                everyday = any(getattr(g, "word", False) for g in terms)     # "مخدة": the "وسادة" too (heads.only_it looks at those)
+                main = [r for r in out if everyday and len(_AR3.findall(r["norm"])) >= 3 or called(r["title"])]     # the thing itself, not a title that only mentions it
                 out = main if len(main) >= 3 else out
         if named and all(r["category"] == "mobiles" for r in out):
             # "s26 جديد", "s26 ضمان محلي": no title of it says that. The phone itself, not the S26 Ultra that does say it
@@ -731,7 +732,7 @@ class DB:
         from .arname import _FITS_ONLY
         from .catalog import _group_in
         asked, apples = " ".join(g.asked for g in terms if getattr(g, "thing", False)), any("apple" in g for g in terms)
-        makers = [g for g in terms if getattr(g, "bound", False) and not getattr(g, "thing", False)]
+        makers = [g for g in terms if getattr(g, "bound", False) and not getattr(g, "thing", False) and not getattr(g, "word", False)]
         if not makers:
             return rows
 

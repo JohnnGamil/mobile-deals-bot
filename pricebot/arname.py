@@ -173,7 +173,7 @@ _NOUNS: list[tuple[str, str]] = [
     ("cassette player|car stereo|car screen", "كاسيت / شاشة عربية"), ("car charger", "شاحن عربية"),
     ("battery|batteries", "بطارية"),
     # clothes & bags
-    ("puffer jacket|jacket|coat|parka", "جاكيت"), ("hoodie|sweatshirt", "هودي"), ("pullover|sweater|cardigan|jumper", "بلوفر"),
+    ("puffer jacket|jacket|coat|parka", "جاكيت"), ("hoodie|sweatshirt", "هودي"), ("pullover|sweater|cardigan|jumper(?! wires?)", "بلوفر"),
     ("t-?shirt|tee|polo shirt|polo", "تيشيرت"), ("shirt|blouse", "قميص"), ("jeans|trousers|pants|joggers|sweatpants|leggings", "بنطلون"),
     ("shorts|bottom short|short(?=\\s*(?:$|[-,|(/]))", "شورت"), ("dress|abaya", "فستان / عباية"), ("skirt", "جيبة"), ("pajamas?|pyjamas?|sleepwear", "بيجامة"),
     ("socks", "شرابات"), ("underwear|boxers?|briefs", "ملابس داخلية"), ("sneakers|trainers|running shoes|shoes|boots|sandals|slippers|flip flops", "جزمة / شوز"),

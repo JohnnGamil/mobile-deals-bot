@@ -17,10 +17,10 @@ NOUNS = frozenset("""
 كيبورد حجر خمار مرطب شفرات مطرقه كبه اباجوره علاقه ميداليه تليفون طلاء قلايه عجله مسند ملصقات مدلك دبوس دواسه كارديجان سلك قفص سكينه لمبه بازل ممحاه حصيره
 خزانه حله مقعد شبكه واقيات دفتر مفك مكرونه مشابك فوط شباشب سكين عقد وسادات منشار سبراي اطباق شورتات برطمان مصفاه ملقط سكر اسدال ببرونه شجره شماعه رمل مغرفه
 مايوه ارز ملصق باروكه كاب عوامه بيجاما سالوبيت شفره خيط لحاف لاصقات لاصقه ابريق فرش زخرفه حقائب مقاعد زجاجات اكواب قوالب ستائر اداه درج رف ستيكر استيكر ملمع
-مسامير مسمار براغي حمايه مانع عازل تمثال مجسم لوحات صوره برواز اطار ادوات منفضه مفاتيح ربطه توكه مناكير صبغه صابون جل جيل ماسكرا روج احمر حفار صواني معلقه ملعقه قلاب بطاقات زحليقه طبله لوحات كتيب فيلم شماعات
+مسامير مسمار براغي حمايه مانع عازل تمثال مجسم لوحات صوره برواز اطار ادوات منفضه مفاتيح ربطه توكه مناكير صبغه صابون جل جيل ماسكرا روج احمر حفار صواني معلقه ملعقه قلاب بطاقات زحليقه طبله لوحات كتيب فيلم شماعات مثبتات مثبت مفصلات مفصله مقابض نجوم سداده سدادات اقفال
 """.split())
 _WORD = re.compile(r"[\u0621-\u064a]+")
-_FOR_ITS_CARE = re.compile(r"^(?:لتنظيف|لتلميع|لتعليق|لتخزين|لحفظ|لغسيل|لغسل|لتغليف|لاصلاح|لحمايه|لتركيب)$")      # "مناديل لتنظيف الحقائب": wipes
+_FOR_ITS_CARE = re.compile(r"^(?:لتنظيف|لتلميع|لتعليق|لتخزين|لحفظ|لغسيل|لغسل|لتغليف|لاصلاح|لحمايه|لتركيب|لتزيين|لتثبيت|لباب|لابواب)$")      # "مناديل لتنظيف الحقائب": wipes
 _FIXED = re.compile(r"^(?:وال|بال|ال|و)(?=[\u0621-\u064a]{3})")
 _QUALITY = re.compile(r"(?:يه|ي|ات|ه الحجم)$")              # "لاسلكيه", "رجالي": said anywhere in the title
 
@@ -42,11 +42,11 @@ def only_it(rows: list, query: str, terms: list, checked: bool = False) -> list:
         return rows
     plain = [g for g in terms if getattr(g, "rx", None) is None]
     first = next((g for g in plain if _in(words[0], g)), None)
-    if first is None or getattr(first, "bound", False) and not getattr(first, "thing", False):
+    if first is None or getattr(first, "bound", False) and not (getattr(first, "thing", False) or getattr(first, "word", False)):
         return rows                                        # a maker, a colour: anywhere
     second = None
     if len(words) > 1 and not _QUALITY.search(words[1]):
-        second = next((g for g in plain if g is not first and _in(words[1], g) and not getattr(g, "bound", False)), None)
+        second = next((g for g in plain if g is not first and _in(words[1], g) and (getattr(g, "word", False) or not getattr(g, "bound", False))), None)
     about, near, arabic = [], [], 0
     for r in rows:
         title = _WORD.findall(r["norm"])

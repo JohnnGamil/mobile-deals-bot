@@ -35,7 +35,7 @@ THINGS: list[tuple[str, str]] = [
     ("ايباد|آيباد|اي باد|آي باد|ipad", ""),
     ("تابلت|تاب|tablet|tab", "ايباد|آيباد|اي باد|ipad|matepad|ميت باد|ماتباد|جهاز لوحي|اللوحي"),
     ("ايربودز|اير بودز|إيربودز|airpods|air pods", ""),
-    ("سماعة|سماعات|headphones|headphone|earphones|earphone|earbuds|headset", "ايربودز|airpods|freebuds"),
+    ("سماعة|سماعات|هيدفون|هيدفونز|هيد فون|ايرفون|headphones|headphone|earphones|earphone|earbuds|headset", "ايربودز|airpods|freebuds"),
     ("ابل واتش|آبل واتش|ساعة ابل|ساعة أبل|ساعة آبل|ساعات ابل|ساعة ايفون|apple watch|ابل&ساعه|ابل&ساعة|apple&watch", ""),
     ("ساعة ذكية|ساعات ذكية|ساعة سمارت|سمارت واتش|سمارت ووتش|smart watch|smartwatch",
      "ساعة ابل|ابل واتش|apple watch|galaxy watch|جالاكسي واتش"),
@@ -58,12 +58,12 @@ THINGS: list[tuple[str, str]] = [
     ("فرن|افران|oven", ""),
     ("عجانة|عجان|stand mixer|dough mixer|mixer", ""),
     ("مفرمة|كبة|chopper|meat grinder", ""),
-    ("غلاية|كاتل|غلاية مياه|kettle", ""),
+    ("غلاية|كاتيل|كاتل|غلاية مياه|kettle", ""),
     ("توستر|محمصة خبز|toaster", ""),
     ("ماكينة قهوة|مكنة قهوة|ماكينة القهوة|ماكينة اسبريسو|coffee maker|coffee machine|espresso machine", ""),
     ("مكنة حلاقة|ماكينة حلاقة|ماكينة الحلاقة|shaver|trimmer", ""),
     ("سشوار|مجفف شعر|مجفف الشعر|hair dryer", ""),
-    ("برفان|برفيوم|عطر|عطور|بارفان|perfume|parfum|eau de toilette", ""),
+    ("برفان|برفيوم|بيرفيوم|عطر|عطور|بارفان|perfume|parfum|eau de toilette", ""),
     ("حفاضات|حفاضه|حفاظات|بامبرز|diapers|diaper|pampers", ""),
     ("شامبو|shampoo", ""),
     ("كوتشي|كوتش|حذاء رياضي|حذاء&رياضي|سنيكرز|sneakers|sneaker|running shoes", ""),
@@ -78,7 +78,7 @@ THINGS: list[tuple[str, str]] = [
     ("سكوتر|اسكوتر|scooter", ""),
     ("عصارة|juicer", ""),
     ("شوكولاتة|شيكولاتة|شوكولاته|chocolate", ""),
-    ("واقي شمس|صن بلوك|صن سكرين|sunscreen|sunblock|sun screen", ""),
+    ("واقي شمس|واقي الشمس|كريم شمس|صن بلوك|صن سكرين|sunscreen|sunblock|sun screen", ""),
     ("مبرد مياه|كولدير|كولدير مياه|water dispenser", ""),
     ("سماعة بلوتوث|speaker|speakers|سبيكر|مكبر صوت", ""),
     ("حامل شاشة|حامل شاشه|ذراع شاشة|دراع شاشة|ستاند شاشة|حامل تلفزيون|حامل تليفزيون|حامل&تلفزيون|حامل&تليفزيون|حامل&شاشه|tv mount|tv bracket|monitor arm|monitor stand|wall mount", ""),
@@ -123,6 +123,22 @@ NAMES: list[tuple[str, str]] = [
     ("فولد|fold", ""), ("فليب|flip", ""), ("نوت|note", ""), ("ايدج|إيدج|edge", ""), ("نوفا|nova", ""),
     ("هوت|hot", ""), ("سمارت|smart", ""), ("سبارك|spark", ""), ("كامون|camon", ""), ("ماجيك|magic", ""),
     ("اير|إير|air", ""), ("تورينو|torino", ""), ("واتش|ووتش|watch", ""), ("انفرتر|إنفرتر|inverter", ""),
+]
+
+# what people in Egypt say for a thing, and what the stores write: "ازازة مية" is a "زجاجة مياه". Only words that mean the
+# same: "بطانية" isn't "لحاف". The second column is read one way ("شراب" finds "جوارب", but socks aren't looked for as a drink)
+WORDS: list[tuple[str, str]] = [
+    ("كورة|كوره|كرة|كور", ""), ("ازازة رضاعة|زجاجة رضاعة|ببرونة|رضاعة اطفال", ""), ("ازازة|قزازة|زجاجة|ازايز|زجاجات", ""), ("مية|ميه|مايه|مياه|ماء", ""),
+    ("شراب|شرابات", "جوارب|جورب"), ("جوارب|جورب", ""), ("جزمة|جزمه|حذاء|احذية", ""), ("شبشب|شباشب|سليبر", ""), ("طاسة|طاسات|مقلاة|مقالي", ""),
+    ("مخدة|مخدات|وسادة|وسائد|خدادية", ""), ("مراية|مرايات|مرآة|مرايا", ""), ("لمبة|لمبات|مصباح|مصابيح", ""), ("كوباية|كوبايات|كوب|اكواب", ""),
+    ("ترابيزة|ترابيزات|طربيزة|طاولة|طاولات", ""), ("ملاية|ملايات|ملاءة|ملاءات|شرشف", ""), ("دولاب|دواليب|خزانة ملابس|دولاب ملابس", ""), ("جوانتي|جوانتيات|قفازات|قفاز", ""),
+    ("معلقة|معالق|ملعقة|ملاعق", ""), ("سكينة|سكين|سكاكين", ""), ("فوطة|منشفة|مناشف", ""), ("تيشيرت|تيشرت|تي شيرت|تى شيرت|تشيرت", ""), ("بلوفر|كنزة", ""),
+    ("عروسة لعبة|عروسة اطفال|دمية", ""), ("عربية اطفال|عربة اطفال|عربيات اطفال|stroller", ""), ("عربية|عربيات|للعربية|عربيه", "سيارة|سيارات|للسيارة"), ("سيارة|سيارات|للسيارة", "للعربية"),
+    ("شنيور|دريل", ""), ("مزيل عرق|مزيل العرق|ديودرنت|ديودورانت|deodorant", ""), ("شامبو|شامبوه|شامبوهات|shampoo", ""), ("شرشوبة|ممسحة|mop", ""), ("جردل|دلو", ""),
+    ("مصفى|مصفاة|مصفاية", ""), ("شماعة|شماعات|علاقة ملابس|علاقات ملابس", ""), ("كبشة|مغرفة", ""), ("ضهر|ظهر", ""), ("كشكول|كراسة|دفتر|كشاكيل|دفاتر", ""),
+    ("استيكة|استيكه|ممحاة", ""), ("سبت زبالة|باسكت زبالة|سلة زبالة|سلة مهملات|صندوق زبالة|صندوق قمامة", ""), ("بنطلون|بنطال|بناطيل", ""), ("صينية|صنية|صواني", ""),
+    ("ولاعة|قداحة", ""), ("شمسية|شمسيات|مظلة", ""), ("جاكيت|جاكت|جاكيتات", ""), ("برطمان|مرطبان", ""), ("حلق|قرط|اقراط", ""), ("سجادة|سجاد|سجاجيد", ""), ("ستارة|ستاير|ستائر", ""),
+    ("لعبة|لعب|العاب", ""), ("شنكل|خطاف|علاقة حائط", ""), ("طفاية|منفضة سجائر", ""),
 ]
 
 # names that mean something else too. The first ~10 words of a title with one of these are not the thing itself, unless
@@ -242,6 +258,7 @@ class Alts(set):
     rx: re.Pattern | None = None
     unit: str | None = None
     thing: bool = False
+    word: bool = False         # an everyday name (WORDS): no maker, and no kind with checks of its own
     asked: str = ""
     group: int = -1            # which row of the dictionary
 
@@ -253,7 +270,7 @@ def _both(name: str) -> bool:
 
 def _groups():
     out = []
-    for table, thing in ((THINGS, True), (NAMES, False)):
+    for table, thing in ((THINGS, True), (NAMES, False), (WORDS, False)):
         for spell, wider in table:
             names = list(dict.fromkeys(norm(w).strip() for w in spell.split("|") if w.strip()))
             more = [norm(w).strip() for w in wider.split("|") if w.strip()]
@@ -262,6 +279,7 @@ def _groups():
 
 
 GROUPS = _groups()
+_FIRST_WORD = len(THINGS) + len(NAMES)
 # spelling -> its group (the first group that lists it), longest first so "غساله اطباق" wins over "غساله"
 _WHERE: dict[str, int] = {}
 for _i, (_names, _all, _thing) in enumerate(GROUPS):
@@ -330,6 +348,7 @@ def things(text: str) -> tuple[list[Alts], str]:
         names, every, thing = GROUPS[_WHERE[m.group(1)]]
         a = Alts(every)
         a.bound, a.thing, a.asked, a.group = True, thing, m.group(1), _WHERE[m.group(1)]
+        a.word = a.group >= _FIRST_WORD
         out.append(a)
         return f" \x00{len(out) - 1}\x00 "
     return out, _PHRASE.sub(take, text)
