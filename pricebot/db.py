@@ -9,12 +9,13 @@ import sqlite3
 import threading
 import html
 import time
+from typing import NamedTuple
 
 from .stores import Product
 from .words import count
 
 ALL_STORES = "amazon,jumia,noon,btech,dream2000,vodafone,alsheikh,mobilaty,twob,orange,raya,tradeline,kimo,xprs"
-KEYS_VERSION = "20"
+KEYS_VERSION = "21"
 KEEP_DAYS = 120    # price history kept
 GONE_DAYS = 21     # a non-phone product not seen this long is gone from the store (full rotation takes ~3 days)   # bump when brand / section / model-key rules change: stored products get recomputed
 
@@ -74,6 +75,32 @@ _NET = re.compile(r"(?:5g|4g)$")
 def _model_part(key: str | None) -> str | None:
     parts = (key or "").split("|")
     return _NET.sub("", parts[1]) if len(parts) > 1 and parts[1] else None
+
+
+_NAMED_ONLY = {"iphoneair", "iphoneduo", "iphonese", "noteedge", "sparkslim"}      # phones without a number
+
+
+class Named(NamedTuple):
+    """The phone a search names. Several when the words fit several ("C71": the Realme and the Poco)."""
+    phones: tuple[tuple[str, str], ...]          # (maker, model): ("samsung", "s26fe")
+    size: int                                    # GB; 0: any
+    net: str                                     # "5g", "4g" or "": any
+
+    def is_it(self, key: str | None) -> bool:
+        return bool(key) and (key.split("|")[0], _model_part(key)) in self.phones
+
+
+def _of_net(rows: list, net: str) -> list:
+    """"A17 5G" isn't the A17 4G. The key says so where a phone comes in both; else a title that says the other one."""
+    if not net:
+        return rows
+    is5 = [r for r in rows if (r["model_key"] or "").split("|")[1].endswith("5g")]
+    if net == "5g":                                  # an S26 has one version, so few titles say "5G"; a C100 without it is a 4G
+        from .verify import one_version
+        rows = [r for r in rows if one_version(*r["model_key"].split("|")[:2])]
+        return is5 or [r for r in rows if not re.search(r"(?<![a-z0-9])(?:4g|lte)(?![a-z0-9])|الجيل الرابع", (r["title"] or "").lower())]
+    five = {r["key"] for r in is5}
+    return [r for r in rows if r["key"] not in five and not re.search(r"(?<![a-z0-9])5g(?![a-z0-9])|الجيل الخامس", (r["title"] or "").lower())]
 
 
 def same_model_only(rows, query: str):
@@ -298,8 +325,9 @@ class DB:
         if self.meta_get("phones_refiled") != "1":
             self._refile_phones()
             self.meta_set("phones_refiled", "1")
-        if self.meta_get("keys_version") != KEYS_VERSION:
-            self._rekey()
+        if (was := self.meta_get("keys_version")) != KEYS_VERSION:
+            # 21 reads phones' names better and nothing else: 4,000 rows, not a wait of minutes over 190,000
+            self._rekey("WHERE category='mobiles'" if was == "20" else "")
             self.meta_set("keys_version", KEYS_VERSION)
             self.meta_set("used_keys", "1")
         elif self.meta_get("used_keys") != "1":     # renewed and used ones got a key of their own
@@ -566,21 +594,29 @@ class DB:
         terms = query_terms(query)
         if not terms:
             return []
-        by_model = self._phone_rows(query, max_age)
-        only = bool(by_model) or phones_only           # the rest of the shop is looked through when no phone fits
-        rows = [r for r in self._maybe(terms, max_age, phones=only) if matches(r["title"], terms, r["norm"])]
-        if only and not by_model and not rows:
+        if by_model := self._phone_rows(query, max_age):       # a phone was named: that phone and no other
+            sound = [r for r in by_model if not self._suspiciously_cheap(r)] or by_model
+            return sorted(sound, key=lambda r: (r["last_price"], r["key"]))[:limit]
+        named = self._phone_words(query)[1]
+        if named and self._only_a_phone(query, named):
+            # no store has that exact phone: the same one in another size ("S26 512": it comes with 256 only), else the
+            # ones with its number ("nova 15" -> the Nova 15 Max), never a cover for it. The answer says so (missing_phone)
+            near = self._other_sizes(query, max_age) or self._its_family(named, max_age)
+            return sorted((r for r in near if not self._suspiciously_cheap(r)), key=lambda r: (r["last_price"], r["key"]))[:limit]
+        from . import exact
+        gadget = None if named else exact.search(self, query, max_age)       # "بودز 4": not the Buds 4 Pro, nor its case
+        if gadget is not None:
+            return sorted(gadget, key=lambda r: (r["last_price"], r["key"]))[:limit]
+        rows = [r for r in self._maybe(terms, max_age, phones=phones_only) if matches(r["title"], terms, r["norm"])]
+        if phones_only and not rows:                   # the rest of the shop is looked through when no phone fits
             rows = [r for r in self._maybe(terms, max_age) if matches(r["title"], terms, r["norm"])]
-        if by_model:                                   # a phone was named: that phone, however its title is written
-            text = [r for r in rows if r["category"] == "mobiles"]
-            rows = list({r["key"]: r for r in [*text, *by_model]}.values())
         if phones_only:
             def made_by(r) -> str | None:              # the model says it better: "أزرق جالكسي" is a Tecno's colour
                 key = r["model_key"]
                 return key.split("|")[0] if key else r["brand"]
             rows = [r for r in rows if r["category"] == "mobiles" and maker in (made_by(r), None)] or rows
         out = same_model_only(rows, split_glued(normalize_text(query)))
-        if not by_model and not phones_only and not any(getattr(g, "thing", False) for g in terms):
+        if not phones_only and not any(getattr(g, "thing", False) for g in terms):
             from .arname import titles_called          # "زعانف" also means the "Swimming Fins" of an English title
             if found := titles_called(query):
                 called, begin = found
@@ -608,10 +644,21 @@ class DB:
                             if r["key"] not in have]
                 main = [r for r in out if called(r["title"])]        # the thing itself, not a title that only mentions it
                 out = main if len(main) >= 3 else out
-        if not by_model and not any(r["category"] == "mobiles" for r in out) and self._named_phone(query):
-            # no store has that exact model: the same phone in another size ("S26 512": it comes with 256 only), else its
-            # nearest ones ("nova 15" -> the Nova 15 Max), not a cover for it. The answer says so (see missing_phone)
-            out = self._other_sizes(query, max_age) or [r for r in rows if r["category"] == "mobiles"] or out
+        if named and all(r["category"] == "mobiles" for r in out):
+            # "s26 جديد", "s26 ضمان محلي": no title of it says that. The phone itself, not the S26 Ultra that does say it
+            if itself := self._phone_rows(query, max_age, strict=False) or self._other_sizes(query, max_age, strict=False):
+                return sorted(itself, key=lambda r: (r["last_price"], r["key"]))[:limit]
+        from .catalog import is_accessory_title
+        if not named and self._PHONE_LINE.search(normalize_text(query)) and not is_accessory_title(query):
+            only = re.fullmatch(rf"(?:{self._PHONE_LINE.pattern}) \w{{0,2}}\d{{1,3}}(?: (?:pro|max|plus|ultra|fe|برو|ماكس|بلس|الترا|اف اي))*", normalize_text(query))
+            out = [r for r in out if (r["category"] == "mobiles" or not only) and     # "ايفون 20": no such phone, and no cover for one
+                   (r["category"] != "mobiles" or not is_accessory_title(r["title"]))]      # filed with phones by the store
+        if self._PAD.search(q := normalize_text(query)):        # "دراع ps5": the pad, not a PS5 that comes with one
+            pads = [r for r in out if self._PAD.search(r["norm"]) and not self._NOT_A_PAD.search(r["norm"])]
+            if pads:
+                return sorted(pads, key=lambda r: (r["last_price"], r["key"]))[:limit]
+        if self._PHONE_COVER.search(q) and (self._PHONE_LINE.search(q) or re.search(r"(?<![a-z0-9])[asmz]\d{2}(?!\d)|سامسونج|شاومي|اوبو|ريلمي|هونر", q)):
+            out = exact.for_that_phone(out, query)
         kinds = [g for g in terms if getattr(g, "thing", False)]
         if len(kinds) > 1 and (add_on := [g for g in kinds if is_part(g.asked)]):     # "ووتش كفرات": covers, either way round
             kinds = add_on[:1]
@@ -622,7 +669,7 @@ class DB:
         # "كيبورد": keyboards, not a cleaning kit "for laptop - headphones - keyboard" (when there are keyboards)
         from .arname import asks_for_the_kind, is_kind
         sure = False                                   # every row was checked to be the thing itself
-        if kinds and not by_model:
+        if kinds:
             if not phones_only:                        # a phone with a "camera" or a gift charger is still a phone
                 out = [r for r in out if r["category"] != "mobiles"] or out
             # what was asked for comes first in Arabic ("شنطة لابتوب") and last in English ("laptop bag")
@@ -633,6 +680,11 @@ class DB:
             main = [r for r in out if is_kind(r["title"], kind, query)] if asks_for_the_kind(query, kind) else []
             if len(main) >= 3 or len(main) * 2 >= len(out) > 0:
                 out, sure = main, True
+                from .spellings import least
+                out = [r for r in out if r["last_price"] >= least(kind)] or out
+        elif not named and not self._FOR_IT.search(q := normalize_text(query)):      # "gopro", "انستا 360": the thing, not what fits it
+            itself = [r for r in out if not self._FOR_IT.search(r["norm"]) or len(q) > 25 and r["norm"].startswith(q)]
+            out = itself or out
         out.sort(key=lambda r: (r["last_price"], r["key"]))     # ties in a fixed order
         if len(out) >= 6:   # and nothing at a sixth of the typical price is the same kind of product
             mid = out[len(out) // 2]["last_price"]
@@ -640,81 +692,166 @@ class DB:
             out = [r for r in out if r["last_price"] >= mid * (0.04 if sure else 0.15) or r["norm"].startswith(exact)]
         return out[:limit]
 
+    _PAD = re.compile(r"(?<![\u0621-\u064a])[دذ]راع(?= ?(?:تحكم|بلاي|بلاستيشن|سوني|اكس بوكس|ps|xbox|playstation))|يد (?:ال)?تحكم|controller|gamepad|dual ?s(?:ense|hock)|دوال ?(?:سينس|شوك)|وحده تحكم")
+    _NOT_A_PAD = re.compile(r"console|كونسول|slim (?:digital|disc)|digital edition|disc (?:edition|version)|استيراد|سليم اصدار|\d ?tb|\d ?gb|تيرا|batter|بطاري|charg|شاحن|شحن|"
+                            r"atari|اتاري|غطاء|اغطيه|لوحده|لوحدات|لجهاز التحكم|لدعم|عصي|مستشعر|thumb|freek|cable|كابل|adapter|grips?(?![a-z])|حامل|قاعده|جراب|case|cover|skin|stand(?![a-z])|headset|(?<![a-z])hub")
+    _PHONE_COVER = re.compile(r"جراب|كفر|سكرين|واقي|حمايه|(?<![a-z])(?:case|cover|screen protector)(?![a-z])")
+    _FOR_IT = re.compile(r"compatible with|متوافق مع|\(copy\)|(?<![\u0621-\u064a])(?:حامل|ملحقات|عصا|قناع|جراب|كفر|شنطه|حقيبه|بطاريه|شاحن|كابل|سكرينه)(?![\u0621-\u064a])|"
+                         r"(?<![a-z])(?:batter(?:y|ies)|mount|case|bag|protector|charger|cable|strap|accessor\w+|holder|tripod)(?![a-z])")
     _NOT_THE_PHONE = re.compile(r"جراب|كفر|اسكرين|سكرين|حمايه|واقي|شاحن|كابل|سماع|ساعه|شاشه|بطاريه|غطاء|حامل|"
-                                r"(?<![a-z])(?:case|cover|screen|protector|charger|cable|watch|buds|battery|tab)(?![a-z])")
+                                r"(?<![a-z])(?:case|cover|screen|protector|charger|cable|watch|buds|battery|tab|i?pad|band|airpods)(?![a-z])|"
+                                r"(?<![\u0621-\u064a])(?:ال)?(?:تاب|باد|ايباد|باند|واتش|ووتش|بودز|بادز|ايربودز|تابلت)(?![\u0621-\u064a])")
     _PHONE_LINE = re.compile(r"(?:ال)?(?:ايفون|ايفونات|جالاكسي|جالكسي|جلاكسي|ريدمي|بوكو)|iphones?|galaxy|redmi|poco")
     _COLOUR = re.compile(r"(?:ال)?(?:اسود|ابيض|ازرق|اخضر|احمر|رمادي|فضي|ذهبي|بنفسجي|موف|وردي|بينك|كحلي|بيج|برتقالي|لبني|سيلفر|جولد)|"
                          r"black|white|blue|green|red|gr[ae]y|silver|gold|purple|violet|pink|navy|beige|orange")
     _PHONE_FILLER = re.compile(r"(?<![\u0621-\u064a])(?:موبايل|تليفون|تلفون|هاتف|جوال|فون|جهاز)(?![\u0621-\u064a])|"
                                r"(?<![a-z])(?:mobile|phone|smartphone)(?![a-z])")
 
-    @staticmethod
-    def _read_phone(ws: list[str]) -> tuple[str, str, int] | None:
-        """['a57', '256'] -> ('samsung', 'a57', 256)."""
-        from .verify import model_key
-        text = " ".join(ws)
-        key = model_key(None, text) or (model_key("samsung", text) if re.search(
-            r"(?<![a-z0-9])[asmf]\d{2}(?!\d)|(?<!\S)(?:ايه|اي|اس) ?\d{2}(?!\d)|(?:fold|flip|فولد|فليب) ?\d", text) else None)
-        part = _model_part(key)
-        if not part or not (re.search(r"[a-z]", part) and re.search(r"\d", part)):
-            return None
-        size = re.search(r"(?<![\d.])(32|64|128|256|512|1024)(?!\d)", text)          # "a57 256": no unit needed
-        return key.split("|")[0], part, int(key.split("|")[2]) or (int(size.group(1)) if size else 0)
+    # ---------- which phone a search names ----------
+    def _known_phones(self) -> dict[str, list[tuple[str, str]]]:
+        """Every way to write each phone the stores list, without spaces: {'s26fe': [('samsung', 's26fe')],
+        '17promax': [('apple', 'iphone17promax')], 'c71': [the Realme, the Poco]}. Read again every ten minutes."""
+        known, at = getattr(self, "_phone_names", ({}, 0.0))
+        if known and time.time() - at < 600:
+            return known
+        known = {}
+        for (key,) in self.con.execute("SELECT DISTINCT model_key FROM products WHERE category='mobiles' AND last_seen>=? "
+                                       "AND model_key IS NOT NULL", (int(time.time()) - 60 * 86400,)).fetchall():
+            brand, part = key.split("|")[0], _model_part(key)
+            if not part:
+                continue
+            names = {part}
+            short = re.sub(r"^(?:iphone|redmi(?=note)|redmi|xiaomi|honor|oppo|vivo|realme|tecno|find(?=x)|spark(?=go))", "", part)
+            if re.search(r"\d", short) and re.search(r"[a-z]", short):
+                names.add(short)
+            if part.startswith(("fold", "flip")):
+                names.add("z" + part)
+            names.add(brand + part)
+            if part == "noteedge" or re.match(r"[a-z]\d|gt\d", part):
+                names |= {b + part for b in ("redmi", "poco") if brand == "xiaomi"}
+            for n in names:
+                if (brand, part) not in known.setdefault(n, []):
+                    known[n].append((brand, part))
+        for n, phones in known.items():                # "17 pro": the iPhone, not the Xiaomi 17 Pro or the Realme
+            if len(phones) > 1 and re.fullmatch(r"\d{2}(?:pro|promax|plus|e|air)", n) and any(b == "apple" for b, _ in phones):
+                known[n] = [p for p in phones if p[0] == "apple"]
+        self._phone_names = known, time.time()
+        return known
 
-    def _phone_words(self, query: str) -> tuple[list[str], tuple[str, str, int] | None]:
+    _NET_WORD = re.compile(r"(?<![a-z0-9])(?:([45])\s?g|lte|volte)(?:\s*(?:lte|volte))?(?![a-z0-9])")
+    _SIZE_WORD = re.compile(r"(?<![\d.a-z])(32|64|128|256|512|1024|2048)\s*(?:gb|g|جيجا ?بايت|جيجا|جيجابايت)?(?![0-9a-z\u0621-\u064a])")
+
+    def _read_phone(self, text: str) -> Named | None:
+        """What phone a text names: 'a57 256' -> samsung a57, 256. Any spelling, with or without the maker's name."""
+        from .verify import _ascii_names, model_key
+        t = _ascii_names(" " + text.replace("ى", "ي") + " ")
+        t = re.sub(r"\b(?:iphone )(pro ?max|pro|plus|air) (\d{2})\b", r"iphone \2 \1", t)       # "ايفون برو ماكس 17"
+        t = re.sub(r"(?<!\S)([asmfzxy]) (\d{1,3})(?![\d.])", r"\1\2", t)                         # "s 26"
+        net = self._NET_WORD.search(t)
+        net = "" if not net else "5g" if net.group(1) == "5" else "4g"
+        size = self._SIZE_WORD.search(t)
+        size = int(size.group(1)) if size else 0
+        known = self._known_phones()
+        key = model_key(None, t)
+        if not key and re.search(r"(?<![a-z0-9])[asmf]\d{2}(?!\d)|(?:fold|flip) ?\d", t):     # "a57": the Samsung, unless
+            key = model_key("samsung", t)                                                      # only Oppo makes one ("a78")
+            makers = {b for b, _ in known.get(_model_part(key), ())}
+            key = None if makers and "samsung" not in makers else key
+        part = _model_part(key)
+        if part and (re.search(r"[a-z]", part) and re.search(r"\d", part) or part in _NAMED_ONLY):
+            return Named(((key.split("|")[0], part),), int(key.split("|")[2]) or size, net)
+        # no maker's name: "17 برو ماكس", "نوت 60 برو", "x7e", "600 lite"
+        words = self._SIZE_WORD.sub(" ", self._NET_WORD.sub(" ", t)).replace("+", " plus ").split()
+        whole = [w for w in words if not self._COLOUR.fullmatch(w)]
+        phones = known.get("".join(whole)) if whole and len("".join(whole)) >= 2 else None
+        return Named(tuple(phones), size, net) if phones else None
+
+    def _phone_words(self, query: str) -> tuple[list[str], Named | None]:
         """A search's words, and the phone it names (None: it names none, or something for one)."""
         from .catalog import normalize_text
         from .spellings import split_glued
         q = split_glued(normalize_text(query))
+        q = re.sub(r"(?<!\d)([12])\s*(?:tb|تيرا ?بايت|تيرا)(?![0-9a-z\u0621-\u064a])", lambda m: str(int(m.group(1)) * 1024), q)
+        q = re.sub(r"(?<=\d)\s*(?:f e|fan edition|فان (?:اديشن|ايديشن))(?![a-z\u0621-\u064a])", " fe", q)
+        q = self._SIZE_WORD.sub(r"\1", q)                      # "256 جيجا": the number says it
+        q = re.sub(r"(?:galaxy ?)?(?<![a-z\u0621-\u064a])(?:z|زد) ?(?=fold|flip|فولد|فليب)", "", q)
+        q = re.sub(r"(?:ال)?جيل ال(خامس|رابع)", lambda m: "5g" if m.group(1) == "خامس" else "4g", q)
+        q = re.sub(r"(?<![\u0621-\u064a])(?:فايف|خمسه|5) ?جي(?![\u0621-\u064a])", "5g", q)
+        q = re.sub(r"(?<![\u0621-\u064a])(?:فور|اربعه|4) ?جي(?![\u0621-\u064a])", "4g", q)
         if self._NOT_THE_PHONE.search(q):
             return [], None
-        q = re.sub(r"(?<!\d)(32|64|128|256|512)\s*(?:gb|جيجا ?بايت|جيجا)(?![0-9a-z\u0621-\u064a])", r"\1", q)
         words = self._PHONE_FILLER.sub(" ", q).split()
-        return words, self._read_phone(words)
+        return words, self._read_phone(" ".join(words))
 
-    def _other_sizes(self, query: str, max_age: int) -> list:
-        words, named = self._phone_words(re.sub(r"(?i)(?<!\d)([12])\s*(?:tb|تيرا ?بايت|تيرا)(?!\w)",
-                                                lambda m: str(int(m.group(1)) * 1024), query))
-        if not named or not named[2]:
+    def _other_sizes(self, query: str, max_age: int, strict: bool = True) -> list:
+        """The phone a search names, in the sizes and networks it does come in."""
+        words, named = self._phone_words(query)
+        if not named or not (named.size or named.net):
             return []
-        return self._phone_rows(" ".join(w for w in words if w != str(named[2])), max_age)
+        text = " ".join(words)
+        for less in (self._SIZE_WORD.sub(" ", text), self._NET_WORD.sub(" ", text), self._NET_WORD.sub(" ", self._SIZE_WORD.sub(" ", text))):
+            if less.strip() and (rows := self._phone_rows(less, max_age, strict)):
+                return rows
+        return []
 
     def missing_phone(self, query: str, rows) -> tuple[str, int] | None:
         """The search names a phone, and none of these results is it: ("size", 512) when it's that phone in other sizes,
-        ("model", 512 or 0) when they are other phones (the S26 FE for an "S26")."""
+        ("net", 5) when it's its other version, ("model", 512 or 0) when they are other phones (the S26 FE for an "S26")."""
         _, named = self._phone_words(query)
         rows = [r for r in rows if _model_part(r["model_key"])]          # the ones whose title could be read
         if not named or not rows or any(r["category"] != "mobiles" for r in rows):
             return None
-        _, part, storage = named
-        same = [r for r in rows if (mine := _model_part(r["model_key"])) == part
-                or mine.endswith(part) and not part[0].isdigit()]
+        same = [r for r in rows if named.is_it(r["model_key"])]
         if not same:
-            return "model", storage
+            return "model", named.size
         sizes = {r["model_key"].split("|")[2] for r in same} - {"0", ""}
-        return ("size", storage) if storage and sizes and str(storage) not in sizes else None
+        if named.size and sizes and str(named.size) not in sizes:
+            return "size", named.size
+        return ("net", int(named.net[0])) if named.net and not _of_net(same, named.net) else None
 
-    def _named_phone(self, query: str) -> bool:
-        return self._phone_words(query)[1] is not None
+    def _only_a_phone(self, query: str, named: Named) -> bool:
+        """Nothing in the search but the phone: "16 برو", not "x5c godox"."""
+        from .catalog import BRANDS, normalize_text
+        from .verify import _ascii_names
+        parts = "".join(b + p for b, p in named.phones) + "galaxy"
+        words = self._SIZE_WORD.sub(" ", self._NET_WORD.sub(" ", " ".join(self._phone_words(query)[0])))
+        words = _ascii_names(f" {words} ").replace("+", " plus ").split()
+        makers = {n for b, _ in named.phones for n in normalize_text(" ".join(BRANDS.get(b, []))).split()}
+        return all(self._COLOUR.fullmatch(w) or w in parts or w in makers for w in words)
 
-    def _phone_rows(self, query: str, max_age: int) -> list:
+    def _its_family(self, named: Named, max_age: int) -> list:
+        """The phones with the same number: the iPhone 16 and 16 Plus for a "16 Pro" nobody sells."""
+        out = []
+        for brand, part in named.phones:
+            if stem := re.match(r"[a-z]*\d+", part):
+                out += [r for r in self.con.execute(
+                    "SELECT * FROM products INDEXED BY idx_products_model WHERE category='mobiles' AND last_seen>=? AND model_key>=? "
+                    "AND model_key<?", (int(time.time()) - max_age, f"{brand}|{stem.group(0)}", f"{brand}|{stem.group(0)}\uffff")).fetchall()
+                    if not _model_part(r["model_key"])[len(stem.group(0)):][:1].isdigit()]
+        return out
+
+    def _phone_rows(self, query: str, max_age: int, strict: bool = True) -> list:
         """The phones of the model a search names ("ايفون17 بروماكس", "a57 256 اسود"), by the model key every
         store's title was read into: the words may be written any way. Other words (a colour) must be in the title."""
         from .catalog import matches, query_terms
+        from .verify import _ascii_names
         words, named = self._phone_words(query)
         if not named:
             return []
-        brand, part, storage = named
-        rows = [r for r in self.con.execute(
-            "SELECT * FROM products INDEXED BY idx_products_model WHERE category='mobiles' AND last_seen>=? "
-            "AND model_key>=? AND model_key<?",
-            (int(time.time()) - max_age, f"{brand}|{part}", f"{brand}|{part}\uffff")).fetchall()
-            if _model_part(r["model_key"]) == part and (not storage or r["model_key"].split("|")[2] == str(storage))]
-        # words the model didn't use: a colour, the RAM, "5g"
-        rest = [w for i, w in enumerate(words) if self._read_phone(words[:i] + words[i + 1:]) == named]
-        brands = {w for g in query_terms(brand) for w in g} | {brand}
-        rest = [w for w in rest if w not in brands]
-        if rest:
+        rows, since = [], int(time.time()) - max_age
+        for brand, part in named.phones:
+            rows += [r for r in self.con.execute(
+                "SELECT * FROM products INDEXED BY idx_products_model WHERE category='mobiles' AND last_seen>=? "
+                "AND model_key>=? AND model_key<?", (since, f"{brand}|{part}", f"{brand}|{part}\uffff")).fetchall()
+                if _model_part(r["model_key"]) == part and (not named.size or r["model_key"].split("|")[2] == str(named.size))]
+        rows = _of_net(rows, named.net)
+        # words the model didn't use: a colour, the RAM
+        rest = [w for i, w in enumerate(words) if not self._NET_WORD.fullmatch(w)
+                and self._read_phone(" ".join(words[:i] + words[i + 1:])) == named]
+        brands = {w for b, _ in named.phones for g in query_terms(b) for w in g} | {b for b, _ in named.phones}
+        parts = "".join(p for _, p in named.phones)            # "find x10": "x10" says it all, but "find" isn't a colour
+        rest = [w for w in rest if w not in brands and _ascii_names(f" {w} ").replace(" ", "") not in parts]
+        if rest and rows and strict:
             terms = query_terms(" ".join(rest))
             found = [r for r in rows if matches(r["title"], terms, r["norm"])]
             if not found and all(self._COLOUR.fullmatch(w) for w in rest):
@@ -804,6 +941,10 @@ class DB:
             args += stores
         if found:
             rows = [r for r in found if (low is None or r["last_price"] >= low) and (high is None or r["last_price"] <= high)
+                    and (not stores or r["store"] in stores)]
+            terms = []
+        elif not named and (phone := self._phone_rows(words, max_age)):      # "s26 fe تحت 40 الف": that phone
+            rows = [r for r in phone if (low is None or r["last_price"] >= low) and (high is None or r["last_price"] <= high)
                     and (not stores or r["store"] in stores)]
             terms = []
         else:

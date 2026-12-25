@@ -2553,7 +2553,7 @@ def test_db_copy_never_hangs():
         assert False, "copied a locked database?"
     except (TimeoutError, sqlite3.OperationalError):
         pass
-    assert _t.monotonic() - t0 < 10                                    # gave up instead of waiting forever
+    assert _t.monotonic() - t0 < 25                                    # gave up instead of waiting forever (8 s, more on a busy laptop)
     other.rollback()
     assert len(os.listdir(os.path.join(d, "tmp"))) == 1                # the failed copy was removed
     import inspect
@@ -3998,3 +3998,90 @@ def test_a_budget_answer_names_each_choice_once():
     section, models = db.budget_search("موبايل", None, 50000)
     got = sorted((m["row"]["store"], m["row"]["last_price"]) for m in models)
     assert got == [("jumia", 49800), ("noon", 49499)], got
+
+
+def _shop_with(items, age=None):
+    """A database holding (store, title, price[, category]); age: {title: hours since it was seen}."""
+    import tempfile
+    db = DB(os.path.join(tempfile.mkdtemp(dir=os.environ.get("TEMP")), "x.db"))
+    for i, it in enumerate(items):
+        db.record(_prod(it[0], f"e{i}", it[1], it[2], category=it[3] if len(it) > 3 else None))
+    for title, hours in (age or {}).items():
+        db.con.execute("UPDATE products SET last_seen=last_seen-? WHERE title=?", (int(hours * 3600), title))
+    db.con.commit()
+    return db
+
+
+def test_a_phone_name_brings_that_phone_only():
+    """"اس 26" is the S26, "اس 26 اف اي" the S26 FE: however it is typed, and never another version."""
+    db = _shop_with([("noon", "Samsung Galaxy S26 256GB", 49499, "mobiles"), ("jumia", "Samsung جلاكسي S26 5G سعة 256 جيجابايت", 46280, "mobiles"),
+                     ("raya", "سامسونج جالكسي S26 FE 256 جيجا", 38999, "mobiles"), ("noon", "Samsung Galaxy S26 Ultra 256GB", 70999, "mobiles"),
+                     ("noon", "Samsung Galaxy S26 Plus 256GB", 60999, "mobiles"), ("jumia", "جراب سامسونج S26", 99),
+                     ("noon", "Samsung Galaxy A17 128GB 4G", 9000, "mobiles"), ("noon", "Samsung Galaxy A17 5G 128GB", 15000, "mobiles"),
+                     ("vodafone", "باقة PanzerGlass 3 في 1 مع حامل ايفون 2025 6.3 17", 2999), ("noon", "Apple iPhone 17 256GB", 70777, "mobiles")])
+    first = lambda q: [r["last_price"] for r in db.search(q)]
+    for q in ("اس 26", "s26", "S 26", "سامسونج اس 26", "galaxy s26", "جالكسي اس26", "سامسونج s26 256"):
+        assert first(q) == [46280, 49499], (q, first(q))
+    for q in ("اس 26 اف اي", "s26 fe", "s26fe", "سامسونج اس 26 اف اي", "اس26 اف اي 256"):
+        assert first(q) == [38999], (q, first(q))
+    for q in ("اس 26 الترا", "s26 ultra", "s26ultra"):
+        assert first(q) == [70999], (q, first(q))
+    assert first("s26 plus") == first("اس 26 بلس") == [60999]
+    assert first("a17 5g") == [15000] and first("a17 4g") == [9000]
+    assert first("ايفون 20") == []                                    # no such phone, and "2025" isn't one
+
+
+def test_a_gadget_name_brings_that_gadget_only():
+    from pricebot.exact import missing
+    db = _shop_with([
+        ("noon", "Samsung Galaxy Buds4", 6892), ("noon", "Samsung Galaxy Buds4 Pro", 9467), ("jumia", "سماعة بودز مع 4 ميكروفونات", 300),
+        ("noon", "Samsung Galaxy Tab S10 FE", 35476), ("noon", "Samsung Galaxy Tab S10 FE Plus", 33550),
+        ("noon", "Samsung Galaxy Tab S11", 48969), ("alsheikh", "هواوي ميت باد SE - مقاس 11 بوصة", 12999),
+        ("noon", "Xiaomi Redmi Watch 5", 5699), ("orange", "Redmi Watch 5 Active BHR8784GL", 1499),
+        ("alsheikh", "ابل ايربودز 4 - بضمان محلي Apple", 6600), ("jumia", "SKINARMA AirPods 4 Case", 900), ("jumia", "سماعة ايربودز 4 شبه أصلية", 346),
+        ("noon", "Sony PlayStation 5 Slim Digital Edition", 50489), ("jumia", "Bandai Namco وان بيس أوديسي - بلايستيشن 5", 1695),
+        ("jumia", "Sony دراع تحكم بلايستيشن 5 - كروما بيرل", 5529), ("jumia", "Nintendo Switch جهاز سويتش 2", 32499),
+        ("kimo", "Hikvision Unmanaged Desktop Switch 8 Ports", 425), ("alsheikh", "ساعة ابل الترا 4 تيتانيوم 49 ملم - Ocean Band", 41999),
+        ("twob", "كاميرا انستا 360 X5 Standard", 33599)])
+    for q, want in (("بودز 4", 6892), ("galaxy buds 4", 6892), ("بودز 4 برو", 9467), ("تاب s10 fe", 35476), ("تاب s10 fe plus", 33550),
+                    ("تاب s11", 48969), ("ريدمي واتش 5", 5699), ("redmi watch 5 active", 1499), ("ايربودز 4", 6600), ("ps5", 50489),
+                    ("بلايستيشن 5", 50489), ("سوني 5", 50489), ("دراع ps5", 5529), ("سويتش 2", 32499), ("ابل ووتش الترا 4", 41999),
+                    ("انستا360 x5", 33599), ("insta360 x5", 33599)):
+        assert [r["last_price"] for r in db.search(q)] == [want], (q, [(r["title"], r["last_price"]) for r in db.search(q)])
+    rows = db.search("تاب s12")                                       # nobody sells it: the nearest, and the answer says so
+    assert rows and rows[0]["title"] == "Samsung Galaxy Tab S11" and missing("تاب s12", rows)
+    assert not missing("تاب s11", db.search("تاب s11"))
+
+
+def test_short_names_and_sizes_are_whole():
+    from pricebot.catalog import _has, matches, query_terms
+    assert not _has("ميت باد مقاس 11", "اس 11") and _has("سامسونج اس 11", "اس 11") and not _has("ايفون 2025", "ايفون 20")
+    assert matches("TP-Link راوتر AX3000", query_terms("راوتر tp-link ax"))
+    assert not matches("تلفزيون ال جي مقاس 55/65 بوصة", query_terms("شاشة ال جي 65"))
+    assert matches("تلفزيون ال جي مقاس 65 بوصة", query_terms("شاشة ال جي 65"))
+
+
+def test_a_price_nobody_saw_today_does_not_lead():
+    import re
+    from pricebot.messages import price_text, ready_first
+    db = _shop_with([("jumia", "Samsung Galaxy S26 256GB", 45000, "mobiles"), ("noon", "Samsung Galaxy S26 256GB Black", 49499, "mobiles"),
+                     ("raya", "Samsung Galaxy S26 512GB", 60000, "mobiles")], {"Samsung Galaxy S26 256GB": 40})
+    rows = ready_first(db.search("s26"))
+    text = re.sub("<[^>]+>", "", price_text("s26", rows, {}, {}))
+    assert "أرخص سعر: 49,499 ج.م في Noon" in text and "كان بـ 45,000 ج.م في Jumia" in text and "اتأكد" in text, text
+    assert "256 جيجا 49,499 ج.م · 512 جيجا 60,000 ج.م" in text, text
+    db.con.execute("UPDATE products SET last_seen=last_seen-100000")             # the laptop was off: all are as old
+    db.con.execute("UPDATE products SET last_seen=(SELECT max(last_seen) FROM products)")
+    assert ready_first(db.search("s26"))[0]["last_price"] == 45000
+
+
+def test_a_cover_is_for_the_phone_named_and_a_washer_washes_clothes():
+    db = _shop_with([("jumia", "جراب شفاف لهاتف Samsung Galaxy S26 Ultra", 114), ("jumia", "جراب سامسونج جالاكسي S26 سيليكون", 231),
+                     ("jumia", "جراب لهاتف iPhone 17 Pro Max", 135), ("jumia", "جراب لهاتف iPhone 17 شفاف", 180), ("kimo", "Cover iPhone 17 Air", 90), ("jumia", "واقي شاشة لهاتف iPhone 17 زجاج مقوى", 75),
+                     ("jumia", "غسالة فرش المكياج", 261), ("jumia", "مسحوق غسالة 1 كجم", 1010), ("raya", "غسالة ملابس توشيبا 8 كيلو", 15999),
+                     ("raya", "غسالة زانوسي 7 كيلو", 14999), ("btech", "غسالة ال جي 9 كيلو", 21999)])
+    first = lambda q: [r["last_price"] for r in db.search(q)]
+    assert first("جراب s26") == [231] and first("جراب s26 ultra") == [114], (first("جراب s26"), first("جراب s26 ultra"))
+    assert first("جراب ايفون 17") == [180] and first("جراب ايفون 17 برو ماكس") == [135]
+    assert first("اسكرينة ايفون 17") == [75]
+    assert first("غسالة") == [14999, 15999, 21999], first("غسالة")

@@ -300,13 +300,42 @@ def ready(row) -> bool:
     return (row["tax"] or "") != "unpaid" and not is_used(row["title"] or "", _cat(row))
 
 
+def _when(row) -> float:
+    try:
+        return row["last_seen"] or 0
+    except (KeyError, IndexError, TypeError):
+        return 0
+
+
+def old_ones(rows: list) -> list:
+    """The offers not seen for a day more than the newest one here: the price may be gone by now."""
+    newest = max((_when(r) for r in rows), default=0)
+    return [r for r in rows if newest - _when(r) > 86400]
+
+
 def ready_first(rows: list) -> list:
+    """The rows (cheapest first) with those that can really be bought now on top: see _ready_first; and a price nobody has
+    seen for over a day doesn't lead while a store has a fresh one (the answer mentions it on a line of its own)."""
+    rows = _ready_first(rows)
+    if not rows:
+        return rows
+    late = {id(r) for r in old_ones(rows)}
+    first = ready(rows[0])
+    top = [r for r in rows if id(r) not in late and ready(r) == first]
+    if not late or not top:
+        return rows
+    lead = {id(r) for r in top}
+    return top + [r for r in rows if id(r) not in lead]
+
+
+def _ready_first(rows: list) -> list:
     """One phone in several versions (rows are sorted cheapest first): the ones ready to use lead. "أرخص سعر 64,250" for
     an iPhone 17 Pro Max was one with its tax still to be paid (some 38% more), while the cheapest taxed one in the
     country, 88,900 at the same store, wasn't in the answer at all."""
     base = lambda r: "|".join((r["model_key"] or r["key"]).split("|")[:2])
-    good = [r for r in rows if ready(r)] if len({base(r) for r in rows[:8]}) == 1 else []
-    if not good or len({base(r) for r in (rows[0], *good[:8])}) != 1:
+    phones = all(_cat(r) == "mobiles" for r in rows[:40])     # several phones ("ايفون", "A17" in 4G and 5G): the same rule
+    good = [r for r in rows if ready(r)] if phones or len({base(r) for r in rows[:8]}) == 1 else []
+    if not good or not phones and len({base(r) for r in (rows[0], *good[:8])}) != 1:
         return rows
     return good + [r for r in rows if not ready(r)]
 
@@ -345,6 +374,21 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 6, ver
                 lines.append(f'{sign} {words}: {egp(r["last_price"])} في <a href="{html.escape(shop(r))}">'
                              f'{STORE_LABELS.get(r["store"], r["store"])}</a>'
                              + (" (هتدفع الضريبة عشان يشتغل على الشبكة)" if sign == "🧾" else ""))
+    late = [r for r in old_ones(rows) if r["last_price"] < best["last_price"] * 0.995 and ready(r) == ready(best)]
+    if late:
+        r = min(late, key=lambda r: r["last_price"])
+        lines.append(f'🕒 {"كان" if one_model else "فيه أرخص"} بـ {egp(r["last_price"])} في <a href="{html.escape(shop(r))}">{STORE_LABELS.get(r["store"], r["store"])}</a>'
+                     f'{seen_ago(r).replace("🕒 السعر ده ", "")}، اتأكد إنه لسه موجود')
+    size_of = lambda r: int(((r["model_key"] or "").split("|") + ["0", "0", "0"])[2] or 0) if _cat(r) == "mobiles" else 0
+    gb = lambda n: f"{n // 1024} تيرا" if n >= 1024 else f"{n} جيجا"
+    by_size: dict[int, float] = {}                   # "S26": the 256 and the 512 are one phone at two prices
+    if one_model:
+        gone = {id(r) for r in old_ones(rows)}
+        for r in rows[:300]:
+            if size_of(r) and ready(r) == ready(best) and id(r) not in gone:
+                by_size[size_of(r)] = min(r["last_price"], by_size.get(size_of(r), r["last_price"]))
+        if len(by_size) > 1:
+            lines.append("📦 أرخص سعر لكل مساحة: " + " · ".join(f"{gb(n)} <b>{egp(by_size[n])}</b>" for n in sorted(by_size)))
     if verdict:
         lines.append(verdict)
     elif one_model:                                  # averages of different products mean nothing
@@ -376,7 +420,8 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 6, ver
         if r["model_key"] and not re.search(r"\|0(\||$)", r["model_key"]) and (r["tax"] or "") != "unpaid":
             cheapest_by_model.setdefault(r["model_key"], []).append((r["last_price"], r["store"]))
     if one_model:
-        shown = sorted(stores.values(), key=lambda r: r["last_price"])[:max(limit, 10)]   # every store, one line each
+        gone = {id(r) for r in old_ones(rows)}
+        shown = sorted(stores.values(), key=lambda r: (id(r) in gone, r["last_price"]))[:max(limit, 10)]   # every store, one line each
         rams = {r["store"]: ram_gb(r["title"] or "") for r in shown}
         mixed = len({x for x in rams.values() if x}) > 1
     else:
@@ -392,6 +437,8 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 6, ver
     for n, r in enumerate(shown, 1):
         label = STORE_LABELS.get(r["store"], r["store"])
         notes = []
+        if len(by_size) > 1 and size_of(r):
+            notes.append(gb(size_of(r)))
         if one_model and mixed and rams.get(r["store"]):
             notes.append(f"رام {rams[r['store']]}")
         lp, was = r["last_list_price"], ""

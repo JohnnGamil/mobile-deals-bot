@@ -345,6 +345,8 @@ def _has(t: str, alt: str, bound: bool = False) -> bool:
         # fine: "512" is in "512GB" (Alsheikh, XPRS, Kimo... write it so). Small GB numbers are RAM, not what
         # "iphone 16" or "fold 8" asks for, so "16gb" and "8gb" don't count.
         units = _UNITS_GB if int(alt) >= 32 else _UNITS
+        if 40 <= int(alt) <= 98 and alt != "64":       # a screen: "55/65 بوصة" costs that of the 55, "حامل حتى 43" is a mount's
+            alt = r"(?<!\d/)(?<!\d / )(?<!حتي )" + alt
         return re.search(r"(?<![0-9a-z])" + alt + units + r"(?![0-9a-z])", t) is not None
     if "&" in alt and " & " not in alt:
         return all(_has(t, part, bound) for part in alt.split("&"))
@@ -356,12 +358,15 @@ def _has(t: str, alt: str, bound: bool = False) -> bool:
             end = r"(?!\d)"
         return re.search(r"(?<![a-z])" + re.escape(alt) + (r"s?" if end and not alt[-1].isdigit() else "") + end, t) is not None
     if bound and len(alt) == 4 and " " not in alt:      # "كاتل" (a kettle) isn't in "ديكاتلون" (Decathlon)
-        return re.search(r"(?<![\u0621-\u064a])(?:وال|بال|لل|ال|و|ب|ل)?" + re.escape(alt), t) is not None
-    if " " in alt:      # a brand of several words: as a phrase
-        return True
+        return re.search(r"(?<![\u0621-\u064a])(?:وال|بال|لل|ال|و|ب|ل)?" + re.escape(alt) + (r"(?!كس)" if alt == "سوني" else ""), t) is not None
+    if " " in alt:      # a brand of several words: as a phrase. "اس 11" (S11) isn't in "مقاس 11", nor "اي 11" in "اي 110"
+        if re.match(r"[\u0621-\u064a]{1,3} ?\d", alt):
+            return re.search(r"(?<![\u0621-\u064a])" + re.escape(alt) + r"(?!\d)", t) is not None
+        return not alt[-1].isdigit() or re.search(re.escape(alt) + r"(?!\d)", t) is not None      # "ايفون 20" isn't in "ايفون 2025"
     if len(alt) <= 3:   # short words are whole words: "ديل" (Dell) is not inside "موديل", "lg" not in "lgbt"
         if alt.isascii():
-            return re.search(r"(?<![0-9a-z])" + re.escape(alt) + r"(?![0-9a-z])", t) is not None
+            end = r"(?:\d{3,5})?" if alt in ("ax", "be", "ac") else ""       # Wi-Fi speeds: "ax" is in "AX3000"
+            return re.search(r"(?<![0-9a-z])" + re.escape(alt) + end + r"(?![0-9a-z])", t) is not None
         return re.search(r"(?<![\u0621-\u064a])(?:ال|و)?" + re.escape(alt) + r"(?![\u0621-\u064a])", t) is not None
     return True
 
@@ -415,7 +420,7 @@ _ADD_ON = re.compile(r"(?<![a-z])(?:case|cover|folio|protector|strap|charger|cab
                      r"(?<![\u0600-\u06ff])(?:بادز|ايربودز)(?![\u0600-\u06ff])", re.I)
 # filed with phones by a store, or named after them, and never one
 _NEVER_PHONE = re.compile(r"(?<![\u0600-\u06ff])(?:لهاتف|لهواتف|لموبايل|لأجهزة|لاجهزة)(?![\u0600-\u06ff])|بديلة|"
-                          r"قطع غيار|زجاج(?:ي)? خلفي|مجموعة حماية|مجموعه حمايه|مجموعة متعددة الوظائف|كاسبرسكي|kaspersky|(?:بطاقة|كارت) موبايل|"
+                          r"panzer ?glass|قطع غيار|زجاج(?:ي)? خلفي|مجموعة حماية|مجموعه حمايه|مجموعة متعددة الوظائف|كاسبرسكي|kaspersky|(?:بطاقة|كارت) موبايل|"
                           r"موبايل ليجند|mobile legends|(?:تليفون|هاتف|تلفون) (?:أرضي|ارضي|لاسلكي)|cordless phone|"
                           r"واي فاي موبايل|mobile wifi|^\W*(?:شنطة|شنطه|حقيبة|هارد|خلاط|تانك|فلتر|ساعة|ساعه)", re.I)
 

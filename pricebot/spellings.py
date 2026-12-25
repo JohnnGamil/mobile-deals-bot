@@ -114,7 +114,8 @@ NAMES: list[tuple[str, str]] = [
     ("كينوود|kenwood", ""), ("بلاك اند ديكر|بلاك أند ديكر|بلاك ديكر|black+decker|black & decker|black and decker", ""),
     ("سوكاني|sokany", ""), ("جي بي ال|jbl", ""), ("انكر|أنكر|anker", ""), ("تي سي ال|tcl", ""),
     ("هايسنس|hisense", ""), ("كانون|canon", ""), ("نيكون|nikon", ""), ("دي لينك|d-link|dlink|d link", ""),
-    ("تي بي لينك|tp-link|tplink|tp link", ""), ("جارمن|جارمين|garmin", ""), ("امازفيت|أمازفيت|amazfit", ""),
+    ("تي بي لينك|tp-link|tplink|tp link", ""), ("انستا 360|انستا360|insta 360|insta360", ""), ("اسكرينة|سكرينة|اسكرينات|سكرينات|اسكرينه|واقي شاشة|واقي الشاشة|screen protector", "حماية شاشة|حماية الشاشة|حماية للشاشة|سكرين|tempered glass|زجاج مقوى"),
+    ("دراع تحكم|ذراع تحكم|يد تحكم|يد التحكم|وحدة تحكم|دراع|controller", "ذراع&بلايستيشن|dualsense|دوال سينس|dualshock"), ("جارمن|جارمين|garmin", ""), ("امازفيت|أمازفيت|amazfit", ""),
     ("برو ماكس|بروماكس|pro max|promax", ""), ("برو بلس|pro plus|pro+", ""), ("برو|pro", ""), ("ماكس|max", ""),
     ("الترا|ألترا|أولترا|اولترا|التره|ultra", ""), ("بلس|plus", ""), ("لايت|lite", ""), ("ميني|mini", ""),
     ("فولد|fold", ""), ("فليب|flip", ""), ("نوت|note", ""), ("ايدج|إيدج|edge", ""), ("نوفا|nova", ""),
@@ -132,12 +133,12 @@ NOT_IT: dict[str, str] = {
     "عصارة": r"مساحه|ممسحه|mop",
     "ثلاجة": r"dispenser|موزع مياه|مبرد مياه|رحلات|سياره",
     "تكييف": r"دايو|لانوس|متوافق|للشعر|لشعر|سبا |غطاء|ريموت|خدمه|صيانه|فلتر|cooler|سياره",
-    "ميكروويف": r"قفل|lock|حصيره|غطاء|طبق|اطباق|علبه|حافظ|container|dish",
-    "خلاط": r"مياه|حوض|حمام|دش|صنبور|حنفي|بطاري|مكياج|ميكب|بيوتي|سيليكون|سليكون|سيلكون|نسكافيه|رغوه|للقهوه|لبن|خفق|faucet|"
+    "ميكروويف": r"حاويه|حاويات|عبوه|عبوات|وجبات|كيس |البطاطس|bags|قفل|lock|حصيره|غطاء|طبق|اطباق|علبه|حافظ|container|dish",
+    "خلاط": r"blade|شفره(?! )|شفرات خلاط|سكينه|سكين |قلب خلاط|عمود |وعاء خلاط|عجين يدوي|دوار من|مياه|حوض|حمام|دش|صنبور|حنفي|بطاري|مكياج|ميكب|بيوتي|سيليكون|سليكون|سيلكون|نسكافيه|رغوه|للقهوه|لبن|خفق|faucet|"
             r"beauty|makeup|shower|basin|sink|tap(?![a-z])|froth|milk",
     "لابتوب": r"cooler|cooling|claro macbook|henko|sleeve|macbook.{0,40}(?:case|cover)(?![a-z])|ماوس|mouse|قرص صلب|مروحه|سماعات|microphone|cooling|connector|مكتب|محطه عمل|طاوله|وسيط تخزين|بوسيط|(?:(?<![a-z])[a-z]?\d{4}[a-z]? ){3}|hard ?shell|شيل|^رام|ستيكر|شاشه حمايه|sticker|^هارد|^ram(?![a-z])|باور بانك|power ?bank",
     "ماك بوك": r"ستيكر|sticker|hub|shell|clear\)|claro|هب ",
-    "كاميرا": r"camera baby|junction box|برايمر|عدسات|حقائب|حقيبه|شنطه|power supply|ادابتور|tempered|protector|مايك|ميكروفون|microphone|جاك|bnc|عدسه الكاميرا|حامي|ترايبود|tripod|lens protector",
+    "كاميرا": r"^شنط|شنط |سينسس|^عدسه|حامل كاميرا|ملحقات|سيلفي|camera baby|junction box|برايمر|عدسات|حقائب|حقيبه|شنطه|power supply|ادابتور|tempered|protector|مايك|ميكروفون|microphone|جاك|bnc|عدسه الكاميرا|حامي|ترايبود|tripod|lens protector",
     "كاميرا مراقبة": r"مايك|ميكروفون|جاك|bnc|كابل|cable|power supply|ادابتور|microphone|hard",
     "برفان": r"زجاجه رش|زجاجات|زجاجه بخاخ|فارغ|اعاده التعبئه|لاعاده|refill|atomi|car perfume|سياره|معطر|air freshener|empty",
     "شاشة كمبيوتر": r"riser|selfie|blood|pressure|oximeter|heart|baby|pin(?![a-z])|laptop monitor|car |rear|ضغط الدم|نبض|baby|mount|stand|arm(?![a-z])|"
@@ -157,13 +158,13 @@ NOT_IT: dict[str, str] = {
     "حفاضات": r"كريم|cream|rash|مناديل|wipes|شنطه|حقيبه|سله",
     "مرتبة": r"رافع|للقطط|للكلاب|سباحه|عائمه|حامي|ملاءه|واقي|غطاء|رافعه|منظمه|protector|شاطئ|حمام السباحه|لمراتب",
     "غسالة أطباق": r"cleaver|knife|finish|اقراص|tablet|ملح|salt|rinse|سكين",
-    "غسالة": r"اكواب|الاكواب|كوبايات|usb|حنفيه|خرطوم|سيارات|سياره|car wash|pressure washer|cleaver|safe|صغيره محموله|قاعده",
+    "غسالة": r"لغسال|مسحوق|اقراص|سائل|مسدس|مكياج|فرش |اكواب|الاكواب|كوبايات|usb|حنفيه|خرطوم|سيارات|سياره|car wash|pressure washer|cleaver|safe|صغيره محموله|قاعده",
     "مكنسة": r"مجرفه|ممسحه|مساحه|جاروف|جاروفه|ميكروفايبر|ناعمه|يدويه للارض|فرشاه|hose|سيليكون|قش|broom|dustpan|كيس|اكياس",
     "مروحة": r"مكثف|كباستور|capacitor|paint|brush|rack fan|مقعد|مشبك|يواس بي|سياره|مكتب متنقل|مروحه يد|يدويه|قابله للطي|محمول|للهواتف|شواء|للنار|موبايل|usb|لاب توب|لابتوب|cpu|case fan|argb|rgb|portable|handheld|صغيره|ميني|mini",
     "ايباد": r"ل ايباد|لجهاز|origami|pipetto|قلم|pencil|keyboard|كيبورد|audio|interface|mouse|ماوس|هب |hub|موزع|case|جراب|استاند|stylus",
     "ابل واتش": r"band|strap|link|bracelet|سوار|حزام|استيك|جراب|واقي|case|charger|شاحن|protector",
     "ساعة ذكية": r"strap|band for|سوار|حزام|استيك|شاحن|قاعده|حلقه|جراب",
-    "راوتر": r"قلم|سنون|rotring|صندوق|تخزين|حامل|ups|tl-wn|power",
+    "راوتر": r"للخشب|بنطه|كعب|قلم|سنون|rotring|صندوق|تخزين|حامل|ups|tl-wn|power",
     "مكنة حلاقة": r"nail|اظافر|ظفر|شاحن|كابل|زيت",
     "كنبة": r"اغطيه|غطاء|غطا|cover|blanket|بطانيه|صينيه|مقعد دعم|غطاء|كفر|مفرش|cover|لازاله|وبر|طقم 2",
     "بوتاجاز": r"رحلات|غطاء|منظف|حاميه|ورق|pressure cooker|rice cooker|فرشاه",
@@ -171,12 +172,12 @@ NOT_IT: dict[str, str] = {
     "دفاية": r"رقبه|للتزلج|bean|قدم|زجاجه|water heater|مياه|food|ساعه|بطانيه",
     "تابلت": r"موزع|drawing|رسم|كتابه|writing|هب |hub|origami|pipetto|servings|\d+ ?(?:tablets?|tabs?)(?![a-z0-9])|\d ?mg(?![a-z])|mcg|capsule|قرص|اقراص|كبسول|كتابه|للرسم|ورسم|رسم lcd|lcd writing|vitamin|"
               r"supplement|muscle|omega|dishwasher",
-    "طابعة": r"شريحه|شريط|شريط ملصقات|شرائط|ملصقات الطابعات|label tape|ورق|حبر|خرطوش|toner|paper|اظافر|ختامه|ختم|filament|فيلمنت|خيوط|حبر|cartridge|toner|تونر|ink bottle|ورق|paper|pen ",
+    "طابعة": r"راس الطباعه|تنظيف|شريحه|شريط|شريط ملصقات|شرائط|ملصقات الطابعات|label tape|ورق|حبر|خرطوش|toner|paper|اظافر|ختامه|ختم|filament|فيلمنت|خيوط|حبر|cartridge|toner|تونر|ink bottle|ورق|paper|pen ",
     "شفاط": r"لحام|قصدير|انف|nasal|لبن|حليب|ثدي|breast|solder|شفاطات|مشروبات|استخدام مره|شرب|قشات|شاليمو|شالمو|straw|ثدي|حليب|pump|مساحه|سياره|صدر|زجاج|كوب|كوباي|hoodie|neighborhood|قهوه|اسفنج|livelihood|childhood",
     "غلاية": r"bell|كنكه|فرشاه",
     "سشوار": r"دفيوزر|موزع|ناشر|ملحقات|diffuser|حامل|منشفه|فوطه|قبعه|غطاء",
     "كوتشي": r"كوتشينه|socks|شراب|كروت|رباط|منظف|cleaner|laces",
-    "كرسي": r"مخدع|غطاء|سجاده|cover|mat(?![a-z])|عجلات كرسي|خاتم|مرحاض|حمام|سلم|غطاء|اغطيه|دعامه|مسند|وساده|سياره|cushion|cover|ايه الكرسي|اية|لعبه",
+    "كرسي": r"مخده|الفوم الذاكره|من الفوم|مخدع|غطاء|سجاده|cover|mat(?![a-z])|عجلات كرسي|خاتم|مرحاض|حمام|سلم|غطاء|اغطيه|دعامه|مسند|وساده|سياره|cushion|cover|ايه الكرسي|اية|لعبه",
     "شاي": r"ملعقه|ملاعق|غلايه|كوب|ابريق|براد|مصفاه|spoon|cup|kettle|tree|صينيه|مج ",
     "قهوة": r"تقشير|scrub|ماكينه|مطحنه|كوب|machine|maker|grinder|tamper|فلتر|filter|stirrer|disposable|ماكينه|مكنه|كوب|ابريق|مطحنه|كنكه|غلايه|سخان|maker|machine|grinder|mug|cup|carafe|كاتل|ترابيزه|طاوله|table|فلتر|filter|مج |خلاط|مضرب|معطر|اله ",
     "شوكولاتة": r"بسكويت|قالب|mold|mould|بخور|حليب|لبن|مرطب|lip|شامبو|كريم|cream|قالب سيليكون|صبغه|لون",
@@ -285,6 +286,15 @@ def is_console(kind) -> bool:
     return getattr(kind, "group", -1) in _CONSOLE_GROUPS
 
 
+# no such thing costs less: what does is a part, a toy or a mistake
+_LEAST = {_WHERE[norm(k)]: v for k, v in {"ميكروويف": 1500, "غسالة": 900, "خلاط": 250, "ثلاجة": 3000, "غسالة اطباق": 6000, "تكييف": 6000,
+                                          "بوتاجاز": 1200, "لابتوب": 2500}.items() if norm(k) in _WHERE}
+
+
+def least(kind) -> int:
+    return _LEAST.get(getattr(kind, "group", -1), 0)
+
+
 def something_else(title: str, kind, query: str = "") -> bool:
     """A normalised title that has the kind's name but is another thing: a bathroom tap for "خلاط" (a blender)."""
     i = getattr(kind, "group", -1)
@@ -324,6 +334,7 @@ def _size(n: str, unit: str) -> Alts:
     a.unit = unit
     if unit == "inch":            # many titles leave the unit out ("شاشة LG 55 سمارت"); any other unit is another size
         others = "|".join(norm(rx) for u, rx in UNITS.items() if u != "inch") + r"|hz|هرتز|سم|cm|mm|مم|%|k\b"
+        num = r"(?<!\d/)(?<!\d-)(?<!\d / )(?<!حتي )" + num      # "55/65 بوصة": the price is that of the 55
         a.rx = re.compile(num + r"(?![\d.]\d|\d)(?!\s*-?\s*(?:" + others + r")" + _EDGE + r")(?![a-z])|" +
                           num + r"\s*-?\s*(?:" + units + r")")
     elif unit == "gb":            # RAM too: "16/512", "8+256"
@@ -359,7 +370,7 @@ def sizes(text: str, first: int = 0) -> tuple[list[Alts], str]:
     def decimal(m: re.Match) -> str:                     # "تكييف 1.5": one number, not a 1 and a 5
         n = number(m.group(0))
         a = Alts({n})
-        a.rx = re.compile(r"(?<![\d.])" + re.escape(n) + (r"0?" if "." in n else r"(?:[.,]0+)?") + r"(?!\d|[.,]\d)")
+        a.rx = re.compile(r"(?<![\d.])(?<!\d/)(?<!\d / )(?<!حتي )" + re.escape(n) + (r"0?" if "." in n else r"(?:[.,]0+)?") + r"(?!\d|[.,]\d)")
         out.append(a)
         return f" \x01{len(out) - 1}\x01 "
     text = re.sub(r"(?<![\d.a-z])\d{1,3}[.,]\d{1,2}(?![\d.a-z])", decimal, text)

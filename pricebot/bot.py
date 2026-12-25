@@ -1516,15 +1516,20 @@ class PriceBot:
         """(what the answer is about, the line that says it isn't what was asked). "S26 512" was answered with the
         S26 FE's price under the S26's name."""
         from .webexport import display_name
+        from .exact import missing
         miss = self.db.missing_phone(query, rows)
         if not miss:
-            return query, ""
+            return (query, "") if not missing(query, rows) else (
+                short_title(rows[0]["title"], 60),
+                f"⚠️ مش لاقي <b>{html.escape(query)}</b> في أي متجر دلوقتي. أقرب حاجة ليه:\n\n")
         gb = lambda n: f"{n // 1024}TB" if n >= 1024 else f"{n}GB"
         rows = [r for r in rows if (r["model_key"] or "").count("|") >= 2 and r["model_key"].split("|")[2] != "0"] or rows
         name = display_name(rows[0]["model_key"] or "", [rows[0]["title"]]) or short_title(rows[0]["title"], 60)
         kind, size = miss
         if kind == "model":
             return name, f"⚠️ مش لاقي <b>{html.escape(query)}</b> في أي متجر دلوقتي. أقرب حاجة ليه:\n\n"
+        if kind == "net":
+            return name, (f"⚠️ مش لاقي نسخة <b>{size}G</b> منه في أي متجر دلوقتي. الموجود:\n\n")
         have = sorted({int(r["model_key"].split("|")[2]) for r in rows})
         name = re.sub(r"\s*\d+\s*[GT]B$", "", name) if len(have) > 1 else name
         return name, (f"⚠️ مساحة <b>{gb(size)}</b> مش موجودة في أي متجر دلوقتي. الموجود: "
