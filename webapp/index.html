@@ -932,19 +932,81 @@ function kindAsked(q) {
   const rest = (found[at].latin ? after : before).replace(/\u0001\d+\u0001/g, " ").split(/\s+/);
   return rest.some(w => w.length > 2 && !/\d/.test(w) && !FREE.test(w)) ? undefined : found[at].i;
 }
-let searchSeq = 0, searchTimer = 0, searchCat = -1, lastHits = null;
-function searchProducts(q) {
+// "اسكرينة a57": a screen protector (no cover, no lens glass) that names that very phone (no A57 for an A5, no S26 Ultra for
+// an S26). The bot does the same (addons.py).
+const FITS = [["screen", /اسكرين|سكرين|(?:واقي|حمايه|لاصقه|حامي)(?: حمايه)? (?:ال|لل)?شاش|شاش\S* حمايه|زجاج (?:حمايه|واقي)|screen ?(?:protector|guard)|tempered glass/],
+  ["lens", /(?:عدس\S*|حمايه|واقي|زجاج) (?:ال|لل)?(?:كاميرا|عدس)|عدس\S* (?:ال)?كاميرا|camera (?:lens|protector)|lens protector/],
+  ["cover", /جراب|كفر(?!و)|حافظ|(?:^| )غطاء|(?:^| )(?:case|cover)(?:s|$| )|back cover|(?:^| )كيس /], ["charger", /شاحن|شواحن|charger/],
+  ["cable", /كابل|كيبل|وصله|(?:^| )سلك|cable/], ["headphones", /سماع|هاند ?فري|earphone|headphone|headset/], ["battery", /بطاري|battery/]];
+const FIT_ANY = ["charger", "cable", "headphones"];
+// the ways shops write each thing: a search for one finds them all
+const FIT_WAYS = {screen: ["اسكرينة", "واقي شاشه", "شاشه حمايه", "screen protector"], lens: ["عدسه كاميرا", "عدسات كاميرا", "واقي كاميرا", "حمايه كاميرا", "camera lens"],
+  cover: ["جراب", "غطاء", "حافظه", "كفر", "case"], charger: ["شاحن"], cable: ["كابل"], headphones: ["سماعه"], battery: ["بطاريه"]};
+const FIT_NAMES = {screen: "اسكرينة", lens: "حماية كاميرا", cover: "جراب", charger: "شاحن", cable: "كابل", headphones: "سماعة", battery: "بطارية"};
+const TO_LATIN = [["ايفون", "iphone"], ["برو", "pro"], ["ماكس", "max"], ["بلس", "plus"], ["بلاس", "plus"], ["الترا", "ultra"], ["الترى", "ultra"], ["لايت", "lite"],
+  ["اير", "air"], ["ميني", "mini"], ["اف اي", "fe"], ["نوت", "note"], ["جلاكسي", "galaxy"], ["جالاكسي", "galaxy"], ["جالكسي", "galaxy"], ["سامسونج", "samsung"], ["شاومي", "xiaomi"],
+  ["ريدمي", "redmi"], ["هونر", "honor"], ["اوبو", "oppo"], ["ريلمي", "realme"], ["هواوي", "huawei"], ["انفنيكس", "infinix"], ["تكنو", "tecno"], ["فيفو", "vivo"], ["ايباد", "ipad"],
+  ["رينو", "reno"], ["بوكو", "poco"]]
+  .map(([a, l]) => [new RegExp(`(^|[^\\u0621-\\u064a])(?:ل|لل|و|ال)?${a}(?=$|[^\\u0621-\\u064a])`, "g"), `$1 ${l} `]);
+const PHONE_MAKERS = ["samsung", "xiaomi", "honor", "oppo", "realme", "huawei", "infinix", "tecno", "vivo", "iphone", "ipad"];
+const latin = t => TO_LATIN.reduce((x, [rx, to]) => x.replace(rx, to), norm(t).replace(/\+/g, " plus ")).replace(/galaxy/g, "samsung").replace(/redmi|poco/g, "xiaomi $&").replace(/\s+/g, " ");
+const kindsIn = t => FITS.map(([k, rx]) => [k, t.search(rx)]).filter(x => x[1] >= 0).sort((a, b) => a[1] - b[1]).map(x => x[0]);
+function devicesIn(text) {
+  const out = [], rx = /(?<![a-z0-9.])([a-z]{0,2}\d{1,3}[a-z]?)(?![a-z0-9]|\.\d)((?:[ -]*(?:pro|max|plus|ultra|fe|lite|air|mini|edge)(?![a-z]))*)(?! ?(?:وات|واط|مل|مم|ملم|متر|قطع|امبير|بوصه|جيجا|w|mm|mah|gb|inch|in |في ))/g;
+  for (const m of text.matchAll(rx)) if (!/^(?:[2-6]g|[2-9]d|9h|\d+[wm])$/.test(m[1])) out.push(m[1] + " " + (m[2].match(/[a-z]+/g) || []).sort().join(" "));
+  return out;
+}
+function fitAsked(q) {
+  const t = plain(tidy(q)).trim(), k = kindsIn(t)[0];
+  if (!k) return null;
+  const text = latin(t), device = devicesIn(text)[0], maker = PHONE_MAKERS.find(m => text.includes(m));
+  if (!device || (/^\d/.test(device) && !maker)) return null;
+  if (FIT_ANY.includes(k) && /^(?:5|1[0258]|2[025]|3[035]|4[45]|50|6[05678]|80|90|100|1[24]0) $/.test(device) && maker !== "iphone") return null;   // "شاحن سامسونج 25": watts
+  return {kind: k, device, bare: /^\d/.test(device), maker: maker || (/^[asmfz]\d/.test(device) ? "samsung" : "")};
+}
+// 2: that thing for that phone, 1: comes with it, 0: neither
+function fitOf(want, title) {
+  const kinds = kindsIn(norm(title)), text = latin(title), makers = PHONE_MAKERS.filter(m => text.includes(m));
+  if (want.kind === "screen" && kinds[0] === "lens" && !/شاش|سكرين|screen/.test(norm(title))) return 0;       // the camera's glass
+  if (!kinds.includes(want.kind) || !devicesIn(text).includes(want.device)) return 0;
+  if (want.maker && (makers.length ? !makers.includes(want.maker) : want.bare)) return 0;
+  return kinds[0] === want.kind ? 2 : 1;
+}
+const FIT_MAKER_AR = {samsung: "سامسونج", xiaomi: "شاومي", honor: "هونر", oppo: "اوبو", realme: "ريلمي", huawei: "هواوي", infinix: "انفنيكس", tecno: "تكنو", vivo: "فيفو", iphone: "ايفون", ipad: "ايباد"};
+let searchSeq = 0, searchTimer = 0, fitNote = "", fitOn = false, searchCat = -1, lastHits = null;
+const idsOf = async q => { const sets = await Promise.all(termsOf(q).map(idsFor)); return sets.reduce((a, b) => new Set([...a].filter(id => b.has(id)))); };
+async function onlyFitting(want) {
+  const name = (want.bare ? FIT_MAKER_AR[want.maker] + " " : "") + want.device.trim();
+  const [its, ...ways] = await Promise.all([name, ...FIT_WAYS[want.kind]].map(idsOf));
+  const hits = [...its].filter(id => ways.some(w => w.has(id))).sort((a, b) => a - b);
+  const S = D.search, ns = [...new Set(hits.map(id => Math.floor(id / S.chunk)))].slice(0, 40), rec = {};
+  (await Promise.all(ns.map(n => getJSON(`s/c/${n}.json`)))).forEach((c, i) => (c || []).forEach((r, j) => rec[ns[i] * S.chunk + j] = r));
+  const at = hits.map(id => [id, rec[id] ? fitOf(want, rec[id][0]) : 0]), exact = at.filter(x => x[1] === 2);
+  fitNote = exact.length || !at.some(x => x[1]) ? "" : `⚠️ مفيش ${FIT_NAMES[want.kind]} لوحدها للموبايل ده دلوقتي. ده طقم فيه ${FIT_NAMES[want.kind]} مع حاجات تانية`;
+  return (exact.length ? exact : at.filter(x => x[1])).map(x => x[0]);
+}
+function searchProducts(q, note = "") {
   clearTimeout(searchTimer);
   const ws = D.search ? termsOf(q) : [];
   if (!D.search || !ws.length) { $("#more").innerHTML = ""; lastHits = null; return; }
   searchTimer = setTimeout(async () => {
     const seq = ++searchSeq;
+    const fit = note ? null : fitAsked(q);
     const sets = await Promise.all(ws.map(idsFor));
     if (seq !== searchSeq) return;
     sets.sort((a, b) => a.size - b.size);
     let hits = [...sets[0]].filter(id => sets.every(s => s.has(id))).sort((a, b) => a - b);
     // "كيبورد" is keyboards, not a cleaning kit for one (when there are keyboards)
-    const k = kindAsked(q);
+    fitNote = note; fitOn = !!fit;
+    if (fit) {
+      hits = await onlyFitting(fit);
+      if (seq !== searchSeq) return;
+      if (!hits.length && FIT_ANY.includes(fit.kind) && fit.maker) {      // shops don't write the phone on a charger
+        return searchProducts(`${FIT_NAMES[fit.kind]} ${FIT_MAKER_AR[fit.maker]}`, "ℹ️ المتاجر مابتكتبش الموبايل عليها. دي اللي من نفس الشركة، اتأكد من شكل الفيشة");
+      }
+      if (!hits.length) fitNote = `مفيش ${FIT_NAMES[fit.kind]} للموبايل ده في المتاجر دلوقتي.`;
+    }
+    const k = fit ? undefined : kindAsked(q);
     if (k !== undefined && (D.search.kinds || []).includes(k)) {
       const own = new Set(); let id = 0;
       (await getJSON(`s/t/${k}.json`)).forEach((d, i) => { id = i ? id + d : d; own.add(id); });
@@ -959,7 +1021,7 @@ function searchProducts(q) {
 async function showHits(seq) {
   const S = D.search, hits = lastHits || [];
   if (!hits.length) {
-    $("#more").innerHTML = $("#list").innerHTML ? "" : `<p class="empty">مفيش حاجة بالاسم ده في المتاجر دلوقتي. جرّب كلمة تانية أو اسم أقصر.</p>`;
+    $("#more").innerHTML = fitNote ? `<p class="empty">${esc(fitNote)}</p>` : $("#list").innerHTML ? "" : `<p class="empty">مفيش حاجة بالاسم ده في المتاجر دلوقتي. جرّب كلمة تانية أو اسم أقصر.</p>`;
     return;
   }
   // ids run by category (cheapest first inside each), so a hit's category is known without downloading it
@@ -968,15 +1030,15 @@ async function showHits(seq) {
   hits.forEach(id => { const c = catOf(id); perCat[c] = (perCat[c] || 0) + 1; });
   const order = Object.entries(perCat).sort((a, b) => b[1] - a[1]).map(([c]) => +c);
   const phonesShown = $("#list").querySelector(".model") !== null;   // phones already listed above
-  const want = kind !== "phones" ? S.cats.indexOf(KIND_SECTION[kind]) : -1;
+  const want = kind !== "phones" && !fitOn ? S.cats.indexOf(KIND_SECTION[kind]) : -1;
   if (want >= 0 && !perCat[want]) {
     $("#more").innerHTML = `<p class="empty">مفيش حاجة بالاسم ده هنا. جرّب اسم أقصر، أو اختار نوع تاني من فوق.</p>`; return;
   }
   const cat = want >= 0 ? want : order.includes(searchCat) ? searchCat
     : ((phonesShown ? order.find(c => S.cats[c] !== "mobiles") : undefined) ?? order[0]);
   const catName = c => S.cats[c] === "mobiles" ? "موبايلات" : (S.cats[c] || "حاجات تانية");
-  const inCat = hits.filter(id => catOf(id) === cat).slice(0, 4000);
-  const chunkIds = [...new Set(inCat.map(id => Math.floor(id / S.chunk)))].slice(0, 12);
+  const inCat = fitOn ? hits : hits.filter(id => catOf(id) === cat).slice(0, 4000);      // for one phone: every section's, the cheapest first
+  const chunkIds = [...new Set(inCat.map(id => Math.floor(id / S.chunk)))].slice(0, fitOn ? 40 : 12);
   const chunks = await Promise.all(chunkIds.map(n => getJSON(`s/c/${n}.json`)));
   if (seq !== searchSeq) return;
   const rec = {};
@@ -987,6 +1049,7 @@ async function showHits(seq) {
   const named = inCat.filter(id => rec[id] && !words(rec[id][0]).some(isAcc)).map(id => rec[id][1]).sort((a, b) => a - b);
   const median = named.length >= 8 ? named[named.length >> 1] : 0;      // much cheaper than the rest: a part
   const score = id => {
+    if (fitOn) return 0;
     const tw = words(rec[id][0]);
     const all = [...tw, ...sizeWords(rec[id][0]), ...(rec[id][7] !== undefined && S.names ? words(S.names[rec[id][7]]) : [])];
     const hit = qv.map(x => { const at = inTitle(x, all); return at === 99 ? -1 : at; });
@@ -996,9 +1059,9 @@ async function showHits(seq) {
     return acc + missing * 4 + first;
   };
   const shown = inCat.filter(id => rec[id]).sort((a, b) => score(a) - score(b) || rec[a][1] - rec[b][1]).slice(0, 40);
-  $("#more").innerHTML = `<div class="group-title">🛍️ ${fmt(found.length)} منتج في المتاجر</div>
-    <div class="cats" ${want >= 0 ? "hidden" : ""}>${order.slice(0, 12).map(c => `<button data-c="${c}" aria-pressed="${c === cat}">${esc(catName(c))} ${perCat[c]}</button>`).join("")}</div>` +
-    shown.filter(id => rec[id]).map(id => itemCard(rec[id])).join("") + (perCat[cat] > shown.length ? `<p class="sub">بيظهر أرخص 40. اكتب اسم أدق عشان توصل للي عايزه.</p>` : "");
+  $("#more").innerHTML = `<div class="group-title">🛍️ ${fmt(found.length)} منتج في المتاجر</div>${fitNote ? `<p class="sub">${esc(fitNote)}</p>` : ""}
+    <div class="cats" ${want >= 0 || fitOn ? "hidden" : ""}>${order.slice(0, 12).map(c => `<button data-c="${c}" aria-pressed="${c === cat}">${esc(catName(c))} ${perCat[c]}</button>`).join("")}</div>` +
+    shown.filter(id => rec[id]).map(id => itemCard(rec[id])).join("") + ((fitOn ? hits.length : perCat[cat]) > shown.length ? `<p class="sub">بيظهر أرخص 40. اكتب اسم أدق عشان توصل للي عايزه.</p>` : "");
 }
 
 // ---- deals
