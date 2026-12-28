@@ -214,9 +214,21 @@ class Scanner:
                 elif other:
                     sent_to[(chat, "other")] += 1
                 sent += 1
-        if self.cfg.channel_id and not d.fake_discount and d.is_deal(self.threshold(self.cfg.channel_min_drop, p)):
-            await self._alert(self.cfg.channel_id, p, d)
+        await self.to_channel(p, d, allow_new, shouts)
         return sent
+
+    CHANNEL_PER_DAY = 15      # a channel that never stops is muted
+
+    async def to_channel(self, p: Product, d: DealInfo, allow_new: bool, shouts: str | None = None) -> bool:
+        """The public channel: only what everybody understands (phones and the big things people wait to buy), by the
+        same checks as a user's own alerts, and a few a day."""
+        chat = self.cfg.channel_id
+        if not chat or not (p.category == "mobiles" or p.category in BIG_THINGS) or d.tax == "unpaid":
+            return False
+        reason = shouts or self.reason_for(p, d, self.cfg.channel_min_drop, allow_new)
+        if not reason or self.db.told_of_model(chat, p.key, p.best_price) or self.db.sent_count(chat) >= self.CHANNEL_PER_DAY:
+            return False
+        return await self._alert(chat, p, d, reason)
 
     # ---------- crawling ----------
     async def _crawl_and_save(self, store: Store, always, rotation, budget, seen: set[str]) -> list[Product]:

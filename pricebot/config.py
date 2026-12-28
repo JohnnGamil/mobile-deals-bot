@@ -118,7 +118,7 @@ class Config:
     # the Mini App (webapp/): its public https address once published, and where data.json is written
     webapp_url: str = field(default_factory=lambda: os.getenv("WEBAPP_URL", ""))
     webapp_dir: str = field(default_factory=lambda: os.getenv("WEBAPP_DIR", "webapp"))
-    channel_min_drop: float = field(default_factory=lambda: float(os.getenv("CHANNEL_MIN_DROP", "25")))
+    channel_min_drop: float = field(default_factory=lambda: float(os.getenv("CHANNEL_MIN_DROP", "20")))
     amazon_tag: str = field(default_factory=lambda: os.getenv("AMAZON_TAG", ""))
     plan: dict = field(default_factory=lambda: CRAWL_PLAN)
     # seconds each store may spend per run (stores run side by side)

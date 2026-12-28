@@ -4188,6 +4188,44 @@ def test_a_product_says_what_it_is_for():
     assert "جراب موبايل" in what_is("Nillkin for Samsung Galaxy A34 5G Frosted Shield Phone Case Protective Case") and "إكسسوار" not in what_is("Nillkin for Samsung Galaxy A34 5G Frosted Shield Phone Case Protective Case")
 
 
+def test_the_public_channel_gets_only_clear_deals():
+    from pricebot.bot import PriceBot
+    db, cfg, sent = DB(":memory:"), Config(), []
+    cfg.crawl, cfg.channel_id, cfg.webapp_url = [("amazon", "x", 1)], "@deals", "https://x.github.io/a/"
+    cfg.favorite_brands = []
+
+    async def notify(chat, p, d, reason):
+        sent.append((chat, p.key, reason))
+
+    store = FakeStore()
+    sc = Scanner(cfg, db, {"amazon": store}, notify)
+
+    async def run():
+        now = int(time.time())
+        for i in range(3):
+            db.record(store._p(), now - (3 - i) * DAY)
+        await sc.crawl_all()
+        assert sent == []
+        store.price *= 0.7
+        await sc.crawl_all()
+        assert [c for c, *_ in sent] == ["@deals"] and sent[0][2]         # with its reason
+        await sc.crawl_all()
+        assert len(sent) == 1
+        p = store._p()
+        p.category = "أخرى"                                                # a VR mask is for nobody in particular
+        assert not await sc.to_channel(p, type("D", (), {"tax": None})(), True)
+        db.con.execute("DELETE FROM alerts")
+        p = store._p()
+        for i in range(sc.CHANNEL_PER_DAY):
+            db.mark_alert("@deals", f"k{i}", 1)
+        assert not await sc.to_channel(p, type("D", (), {"tax": None})(), True, shouts="🔥")
+    asyncio.run(run())
+    b = PriceBot.__new__(PriceBot)
+    b.db, b.cfg, b.stores = db, cfg, {"amazon": type("S", (), {"affiliate_url": lambda self, p: "https://www.amazon.eg/dp/X?tag=t-21"})()}
+    buttons = [x for row in b.channel_keyboard(store._p()).inline_keyboard for x in row]
+    assert all(x.url and not x.callback_data for x in buttons) and any(x.url.endswith("?start=search") for x in buttons)
+
+
 def test_what_a_title_begins_with_is_what_it_is():
     ask, _ = _shop(("زجاجة مياه دائرية بتصميم شكل كرة قدم", 90), ("كرة قدم مقاس 5 جلد", 300), ("كرة قدم للتدريب", 250), ("كرة قدم بلاستيك", 120),
                    ("فرشاة سيليكون لتنظيف زجاجة المياه", 34), ("زجاجة مياه 650 مل", 42), ("زجاجة مياه حرارية", 200), ("زجاجة مياه رياضية", 99))

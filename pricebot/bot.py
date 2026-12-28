@@ -97,6 +97,20 @@ class PriceBot:
              Btn("📈 تاريخ السعر", callback_data=f"hist:{p.key}")],
         ])
 
+    def channel_keyboard(self, p: Product, hot: bool = False) -> Kb:
+        """Under a post in the public channel, where nobody can write: every button leads somewhere they can search."""
+        bot = f"https://t.me/{os.getenv('BOT_USERNAME') or 'MobileDealsEG_bot'}?start="
+        rows = [[Btn(f"{'🔥 افتح العرض' if hot else '🛒 افتح'} على {STORE_LABELS.get(p.store, p.store)}",
+                     url=self.stores[p.store].affiliate_url(p))]]
+        row = self.db.product(p.key)
+        if p.category == "mobiles" and row is not None and row["model_key"]:
+            rows.append([Btn("🔔 نبهني لو نزل تاني", url=f"{bot}m_{self.db.model_id(row['model_key'])}")])
+        more = [Btn("🔎 دوّر على منتج", url=bot + "search")]
+        if self.cfg.webapp_url:
+            from . import webpublish
+            more.append(Btn("📱 الأسعار والتقسيط", url=webpublish.link(self.cfg.webapp_url, src=self.cfg.webapp_dir)))
+        return Kb([*rows, more])
+
     @staticmethod
     def is_night(now=None) -> bool:
         from datetime import datetime
@@ -126,7 +140,10 @@ class PriceBot:
         verdict = self.db.price_verdict(self.db.model_keys(row), p.price) if row else None
         hot = reason.startswith(Scanner.HOT)
         text = hot_text(p, d, reason) if hot else deal_text(p, d, reason, verdict)
-        await self.deliver(chat_id, text, self.deal_keyboard(p, hot), photo=p.image if len(text) <= 1000 else None,
+        to = getattr(getattr(self, "cfg", None), "channel_id", "")
+        channel = bool(to) and str(chat_id) == str(to)
+        await self.deliver(chat_id, text, self.channel_keyboard(p, hot) if channel else self.deal_keyboard(p, hot),
+                           photo=p.image if len(text) <= 1000 else None, silent=channel and self.is_night(),
                            prio=(1000 if hot else 0) + (self.scanner.worth(p, d) if getattr(self, "scanner", None)
                                                         else Scanner.saving_pct(p, d)))        # a hot one goes out first
 
@@ -248,6 +265,10 @@ class PriceBot:
         if arg.startswith("m_"):                 # "🔔 نبهني لو نزل" from the Mini App ("m_<id>_10": only at a 10% drop)
             mid, _, pct = arg[2:].partition("_")
             await self.watch_model(u.effective_chat.id, mid, int(pct) if pct in ("5", "10", "15") else None)
+            return
+        if arg == "search":                      # "🔎 دوّر على منتج" under a post in the channel
+            await u.message.reply_text("🔎 اكتب اسم أي منتج وهقولك أرخص سعر فين.\nمثلًا: <code>Samsung A57</code> أو <code>غسالة توشيبا</code>",
+                                       parse_mode=ParseMode.HTML)
             return
         await u.message.reply_text(HELP, parse_mode=ParseMode.HTML,
                                    reply_markup=Kb([[Btn("📋 كل الأوامر", callback_data="help:all")]]))

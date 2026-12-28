@@ -1742,6 +1742,10 @@ class DB:
             "SELECT COUNT(*) FROM alerts a JOIN products p ON p.key=a.key WHERE a.chat_id=? AND a.ts>=? "
             "AND p.category<>'mobiles'", (chat_id, int(time.time()) - seconds)).fetchone()[0]
 
+    def sent_count(self, chat_id, seconds: int = 86400) -> int:
+        """How many alerts of any kind this chat got lately."""
+        return self.con.execute("SELECT COUNT(*) FROM alerts WHERE chat_id=? AND ts>=?", (chat_id, int(time.time()) - seconds)).fetchone()[0]
+
     def family_low(self, model_key: str, store: str, max_age: int = 2 * 86400) -> float | None:
         """The cheapest price of the same phone in any storage size at the other stores."""
         name = "|".join(model_key.split("|")[:2]) + "|"
