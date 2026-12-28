@@ -2842,6 +2842,19 @@ def test_a_coupon_for_the_whole_store_says_so_and_the_rest_come_10_at_a_time():
     assert "الموبايلات من 21 لـ 23 من 23" in nxt and "21. " in nxt and "23. " in nxt and "\n20. " not in nxt
 
 
+def test_noon_offers_read_from_phones7_open_noon_with_the_owners_code():
+    from pricebot.links import NOON_AFF_ID, direct_url, shop
+    p7 = "https://phones7.com/en/eg/stores/noon-en/?phnid=12330&vrs=1"
+    assert direct_url("noon", p7, "Samsung Galaxy A57 8 GB RAM 256 GB Lilac") == \
+        "https://www.noon.com/egypt-ar/search/?q=Samsung+Galaxy+A57+8GB+RAM+256GB+Lilac"
+    assert direct_url("noon", p7, "Iphone 17 Pro Max 12 GB RAM 512 GB Deep Blue").endswith("?q=Iphone+17+Pro+Max+512GB+Deep+Blue")
+    db = DB(":memory:")
+    db.record(Product(store="noon", sku="p7-1", title="Samsung Galaxy A57 8 GB RAM 256 GB Lilac", price=31000.0, url=p7,
+                      brand="samsung", category="mobiles"))
+    row = db.product("noon:p7-1")
+    assert row["url"].startswith("https://www.noon.com/egypt-ar/") and NOON_AFF_ID in shop(row)
+
+
 def test_noon_links_carry_the_owners_noon_affiliate_code():
     from pricebot.links import noon_link, shop
     code = "utm_source=C1000264L&utm_medium=AFF905e50fafe7a&utm_campaign=CMP2ce0b63a6a1anoon"

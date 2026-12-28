@@ -311,6 +311,13 @@ class DB:
             self.con.executemany("UPDATE products SET url=? WHERE key=?",
                                  [(direct_url(r[1], r[2], r[3]), r[0]) for r in rows])
             self.meta_set("direct_links", "1")
+        if self.meta_get("direct_noon") != "1":            # noon offers read from phones7: noon itself, not phones7
+            from .links import direct_url
+            rows = self.con.execute("SELECT key, store, url, title FROM products "
+                                    "WHERE store='noon' AND url LIKE '%phones7.com%'").fetchall()
+            self.con.executemany("UPDATE products SET url=? WHERE key=?",
+                                 [(direct_url(r[1], r[2], r[3]), r[0]) for r in rows])
+            self.meta_set("direct_noon", "1")
         if self.meta_get("mobilaty_keys") != "1":
             # Mobilaty products were once saved under the digits of their name ('Band 11' -> mobilaty:11), so
             # different products shared a key and their prices mixed into fake 80% drops. They come back under

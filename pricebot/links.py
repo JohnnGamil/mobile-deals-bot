@@ -18,7 +18,18 @@ def _query(title: str) -> str:
     return quote_plus(" ".join(words[:8]))
 
 
+def _phone_words(title: str) -> str:
+    """phones7 names a version in full ('Samsung Galaxy A57 8 GB RAM 256 GB Lilac'): kept whole, colour and all,
+    so each version has a link of its own; an iPhone's RAM goes, no store writes it."""
+    title = re.sub(r"(\d+) (GB|TB)\b", r"\1\2", title or "")
+    if re.match(r"\s*(?:apple\s+)?iphone\b", title, re.I):
+        title = re.sub(r"\s*\d+GB RAM\b", "", title)
+    return quote_plus(" ".join(title.split()))
+
+
 def direct_url(store: str, url: str | None, title: str | None) -> str | None:
+    if store == "noon" and url and "phones7.com" in url and title:   # its link opens phones7 first, without our code
+        return f"https://www.noon.com/egypt-ar/search/?q={_phone_words(title)}"
     if not url or "pricena.com" not in url:
         return url
     if store == "amazon":
