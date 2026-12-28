@@ -172,7 +172,7 @@ class Web:
 
 # ---------- the container ----------
 class Container(Web):
-    CLAIM_EVERY = 300
+    CLAIM_EVERY = 200        # and under five minutes: a quiet service on the Free plan is put to sleep
     LISTS_EVERY = 55 * 60
 
     def __init__(self):
