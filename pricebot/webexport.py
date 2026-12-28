@@ -113,6 +113,7 @@ def build(db, now: int | None = None) -> dict:
         "jf": JFORCE_ID,          # Jumia links in the app carry the owner's Jumia Force code
         "nf": ("utm_source=%s&utm_medium=%s&utm_campaign=%s" % (NOON_AFF_SOURCE, NOON_AFF_ID, NOON_AFF_CAMPAIGN)
                if NOON_AFF_ID else ""),   # ... and noon links the owner's noon Affiliates code
+        "af": os.getenv("AMAZON_TAG", "").strip(),   # ... and Amazon links the owner's Tracking ID, once there is one
         "labels": STORE_LABELS,
         "banks": list(installments.BANKS),
         "models": out_models,

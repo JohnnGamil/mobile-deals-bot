@@ -280,6 +280,8 @@ const digits = s => s.replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d)
 function shopLink(u) {
   if (D && D.nf && /^https:\/\/www\.noon\.com\/egypt-(ar|en)\//.test(u || "") && !/utm_medium=/.test(u))
     return u + (u.includes("?") ? "&" : "?") + D.nf;   // noon links get the owner's noon Affiliates code
+  if (D && D.af && /^https:\/\/www\.amazon\.eg\/((-\/[a-z]{2}\/)?([^\/?#]+\/)?dp\/|s\?)/.test(u || "") && !/[?&]tag=/.test(u))
+    return u + (u.includes("?") ? "&" : "?") + "tag=" + encodeURIComponent(D.af);   // Amazon links get the owner's Tracking ID
   const m = D && D.jf && /^https:\/\/www\.jumia\.com\.eg\/[^?#]+\.html/.exec(u || "");
   if (!m) return u;
   return m[0] + "?utm_source=JFORCE&utm_medium=JF_Affiliate&utm_campaign=JF_Affiliate_EG&adj_label="

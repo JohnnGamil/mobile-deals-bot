@@ -3,6 +3,7 @@
 Run:  python -m pytest -q   (or)   python tests/test_core.py
 """
 import asyncio
+import dataclasses
 import os
 import sys
 import time
@@ -207,7 +208,7 @@ def test_cross_store_and_tax():
     d = analyze(db, j)
     assert d.claim_verified is False and sc.saving_pct(j, d) == 0   # -48% is fake: noon sells it cheaper
     text = deal_text(j, d)
-    assert "مش حقيقي" in text and "الضريبة" in text and 'href=' in text
+    assert "مش حقيقي" in text and "الضريبة" not in text and 'href=' in text
 
 
 def test_top_and_coupon_groups():
@@ -446,7 +447,9 @@ def test_wording_for_any_product_and_listing_peers():
     assert sc.reason_other(p, d, 20) is None                     # a comparison site's grouping is not enough
     phone = _prod("jumia", "ph", "Samsung Galaxy A17 256GB", 16000, category="mobiles")
     db.record(phone)
-    assert "🧾 الضريبة" in deal_text(phone, analyze(db, phone))      # phones: the tax line stays
+    d = analyze(db, phone)
+    assert "الضريبة" not in deal_text(phone, d) and "الضريبة" not in deal_text(phone, dataclasses.replace(d, tax="paid"))
+    assert "🧾 الضريبة مش مدفوعة" in deal_text(phone, dataclasses.replace(d, tax="unpaid"))   # the store says so itself
 
 
 def test_generic_keys_ignore_specs():
@@ -2834,12 +2837,34 @@ def test_a_coupon_for_the_whole_store_says_so_and_the_rest_come_10_at_a_time():
         phones.append(p)
     coupon = "كوبون من نون: خصم 10% (أقصى توفير 50 ج.م) — الكود: 33AA"
     whole = coupon_digest_text("Noon", coupon, phones, ("Samsung",), everywhere=3116)
-    assert "كود عام: شغال على أي حاجة تقريبًا في Noon (لقيناه على 3,116 منتج)" in whole
+    assert "كود عام: شغال على أي حاجة تقريبًا في Noon" in whole and "\n1. " not in whole and "أرخص موبايلات" not in whole
     assert "<code>33AA</code>" in whole and "شغال على 23 منتج" not in whole and "منتج كمان" not in whole
     some = coupon_digest_text("Noon", coupon, phones, ("Samsung",))
     assert "شغال على 23 منتج" in some and "كود عام" not in some and some.count("\n1") >= 1
     nxt = coupon_digest_text("Noon", coupon, phones, ("Samsung",), start=20)
     assert "الموبايلات من 21 لـ 23 من 23" in nxt and "21. " in nxt and "23. " in nxt and "\n20. " not in nxt
+
+
+def test_amazon_links_carry_the_owners_tracking_id_once_there_is_one():
+    import os
+    from pricebot.links import direct_url, shop
+    from pricebot.stores.amazon import Amazon
+    dp, search = "https://www.amazon.eg/dp/B0CZ38KQQH", "https://www.amazon.eg/s?k=Samsung+A57"
+    p7 = direct_url("amazon", "https://phones7.com/en/eg/stores/amazon-en/?phnid=1&vrs=2", "Samsung Galaxy A57 8 GB RAM 256 GB Navy")
+    assert p7 == "https://www.amazon.eg/s?k=Samsung+Galaxy+A57+8GB+RAM+256GB+Navy"
+    a = Amazon.__new__(Amazon)
+    old = os.environ.pop("AMAZON_TAG", None)
+    try:
+        assert shop(dp) == dp and shop(search) == search
+        os.environ["AMAZON_TAG"] = "test-21"
+        assert shop(dp) == dp + "?tag=test-21" and shop(search) == search + "&tag=test-21" and shop(shop(dp)) == shop(dp)
+        assert shop("https://btech.com/dp/x") == "https://btech.com/dp/x" and "tag=" not in shop("https://www.noon.com/egypt-ar/")
+        # a phones7 price has no Amazon number: the button must never open amazon.eg/dp/p7-...
+        assert a.affiliate_url(Product(store="amazon", sku="p7-1-2", title="A57", price=1.0, url=p7)) == p7 + "&tag=test-21"
+    finally:
+        os.environ.pop("AMAZON_TAG", None)
+        if old is not None:
+            os.environ["AMAZON_TAG"] = old
 
 
 def test_noon_offers_read_from_phones7_open_noon_with_the_owners_code():
@@ -2883,6 +2908,7 @@ def test_the_owners_noon_coupon_stands_in_for_other_affiliates_everyday_codes():
     assert own_coupon("noon", "كوبون من نون: خصم 10% (أقصى توفير 50 ج.م) — الكود: 33AA").endswith("— الكود: MOBEG")
     assert own_coupon("noon", "كوبون من نون: خصم 20% — الكود: BIG20").endswith("BIG20")
     mine = own_coupon("noon", "كود نون من phones7 — الكود: NU100")
+    assert mine == "كوبون من نون: خصم 10% (أقصى توفير 50 ج.م) — الكود: MOBEG"       # one coupon with the rest of noon's
     assert mine.endswith("— الكود: MOBEG") and "phones7" not in mine and "10%" in mine and own_coupon("noon", mine) == mine
     assert own_coupon("amazon", "كود أمازون من phones7 — الكود: AMZ1").endswith("AMZ1")
     assert own_coupon("amazon", "خصم 10% — الكود: AM10").endswith("AM10")

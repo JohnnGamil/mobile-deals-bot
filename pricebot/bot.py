@@ -31,9 +31,10 @@ from .db import ALL_STORES, DB
 from .deals import DAY, DealInfo
 from .catalog import short_title, SECTION_NAMES, find_section, normalize_brand
 from .words import count
-from .messages import (offer_text, stores_word, seen_ago, trending_text, weekly_market_text, fake_text, ranking_text, installment_digest_text, market_text, monthly_text, installment_map_text, HELP, HELP_ALL, TAX_LABELS, codes_text, coupon_digest_text, deal_text, egp, history_text,
+from .messages import (offer_text, stores_word, seen_ago, trending_text, weekly_market_text, fake_text, ranking_text, installment_digest_text, market_text, monthly_text, installment_map_text, HELP, HELP_ALL, codes_text, coupon_digest_text, deal_text, egp, history_text,
                        keyword_alert_text, hot_text, price_text, ready, ready_first, budget_text)
 from .scanner import Scanner
+from .messages import STORE_HOME
 from .stores.couponsites import CouponSites
 from .stores import STORE_LABELS, Amazon, BTech, Dream2000, Vodafone, AlSheikh, Mobilaty, TwoB, Orange, Raya, Tradeline, Kimo, Xprs, Jumia, Noon, Phones7, Product, StoreBlocked, StoreUnavailable
 
@@ -397,7 +398,7 @@ class PriceBot:
             if ident in seen:
                 continue
             seen.add(ident)
-            tax = {"paid": " · 🧾✅ مدفوع الضريبة", "unpaid": " · 🧾❌ مش مدفوع الضريبة"}.get(r["tax"] or "", "")
+            tax = {"unpaid": " · 🧾❌ مش مدفوع الضريبة"}.get(r["tax"] or "", "")
             market = self.db.model_market(r["model_key"]) if r["model_key"] else None
             where = ""
             if market and market["stores"] > 1:
@@ -916,7 +917,7 @@ class PriceBot:
         lines = ["⚖️ <b>مقارنة</b>", ""]
         for icon, s in zip(("🅰️", "🅱️"), sides):
             r = s["row"]
-            tax = {"paid": "🧾✅ مدفوع الضريبة", "unpaid": "🧾❌ مش مدفوع الضريبة"}.get(r["tax"] or "", "")
+            tax = {"unpaid": "🧾❌ مش مدفوع الضريبة"}.get(r["tax"] or "", "")
             lines += [f'{icon} <a href="{html.escape(shop(r))}"><b>{html.escape(short_title(r["title"], 80))}</b></a>',
                       f"    💰 أرخص سعر: <b>{egp(r['last_price'])}</b> في {STORE_LABELS.get(r['store'], r['store'])}"
                       f" · في {stores_word(s['stores'])}" + (f" · {tax}" if tax else "")]
@@ -1107,6 +1108,11 @@ class PriceBot:
         reach = await asyncio.to_thread(self.coupon_reach, store, coupon) if not start else 0
         text = coupon_digest_text(STORE_LABELS.get(store, store), coupon, phones, self.cfg.favorite_brands,
                                   everywhere=reach, start=start)
+        if reach:                                        # a code for the whole store: just the code and the store
+            home = shop(STORE_HOME.get(store, ""))
+            kb = Kb([[Btn(f"🛒 افتح {STORE_LABELS.get(store, store)}", url=home)]]) if home else None
+            await self.deliver(chat_id, text, kb, paced=paced, prio=30)
+            return
         rows = [[Btn(f"{n}. 🛒 {short_title(p.title, 30)}", url=self.stores[store].affiliate_url(p))]
                 for n, p in enumerate(phones[start:start + 5], start + 1)]
         if len(phones) > start + 10:                     # the rest, 10 at a time, when asked
@@ -1134,7 +1140,7 @@ class PriceBot:
             star = "⭐ " if (p.brand or "") in self.cfg.favorite_brands else ""
             other = d.cheapest_other
             cmp_txt = f"\n    🔎 {STORE_LABELS.get(other[0], other[0])}: {egp(other[1])}" if other else ""
-            tax = {"paid": " · 🧾✅ مدفوع الضريبة", "unpaid": " · 🧾❌ مش مدفوع"}.get(d.tax or "", " · 🧾❓ الضريبة مش مكتوبة")
+            tax = {"unpaid": " · 🧾❌ مش مدفوع الضريبة"}.get(d.tax or "", "")
             if p.category != "mobiles" and not d.tax:
                 tax = ""                                   # tax status matters for phones
             mk = product_key(p.brand, p.title, p.category) if p.category == "mobiles" else None
@@ -1174,6 +1180,9 @@ class PriceBot:
             await u.message.reply_text("مفيش كوبونات شغالة دلوقتي. أول ما يظهر كوبون هبعتلك 🎟️")
             return
         for (store, coupon), phones in groups.items():
+            code = coupon.partition(" — الكود: ")[2]
+            if code and any(x["code"] == code for x in codes) and await asyncio.to_thread(self.coupon_reach, store, coupon):
+                continue                                 # a code for the whole store, already in the list above
             if store in user["stores"].split(","):
                 await self.send_coupons(u.effective_chat.id, store, coupon, phones)
 

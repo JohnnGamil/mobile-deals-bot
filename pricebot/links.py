@@ -28,8 +28,11 @@ def _phone_words(title: str) -> str:
 
 
 def direct_url(store: str, url: str | None, title: str | None) -> str | None:
-    if store == "noon" and url and "phones7.com" in url and title:   # its link opens phones7 first, without our code
-        return f"https://www.noon.com/egypt-ar/search/?q={_phone_words(title)}"
+    if url and "phones7.com" in url and title:      # its link opens phones7 first, without our code
+        if store == "noon":
+            return f"https://www.noon.com/egypt-ar/search/?q={_phone_words(title)}"
+        if store == "amazon":
+            return f"https://www.amazon.eg/s?k={_phone_words(title)}"
     if not url or "pricena.com" not in url:
         return url
     if store == "amazon":
@@ -90,7 +93,7 @@ def noon_link(url: str) -> str:
     return base + sep + code + ("#" + frag if frag else "")
 
 
-# The owner's own noon coupon (made in the noon Affiliates dashboard, Everyday Campaign, ends 31 Dec 2026).
+# The owner's own noon coupon (made in the noon Affiliates dashboard, Everyday Campaign, ends 30 Apr 2027).
 # noon's everyday coupons all give the same thing: 10% (about 50 EGP at most) for a new customer, 5% for a
 # returning one. The ones on coupon sites (33AA, OM30, ...) are other affiliates' codes, and a coupon wins
 # the commission over a link, so where a code of exactly that kind would be shown, the owner's is shown
@@ -98,6 +101,7 @@ def noon_link(url: str) -> str:
 # is still shown as it is. Set NOON_COUPON empty to turn it off.
 BANK_ONLY = re.compile(r"بنك|بكارت|بطاق|bank|card|cib|nbe|qnb|hsbc|aaib|visa|master|valu|فاليو", re.I)
 NOON_COUPON = os.getenv("NOON_COUPON", "MOBEG")
+NOON_COUPON_LINE = "كوبون من نون: خصم 10% (أقصى توفير 50 ج.م)"     # as every other noon product has it: one coupon
 NOON_COUPON_DETAILS = "خصم 10% حتى 50 جنيه لأول طلب، و5% للعميل القديم"
 _NOT_EVERYDAY = re.compile(r"بنك|bank|cib|qnb|nbe|فيزا|visa|master|valu|فاليو|سوبر ?ماركت|supermarket|grocery|بقالة|منتجات", re.I)
 
@@ -113,25 +117,36 @@ def everyday_noon(text: str) -> bool:
     return all(c <= 75 for c in caps)
 
 
+# Amazon.eg Associates: the owner's Tracking ID (like name-21), read from AMAZON_TAG; no ID, plain links.
+_AMAZON_PAGE = re.compile(r"^https://www\.amazon\.eg/(?:(?:-/[a-z]{2}/)?(?:[^/?#]+/)?dp/|s\?)")
+
+
+def amazon_link(url: str) -> str:
+    tag = os.getenv("AMAZON_TAG", "").strip()
+    if not tag or not _AMAZON_PAGE.match(url or "") or re.search(r"[?&]tag=", url):
+        return url
+    return url + ("&" if "?" in url else "?") + urlencode({"tag": tag})
+
+
 def own_coupon(store: str, coupon: str | None) -> str | None:
     """A product's coupon line with the owner's noon code in place of another affiliate's everyday one."""
     if not NOON_COUPON or store != "noon" or not coupon or " — الكود: " not in coupon:
         return coupon
     text, _, code = coupon.partition(" — الكود: ")
     if "phones7" in text:            # phones7's own code, no saving written: the owner's, with what it really gives
-        return f"كوبون من نون: {NOON_COUPON_DETAILS} — الكود: {NOON_COUPON}"
+        return f"{NOON_COUPON_LINE} — الكود: {NOON_COUPON}"
     if code == NOON_COUPON or not everyday_noon(text):
         return coupon
     return f"{text} — الكود: {NOON_COUPON}"
 
 
 def shop(x) -> str:
-    """The link a user clicks to buy: a product row, a Product or a plain URL; Jumia and noon links carry the code."""
+    """The link a user clicks to buy: a product row, a Product or a plain URL; Jumia, noon and Amazon links carry the code."""
     if isinstance(x, str):
-        return noon_link(jumia_link(x))
+        return amazon_link(noon_link(jumia_link(x)))
     if hasattr(x, "url"):
         url, sku = x.url, getattr(x, "sku", None)
     else:
         keys = x.keys()
         url, sku = x["url"], (x["sku"] if "sku" in keys else None)
-    return noon_link(jumia_link(url, sku)) if url else url
+    return amazon_link(noon_link(jumia_link(url, sku))) if url else url

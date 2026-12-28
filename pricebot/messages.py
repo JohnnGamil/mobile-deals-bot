@@ -46,11 +46,6 @@ def sparkline(prices: list[float]) -> str:
     return "".join(SPARKS[int((x - lo) / (hi - lo) * (len(SPARKS) - 1))] for x in pts)
 
 
-TAX_LABELS = {"paid": "✅ مدفوعة (مكتوبة في الإعلان)", "unpaid": "❌ مش مدفوعة / نسخة دولية"}
-
-
-def tax_line(tax: str | None) -> str:
-    return "🧾 الضريبة: " + TAX_LABELS.get(tax or "", "❓ مش مكتوبة في الإعلان، اسأل البايع قبل ما تشتري")
 
 
 def what(p: Product) -> str:
@@ -73,7 +68,7 @@ def compare_lines(p: Product, d: DealInfo) -> list[str]:
 
 def deal_text(p: Product, d: DealInfo, reason: str = "", verdict: str | None = None) -> str:
     """Short and plain: what it costs, why it's a deal (one or two lines), where else, and only the warnings
-    that matter. The tax line is for phones only (it decides whether a phone works on the network)."""
+    that matter. Tax is mentioned only on a phone the store itself says is untaxed (it stops on the network)."""
     title = html.escape(short_title(p.title, 95))      # the name, not a paragraph of specs
     store = STORE_LABELS.get(p.store, p.store) + (f" · {html.escape(p.seller)}" if p.seller else "")
     lines = [f'{d.fire} <a href="{html.escape(shop(p))}"><b>{title}</b></a>' + what_is(p.title, p.category), ""]
@@ -114,9 +109,8 @@ def deal_text(p: Product, d: DealInfo, reason: str = "", verdict: str | None = N
         lines.append(f"🎭 خصم وهمي: عمرنا ما شفناه بـ {egp(p.list_price)}")
     elif d.claimed_discount >= 15 and d.claim_verified is False:
         lines.append(f"⚠️ خصم الـ {d.claimed_discount:.0f}% مش حقيقي: بيتباع بنفس السعر تقريبًا في مكان تاني")
-    if p.category == "mobiles":
-        lines.append({"paid": "🧾 الضريبة مدفوعة", "unpaid": "🧾 الضريبة مش مدفوعة: هتدفعها عشان يشتغل على الشبكة"}
-                     .get(d.tax or "", "🧾 الضريبة مش مكتوبة: اسأل قبل ما تشتري"))
+    if p.category == "mobiles" and d.tax == "unpaid":
+        lines.append("🧾 الضريبة مش مدفوعة: هتدفعها عشان يشتغل على الشبكة")
     return "\n".join(lines)
 
 
@@ -135,8 +129,6 @@ def hot_text(p: Product, d: DealInfo, reason: str) -> str:
                      + (f"، وأقرب متجر ({STORE_LABELS.get(near[0], near[0])}) بـ {egp(near[1])}" if near and near[1] > p.price * 1.01 else ""))
     else:
         lines.append(f"✅ قارناه بـ {stores_word(len({o[0] for o in d.others}))}، وأقربهم {STORE_LABELS.get(near[0], near[0])} بـ {egp(near[1])}")
-    if p.category == "mobiles":
-        lines.append("🧾 الضريبة مدفوعة" if d.tax == "paid" else "🧾 الضريبة مش مكتوبة: اسأل قبل ما تشتري")
     lines.append("⏳ السعر ممكن يتغير في أي وقت")
     return "\n".join(lines)
 
@@ -251,7 +243,7 @@ def codes_text(codes, title: str = "🎟️ <b>أكواد الخصم الشغا�
 
 def coupon_digest_text(store_label: str, coupon: str, phones, favorites=(), everywhere: int = 0, start: int = 0) -> str:
     """A coupon and the phones it works on, 10 at a time from `start`. everywhere=N: the code was on N of the
-    store's products (most of what it sells), so it is a code for the whole store and the phones are examples."""
+    store's products (most of what it sells), so it is a code for the whole store: no list of phones."""
     fav = [p for p in phones if (p.brand or "") in favorites]
     text, _, code = coupon.partition(" — الكود: ")
     code_txt = f"\n🔑 الكود: <code>{html.escape(code)}</code> (دوس عليه تنسخه)" if code else ""
@@ -260,8 +252,8 @@ def coupon_digest_text(store_label: str, coupon: str, phones, favorites=(), ever
                  f" من {len(phones)}{code_txt}", ""]
     elif everywhere:
         lines = [f"🎟️ <b>{html.escape(text)}</b> — {store_label}{code_txt}",
-                 f"✅ كود عام: شغال على أي حاجة تقريبًا في {store_label} (لقيناه على {everywhere:,} منتج)، مش الموبايلات دي بس",
-                 "", "📱 أرخص موبايلات بيه:"]
+                 f"✅ كود عام: شغال على أي حاجة تقريبًا في {store_label}"]
+        return "\n".join(lines)          # the same saving on everything: a list of phones would say nothing
     else:
         lines = [f"🎟️ <b>{html.escape(text)}</b> — {store_label}{code_txt}",
                  f"شغال على {len(phones)} منتج" + (f"، منهم {len(fav)} سامسونج ⭐" if fav else ""), ""]

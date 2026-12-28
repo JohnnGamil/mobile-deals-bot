@@ -91,11 +91,9 @@ class Amazon(Store):
         return f"{BASE}/dp/{asin}"
 
     def affiliate_url(self, product: Product) -> str:
-        if product.sku.startswith("pz-"):          # a price Pricena listed: its link was made from the title
-            url = product.url
-            return f"{url}?tag={self.tag}" if self.tag and "/dp/" in url else url
-        url = self.product_url(product.sku)
-        return f"{url}?tag={self.tag}" if self.tag else url
+        from ..links import amazon_link
+        # a price Pricena or phones7 listed has no Amazon number: its link was made from the title
+        return amazon_link(product.url if product.sku.startswith(("pz-", "p7-")) else self.product_url(product.sku))
 
     async def search(self, query: str) -> list[Product]:
         html = await self._get(f"{BASE}/s?k={quote_plus(query)}&language=ar_AE")
