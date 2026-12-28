@@ -2882,7 +2882,9 @@ def test_the_owners_noon_coupon_stands_in_for_other_affiliates_everyday_codes():
         assert not everyday_noon(t), t
     assert own_coupon("noon", "كوبون من نون: خصم 10% (أقصى توفير 50 ج.م) — الكود: 33AA").endswith("— الكود: MOBEG")
     assert own_coupon("noon", "كوبون من نون: خصم 20% — الكود: BIG20").endswith("BIG20")
-    assert own_coupon("noon", "كود نون من phones7 — الكود: NU100").endswith("NU100")
+    mine = own_coupon("noon", "كود نون من phones7 — الكود: NU100")
+    assert mine.endswith("— الكود: MOBEG") and "phones7" not in mine and "10%" in mine and own_coupon("noon", mine) == mine
+    assert own_coupon("amazon", "كود أمازون من phones7 — الكود: AMZ1").endswith("AMZ1")
     assert own_coupon("amazon", "خصم 10% — الكود: AM10").endswith("AM10")
     db = DB(":memory:")
     db.save_codes([{"store": "noon", "code": "33AA", "details": "33AA خصم 10% حتى 50 جنيه"},

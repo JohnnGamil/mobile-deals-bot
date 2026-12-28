@@ -118,6 +118,8 @@ def own_coupon(store: str, coupon: str | None) -> str | None:
     if not NOON_COUPON or store != "noon" or not coupon or " — الكود: " not in coupon:
         return coupon
     text, _, code = coupon.partition(" — الكود: ")
+    if "phones7" in text:            # phones7's own code, no saving written: the owner's, with what it really gives
+        return f"كوبون من نون: {NOON_COUPON_DETAILS} — الكود: {NOON_COUPON}"
     if code == NOON_COUPON or not everyday_noon(text):
         return coupon
     return f"{text} — الكود: {NOON_COUPON}"

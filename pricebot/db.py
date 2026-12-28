@@ -377,8 +377,9 @@ class DB:
         from .verify import product_key, tax_status
         now = now or int(time.time())
         p.title = html.unescape(p.title or "").strip()   # some stores send '&quot;' in titles
-        from .links import direct_url
+        from .links import direct_url, own_coupon
         p.url = direct_url(p.store, p.url, p.title)       # the store's own page, not Pricena's
+        p.coupon = own_coupon(p.store, p.coupon)
         p.brand = normalize_brand(p.brand, p.title)
         from .catalog import is_accessory_title, is_tablet_title, too_cheap_for_a_phone
         if p.category == "mobiles" and (is_accessory_title(p.title) or too_cheap_for_a_phone(p.brand, p.price)):
