@@ -296,6 +296,8 @@ def exact_name(title: str | None, category: str | None = None) -> str | None:
     if (name in ("رامات", "هارد", "كارت شاشة", "شاشة") and re.search(r"(?:\bcore\b|ryzen|celeron|\bi[3579]\b)", t, re.I)
             and re.search(r"inspiron|latitude|vostro|thinkpad|ideapad|loq|legion|vivobook|zenbook|pavilion|victus|omen|modern|katana|thin|aspire|nitro|laptop|notebook", t, re.I)):
         return "لابتوب"                               # "DELL Inspiron 3530 Intel Core i7 1TB SSD 16GB DDR4"
+    if name.startswith(("إكسسوار لـ جراب", "إكسسوار لـ حامل", "إكسسوار لـ شاحن", "إكسسوار لـ شنطة", "إكسسوار لـ إسكرينة")):
+        name = name[11:]                              # "for Galaxy A34 Shield Phone Case": the case itself, not a thing for a case
     pre, base = ("إكسسوار لـ ", name[11:]) if name.startswith("إكسسوار لـ ") else ("", name)
     for rx, ar in _WHICH_RX.get(base, ()):
         if rx is None or rx.search(t):

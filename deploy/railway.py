@@ -110,7 +110,8 @@ def main() -> None:
     with tempfile.TemporaryDirectory(dir=ROOT / "tmp" if (ROOT / "tmp").is_dir() else None) as tmp:
         version = source(Path(tmp))
         say(f"⏳ برفع النسخة {version} وببنيها هناك (3 لـ 5 دقايق)...")
-        r = cli("up", tmp, "--path-as-root", "--ci", "-p", project, "-s", service, "-e", place, "-m", version)
+        # the folder is a clean copy (no .env): without --no-gitignore the bot's own .gitignore above it drops VERSION
+        r = cli("up", tmp, "--path-as-root", "--no-gitignore", "--ci", "-p", project, "-s", service, "-e", place, "-m", version)
         if r.returncode:
             stop("البناء فشل:\n" + "\n".join((r.stdout + r.stderr).strip().splitlines()[-15:]))
     end, state = time.time() + 600, ""

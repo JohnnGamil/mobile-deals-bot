@@ -5,6 +5,7 @@ beats the words inside it, and "~" marks a word that only names it when nothing 
 from __future__ import annotations
 
 NOUNS: list[tuple[str, str]] = [
+    ("(?:car |auto )?(?:arm ?rest(?: center console| console(?: box)?)?|center console)(?: box| organizer| cover)?", "مسند إيد للعربية"),
     (r"\b(?:claro|henko|sleeve)\b.{0,60}macbook|macbook.{0,40}\b(?:case|cover|sleeve)\b|\bsleeve\b.{0,60}laptop", "جراب لابتوب"),
     # ---- known by their names only: the title never says what they are
     ("jbl (?:tune|live|wave|vibe|endurance|quantum|tour)(?: [a-z0-9]+)?|jabra(?: [a-z0-9]+)?|quiet ?comfort(?: [a-z0-9]+)?|free ?(?:buds|clip|lace)(?: [a-z0-9]+)?|ear ?pods|enco(?: [a-z0-9]+)?|"

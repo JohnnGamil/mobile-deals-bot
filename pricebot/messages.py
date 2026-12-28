@@ -10,6 +10,7 @@ from . import installments
 from .catalog import short_title
 from .words import count
 from .arname import arabic_line, exact_name
+from .clear import arabic_first, goes_with, tidy
 
 
 def _cat(r):
@@ -19,10 +20,21 @@ def _cat(r):
         return getattr(r, "category", None)
 
 
-def what_is(title, category=None, sep: str = "\n") -> str:
-    """Under an English product name: what it is, in Arabic ('↳ كيبورد'). Empty for Arabic names and phones."""
-    ar = arabic_line(title, category)
-    return f"{sep}↳ <i>{html.escape(ar)}</i>" if ar else ""
+def what_is(title, category=None, sep: str = "\n", url: str | None = None) -> str:
+    """Under a product's name: what it is, in Arabic ('↳ كيبورد'), and what it's for when only its link says so."""
+    return "".join(f"{sep}↳ <i>{html.escape(x)}</i>" for x in (arabic_line(title, category), goes_with(title, url, category)) if x)
+
+
+def _url(r):
+    try:
+        return r["url"]
+    except (KeyError, IndexError, TypeError):
+        return getattr(r, "url", None)
+
+
+def named(title: str, limit: int = 95) -> str:
+    """The name at the top of a message: no reseller's name around it, read from the right side."""
+    return html.escape(arabic_first(short_title(tidy(title), limit)))
 from .deals import DAY, DealInfo
 from .stores import STORE_LABELS, Product
 
@@ -69,9 +81,9 @@ def compare_lines(p: Product, d: DealInfo) -> list[str]:
 def deal_text(p: Product, d: DealInfo, reason: str = "", verdict: str | None = None) -> str:
     """Short and plain: what it costs, why it's a deal (one or two lines), where else, and only the warnings
     that matter. Tax is mentioned only on a phone the store itself says is untaxed (it stops on the network)."""
-    title = html.escape(short_title(p.title, 95))      # the name, not a paragraph of specs
+    title = named(p.title)      # the name, not a paragraph of specs
     store = STORE_LABELS.get(p.store, p.store) + (f" · {html.escape(p.seller)}" if p.seller else "")
-    lines = [f'{d.fire} <a href="{html.escape(shop(p))}"><b>{title}</b></a>' + what_is(p.title, p.category), ""]
+    lines = [f'{d.fire} <a href="{html.escape(shop(p))}"><b>{title}</b></a>' + what_is(p.title, p.category, url=p.url), ""]
     if reason:
         lines.append(reason)
     lines.append(f"💰 <b>{egp(p.price)}</b> في {store}")
@@ -121,7 +133,7 @@ def hot_text(p: Product, d: DealInfo, reason: str) -> str:
     was = d.fell_from if fell else d.cheapest_other[1]
     near = d.cheapest_other
     lines = [f"🔥🔥 <b>{head.lstrip('🔥 ')}</b> 🔥🔥", "",
-             f'<a href="{html.escape(shop(p))}"><b>{html.escape(short_title(p.title, 95))}</b></a>' + what_is(p.title, p.category), "",
+             f'<a href="{html.escape(shop(p))}"><b>{named(p.title)}</b></a>' + what_is(p.title, p.category, url=p.url), "",
              f"💥 {off}، يعني هتوفر <b>{egp(was - p.price)}</b>",
              f"💰 <b>{egp(p.price)}</b> في {STORE_LABELS.get(p.store, p.store)}" + (f" بدل <s>{egp(was)}</s>" if fell else "")]
     if fell:
@@ -357,8 +369,8 @@ def price_text(query: str, rows, stats: dict, stats30: dict, limit: int = 6, ver
     lines = [f"{head}<b>{html.escape(query)}</b> — في {stores_word(len(stores))}", ""]
     lines.append(f'💰 أرخص سعر: <b>{egp(best["last_price"])}</b> في {STORE_LABELS.get(best["store"], best["store"])}'
                  + (" (🧾 الضريبة مش مدفوعة)" if best["tax"] == "unpaid" else "") + seen_ago(best))
-    lines.append(f'    <a href="{html.escape(shop(best))}">{html.escape(short_title(best["title"], 80))}</a>'
-                 + what_is(best["title"], _cat(best), "\n    "))
+    lines.append(f'    <a href="{html.escape(shop(best))}">{named(best["title"], 80)}</a>'
+                 + what_is(best["title"], _cat(best), "\n    ", _url(best)))
     if ready(best):                                  # the same phone for less, but not the same thing
         for sign, words in (("🧾", "نسخة ضريبتها مش مدفوعة"), ("♻️", "مجدد أو مستعمل")):
             r = next((r for r in rows if odd_note(r).startswith(sign) and r["last_price"] < best["last_price"]), None)
@@ -694,8 +706,8 @@ def keyword_alert_text(keyword: str, rows, previous: float | None, target: float
     lines = [head, "",
              f'💰 <b>{egp(best["last_price"])}</b> في {STORE_LABELS.get(best["store"], best["store"])}'
              + (f" (كان أرخص حاجة بـ {egp(previous)})" if previous else ""),
-             f'<a href="{html.escape(shop(best))}">{html.escape(short_title(best["title"], 90))}</a>'
-             + what_is(best["title"], _cat(best))]
+             f'<a href="{html.escape(shop(best))}">{named(best["title"], 90)}</a>'
+             + what_is(best["title"], _cat(best), url=_url(best))]
     if len(rows) > 1:
         lines.append("\nوبعده:")
         for r in rows[1:4]:

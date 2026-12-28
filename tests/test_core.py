@@ -4171,6 +4171,23 @@ def test_inches_and_watts_are_not_a_phone():
     assert ask("جراب هونر 400") == [4]                            # not the 400 ml bottle
 
 
+def test_a_product_says_what_it_is_for():
+    from pricebot.clear import goes_with, tidy
+    from pricebot.messages import named, what_is
+    j = "https://www.jumia.com.eg/ar/"
+    vr, link = "915 Generation طقم أغطية عيون VR من 915 جينيريشن - 3 قطع", j + "915-generation-3pcs-eye-mask-cover-kit-for-oculus-quest-vr-headset-79643522.html"
+    assert tidy(vr) == "طقم أغطية عيون VR - 3 قطع" and "915" not in named(vr)
+    assert "لنظارة الواقع الافتراضي Oculus Quest (مش النظارة نفسها)" in what_is(vr, "أخرى", url=link)
+    assert goes_with("تيل فرامل خلفية للسيارة - مصنوعة في كوريا", j + "generic-rear-brake-pads-for-chery-speranza-516-made-in-korea-1234567.html") == "مناسب لعربية Chery Speranza 516"
+    # said already, for everything, for people, or about the product and not the car: no line
+    for title, slug in (("غطاء مراية لسيارة هيونداي فيرنا", "mirror-cover-for-hyundai-verna"), ("غطاء مراية السيارة متوافق مع لوجان", "mirror-cover-for-skoda-a7"),
+                        ("حامل هاتف مكتبي", "generic-phone-holder-for-iphone-samsung"), ("زينة معلقة للسيارة", "duck-for-jeep-mirror-cute"),
+                        ("حزام جلد طبيعي", "generic-leather-belt-for-men"), ("كرسي", "cover-for-seat")):
+        assert goes_with(title, j + slug + "-1234567.html") is None, title
+    assert goes_with("تيل فرامل", "https://www.noon.com/pads-for-chery-tiggo/p") is None and tidy("Solo جوارب") == "Solo جوارب"
+    assert "جراب موبايل" in what_is("Nillkin for Samsung Galaxy A34 5G Frosted Shield Phone Case Protective Case") and "إكسسوار" not in what_is("Nillkin for Samsung Galaxy A34 5G Frosted Shield Phone Case Protective Case")
+
+
 def test_what_a_title_begins_with_is_what_it_is():
     ask, _ = _shop(("زجاجة مياه دائرية بتصميم شكل كرة قدم", 90), ("كرة قدم مقاس 5 جلد", 300), ("كرة قدم للتدريب", 250), ("كرة قدم بلاستيك", 120),
                    ("فرشاة سيليكون لتنظيف زجاجة المياه", 34), ("زجاجة مياه 650 مل", 42), ("زجاجة مياه حرارية", 200), ("زجاجة مياه رياضية", 99))
