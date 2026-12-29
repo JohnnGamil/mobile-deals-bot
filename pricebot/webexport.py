@@ -115,7 +115,7 @@ def build(db, now: int | None = None) -> dict:
                if NOON_AFF_ID else ""),   # ... and noon links the owner's noon Affiliates code
         "af": os.getenv("AMAZON_TAG", "").strip(),   # ... and Amazon links the owner's Tracking ID, once there is one
         "labels": STORE_LABELS,
-        "banks": list(installments.BANKS),
+        "banks": list(installments.BANKS), "banks2": list(installments.OTHER_BANKS), "companies": list(installments.COMPANIES),
         "models": out_models,
         "index": {"windows": [list(w) for w in idx["windows"]], "series": [[t, round(v, 3)] for t, v in idx["series"]],
                   "brands": [list(b) for b in idx["brands"]]},

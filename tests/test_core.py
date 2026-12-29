@@ -1132,7 +1132,7 @@ def test_my_bank_installments():
     assert "🏦" not in I.line(vf, 51000)
     assert I.line(("بنك مصر", 12, (6, 12), ()), 12000, short=True, bank="CIB") == "💳 لحد 12 شهر بدون فوايد بكارت بنك مصر بس، مش CIB"
     assert "مش بكارت QNB" in I.line(vf, 51000, short=True, bank="QNB")
-    assert I.line(("فرصة", 6, (6,), ()), 12000, short=True, bank="CIB") == "💳 لحد 6 شهور بدون فوايد (2,000/شهر)"
+    assert I.line(("فرصة", 6, (6,), ()), 12000, short=True, bank="CIB") == "💳 لحد 6 شهور بدون فوايد مع فرصة (2,000/شهر)"
     db = DB(":memory:")
     db.ensure_user(5)
     db.set_user(5, bank="CIB")
@@ -4224,6 +4224,64 @@ def test_the_public_channel_gets_only_clear_deals():
     b.db, b.cfg, b.stores = db, cfg, {"amazon": type("S", (), {"affiliate_url": lambda self, p: "https://www.amazon.eg/dp/X?tag=t-21"})()}
     buttons = [x for row in b.channel_keyboard(store._p()).inline_keyboard for x in row]
     assert all(x.url and not x.callback_data for x in buttons) and any(x.url.endswith("?start=search") for x in buttons)
+
+
+def test_each_bank_keeps_its_own_lengths():
+    """Orange gives Banque Misr 24 months only and CIB 6 to 24: "or 12 months" was offered to a Banque Misr card."""
+    from pricebot import installments as I
+    from pricebot.stores.orange import zero_lengths, _plan
+    bank = lambda name, *months: {"Title": name, "Durations": [{"Months": m, "AdminFees": 0, "Interest": 0} for m in months]}
+    L = zero_lengths({"b": [bank("CIB", 24, 12, 18, 6), bank("Banque Misr", 24), bank("National Bank of Egypt", 6)]})
+    plan = I.decode(I.encode(_plan({"InstallmentPrice": {"Price": 2125, "Month": 24}}, 51000, L)))
+    assert I.lengths_of(plan, "CIB") == (6, 12, 18, 24) and I.lengths_of(plan, "بنك مصر") == (24,) and I.lengths_of(plan, "QNB") == ()
+    assert "المدد المتاحة" not in I.line(plan, 51000, bank="بنك مصر")
+    assert "المدد المتاحة مع CIB: 6 شهور = 8,500 · 12 شهر = 4,250 · 18 شهر = 2,833 · 24 شهر = 2,125" in I.line(plan, 51000, bank="CIB")
+    short = I.decode(I.encode(_plan({"InstallmentPrice": {"Price": 1000, "Month": 12}}, 12000, L)))
+    assert I.bank_months(short, "بنك مصر") is None and I.bank_months(short, "CIB") == 12    # 24 only: not on a 12-month item
+    assert I.lengths_of(I.decode("بنك مصر|24|6,24|بنك مصر:24;CIB:24"), "بنك مصر") == (24,)   # a record of the old kind
+    db = DB(":memory:")
+    db.record(_prod("jumia", "1", "Samsung Galaxy A57 256GB", 30000, category="mobiles"))
+    db.record(_prod("jumia", "2", "Nokia 105", 450, category="mobiles"))
+    rows = {r["key"]: r for r in db.con.execute("SELECT * FROM products")}
+    db.set_store_installment("jumia", plan)
+    assert I.lengths_of(db.installment(rows["jumia:1"]), "CIB") == (6, 12, 18, 24) and db.installment(rows["jumia:2"]) is None
+
+
+def test_a_company_is_not_a_bank_card():
+    """فاليو at one store was the answer to "with my Banque Misr card", above the store that takes the card."""
+    from pricebot import installments as I
+    db = DB(":memory:")
+    for store, inst in (("dream2000", "فاليو|3"), ("vodafone", "فودافون|12"), ("mobilaty", "بنك مصر|12|6,12"),
+                        ("orange", "بنك مصر|24|6,24|بنك مصر:24;فاليو:6")):
+        p = _prod(store, "1", "Samsung Galaxy A57 256GB", 30000, category="mobiles")
+        p.installment = inst
+        db.record(p)
+    got = lambda bank: {r["store"]: db.card_months(r, bank) for r in db.con.execute("SELECT * FROM products")}
+    assert got("بنك مصر") == {"dream2000": None, "vodafone": 12, "mobilaty": 12, "orange": 24}
+    assert got("QNB") == {"dream2000": None, "vodafone": 12, "mobilaty": None, "orange": None}
+    assert got(None)["dream2000"] == 3 and not set(I.BANKS) & (set(I.COMPANIES) | set(I.OTHER_BANKS))
+    assert set(I.NAMES.values()) <= set(I.BANKS) | set(I.OTHER_BANKS) | set(I.COMPANIES)
+
+
+def test_jumia_terms():
+    from pricebot import installments as I
+    valu = ("<h1>قسط مشترياتك بدون فوائد وبدون مقدم وبدون مصاريف مع ValU</h1><b>3</b><span>شهور</span> <p>فترة التقسيط</p>"
+            "<li>التقسيط متاح من 3 شهور حتى 60 شهرًا بفائدة</li>")
+    halan = "<h1>قسط مشترياتك مع حالا بدون فوائد وبدون مقدم وبدون مصاريف إدارية حتى 3 شهور</h1>"
+    misr = "<h1>عروض التقسيط من بنك مصر</h1> 6 / 9 / 12 شهرًا 0% فوائد تُطبق المصاريف الإدارية بنسبة 9% أو 12% أو 15%"
+    assert I.jumia_plan(valu, "فاليو") == [("فاليو", 3)] and I.jumia_plan(halan, "حالًا") == [("حالًا", 3)]
+    assert I.jumia_plan(misr, "بنك مصر") == [] and I.jumia_plan("", "x") == []
+
+    class Shop:
+        blocked = False
+
+        async def _get(self, url, extra_headers=None):
+            return valu if "valu" in url else halan
+    db = DB(":memory:")
+    db.record(_prod("jumia", "1", "Samsung Galaxy A57 256GB", 30000, category="mobiles"))
+    asyncio.run(Scanner(Config(), db, {"jumia": Shop()}, None).refresh_jumia_plans())
+    plan = db.installment(db.con.execute("SELECT * FROM products").fetchone())
+    assert plan[1] == 3 and dict(plan[3]) == {"فاليو": 3, "حالًا": 3} and I.bank_months(plan, "CIB") is None
 
 
 def test_each_phone_has_its_own_plans():

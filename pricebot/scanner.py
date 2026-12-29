@@ -392,6 +392,7 @@ class Scanner:
         few recent phone pages and keep the plans all of them show. 2B's differ by phone: see refresh_twob_plans."""
         from . import installments
         await self.refresh_twob_plans()
+        await self.refresh_jumia_plans()
         for name, pages in (("dream2000", 3), ("xprs", 1)):
             store = self.stores.get(name)
             last = max(float(self.db.meta_get(f"{k}:inst:{name}", "0") or 0) for k in ("crawled", "asked"))
@@ -415,6 +416,29 @@ class Scanner:
                 plan = installments.best(common)
                 self.db.set_store_installment(name, plan)
                 log.info("installments %s: %s", name, plan)
+
+    JUMIA_TERMS = (("sp-valu-installments", "فاليو"), ("sp-halan", "حالًا"))     # the others there have interest or fees
+
+    async def refresh_jumia_plans(self) -> None:
+        """Jumia's terms pages, every 6 hours. A page that can't be read leaves what is known until it expires."""
+        from . import installments
+        store = self.stores.get("jumia")
+        last = max(float(self.db.meta_get(f"{k}:inst:jumia", "0") or 0) for k in ("crawled", "asked"))
+        if store is None or store.blocked or time.time() - last < 6 * 3600:
+            return
+        self.db.meta_set("asked:inst:jumia", time.time())
+        plans = []
+        for page, name in self.JUMIA_TERMS:
+            try:
+                html = await store._get(f"https://www.jumia.com.eg/fragment/contents/{page}/?lang=ar")
+            except Exception as e:
+                log.info("installments jumia: %s", type(e).__name__)
+                return
+            plans += installments.jumia_plan(html, name)
+        self.db.meta_set("crawled:inst:jumia", time.time())
+        plan = installments.best(plans)
+        self.db.set_store_installment("jumia", plan)
+        log.info("installments jumia: %s", plan)
 
     TWOB_PAGES = 20           # about two minutes a crawl: every phone (some 95) once a day
 

@@ -1086,9 +1086,8 @@ class DB:
         mine = installments.bank_months(plan, bank)
         if mine:
             return mine
-        names = str(plan[0]).split("، ")
-        if bank and all(n in installments.BANKS for n in names):
-            return None              # "بنك مصر" only, and the card is another bank's
+        if bank and installments.not_the_card(plan, bank):
+            return None              # "بنك مصر" only and the card is another bank's, or a company (فاليو), not a card
         return plan[1]
 
     def monthly_search(self, words: str, monthly: float, bank: str | None = None, stores: list[str] | None = None
@@ -1363,7 +1362,7 @@ class DB:
         return {"row": best, "size": int(best["model_key"].split("|")[2]), "extra": best["last_price"] - price}
 
     def installment(self, row) -> tuple[str, int] | None:
-        """The interest-free plan for this listing: its own, or its store's phone plans (2B, Dream 2000),
+        """The interest-free plan for this listing: its own, or its store's phone plans (2B, XPRS, Jumia...),
         read from the store's product pages in the last 3 days."""
         from . import installments
         own = installments.decode(row["inst"] if "inst" in row.keys() else None)
@@ -1372,14 +1371,18 @@ class DB:
         if row["category"] != "mobiles":
             return None
         known = self._inst_policy()
+        if row["store"] == "jumia" and row["last_price"] < 500:
+            return None                            # the smallest order Jumia splits
         page = f"page:{row['store']}:{self.page_ref(row)}"
         if page in known and not known[page]:
             return None                            # its own page was read: nothing without interest there
         pol = known.get(page) or known.get(row["store"])
         if not pol:
             return None
+        if isinstance(pol, str):
+            return installments.decode(pol)
         return (pol[0], int(pol[1]), tuple(pol[2]) if len(pol) > 2 and pol[2] else (int(pol[1]),),
-                tuple(tuple(x) for x in pol[3]) if len(pol) > 3 and pol[3] else ())
+                tuple(tuple(x) for x in pol[3]) if len(pol) > 3 and pol[3] else ())     # a record of an older copy
 
     def _inst_policy(self) -> dict:
         now = time.time()
@@ -1393,7 +1396,7 @@ class DB:
             except ValueError:
                 continue
             if (d.get("plan") or k.startswith("inst:page:")) and now - d.get("at", 0) < 3 * 86400:
-                pol[k[5:]] = d["plan"]
+                pol[k[5:]] = d.get("text") or d["plan"]
         self._inst_cache = (now, pol)
         return pol
 
@@ -1424,8 +1427,9 @@ class DB:
         self.set_store_installment(f"page:{row['store']}:{self.page_ref(row)}", plan)
 
     def set_store_installment(self, store: str, plan) -> None:
-        self.meta_set(f"inst:{store}", json.dumps({"at": int(time.time()), "plan": list(plan) if plan else None},
-                                                  ensure_ascii=False))
+        from . import installments
+        self.meta_set(f"inst:{store}", json.dumps({"at": int(time.time()), "plan": list(plan) if plan else None,
+                                                   "text": installments.encode(plan)}, ensure_ascii=False))
         self._inst_cache = None
 
     def model_keys(self, row) -> list[str]:

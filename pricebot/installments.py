@@ -8,6 +8,7 @@ Where it comes from:
              phone to phone (CIB 18 months on one, no CIB on the next): each phone's page is read once a day, a plan
              counts only if it has no fees and monthly x months = price
   XPRS       product pages carry one table for the whole shop (months and fee percent)
+  Jumia      its page of terms for each company (a small fragment its robots.txt allows) says "0% ... 3 شهور"
   Dream 2000 product pages show "6 شهر • 0% فوائد • 0% مصاريف • 0% مقدم"
 A plan is never taken on the store's word alone where the numbers are given: the sums must add up.
 """
@@ -20,7 +21,8 @@ NAMES = {"valu": "فاليو", "souhoola": "سهولة", "forsa": "فرصة", "a
          "contact": "كونتكت", "premium": "بريميم", "sympl": "سيمبل", "nbe": "البنك الأهلي", "cib": "CIB",
          "misr": "بنك مصر", "banque misr": "بنك مصر", "qnb": "QNB", "nbd": "الإمارات دبي الوطني", "nbk": "بنك الكويت الوطني",
          "mashreq": "المشرق", "banque du caire": "بنك القاهرة", "adib bank": "أبوظبي الإسلامي", "adib": "أبوظبي الإسلامي",
-         "seven": "Seven", "klivvr": "كليفر", "adcb": "أبوظبي التجاري", "hsbc": "HSBC",
+         "seven": "Seven", "klivvr": "كليفر", "mogo": "موجو", "aub bank": "الأهلي المتحد", "ai bank": "aiBANK",
+         "adcb": "أبوظبي التجاري", "hsbc": "HSBC",
          "fab": "أبوظبي الأول", "aaib": "العربي الأفريقي", "saib": "SAIB", "tru": "ترو", "blnk": "بلينك"}
 STANDARD_MONTHS = (3, 4, 6, 9, 10, 12, 15, 18, 24, 30, 36)
 
@@ -81,6 +83,17 @@ def xprs_plans(html: str, now: float) -> list[tuple[str, int]]:
     return out
 
 
+def jumia_plan(html: str, name: str) -> list[tuple[str, int]]:
+    """Jumia's terms for one company: counted only when its headline says no interest, no deposit and no fees, with
+    the length of that offer (the same page also has long plans with interest; the banks' 0% there has fees)."""
+    t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", re.sub(r"<(script|style)\b.*?</\1>", " ", html or "", flags=re.S)))
+    if not re.search(r"بدون فوائد وبدون مقدم وبدون مصاريف", t):
+        return []
+    m = re.search(r"بدون مصاريف إدارية حتى (\d+) شهور|(\d+)\s*شهور فترة التقسيط", t)
+    n = int(m.group(1) or m.group(2)) if m else 0
+    return [(name, n)] if 2 <= n <= 60 else []
+
+
 _DREAM = re.compile(r'dd-inst__logo">\s*<img[^>]+src="[^"]*/([A-Za-z]+)[^"/]*"[^>]*>.*?dd-inst__sub">\s*(\d+)\s*شهر'
                     r'\s*&bull;\s*0%\s*فوائد\s*&bull;\s*0%\s*مصاريف', re.S)
 
@@ -107,6 +120,18 @@ def months_for(monthly: float, price: float) -> int | None:
     return None
 
 
+class Months(int):
+    """A provider's longest length, with every length it gives in .all: Banque Misr may give 24 months only while
+    CIB gives 6, 12, 18 and 24, so the offer's lengths are not each bank's."""
+    all: tuple = ()
+
+    def __new__(cls, lengths):
+        lengths = tuple(sorted({int(m) for m in lengths}))
+        self = super().__new__(cls, lengths[-1])
+        self.all = lengths
+        return self
+
+
 def best(plans) -> tuple | None:
     """(providers of the longest plan, its months, every interest-free length, each provider's own longest),
     e.g. ("الإمارات دبي الوطني", 24, (6, 12, 18, 24), (("الإمارات دبي الوطني", 24), ("CIB", 18), ("بنك مصر", 18)))."""
@@ -116,11 +141,11 @@ def best(plans) -> tuple | None:
     months = max(p[1] for p in plans)
     names = list(dict.fromkeys(p[0] for p in plans if p[1] == months))
     options = sorted({int(m) for p in plans for m in (p[2] if len(p) > 2 and p[2] else (p[1],))})
-    longest: dict[str, int] = {}
+    given: dict[str, set] = {}
     for p in plans:
         for name in str(p[0]).split("، "):
-            longest[name] = max(longest.get(name, 0), int(p[1]))
-    per = tuple(sorted(longest.items(), key=lambda x: (-x[1], x[0])))
+            given.setdefault(name, set()).update(p[2] if len(p) > 2 and p[2] else (p[1],))
+    per = tuple(sorted(((n, Months(ms)) for n, ms in given.items()), key=lambda x: (-x[1], x[0])))
     return ("، ".join(names[:3]), months, tuple(options), per if len(per) > 1 else ())
 
 
@@ -132,8 +157,16 @@ def providers_of(plan) -> tuple:
     return tuple(plan[3]) if plan and len(plan) > 3 and plan[3] else ()
 
 
+def lengths_of(plan, name: str) -> tuple:
+    """Every 0% length this bank or company gives, as far as we know (only its longest from an older record)."""
+    for n, m in providers_of(plan):
+        if n == name:
+            return getattr(m, "all", ()) or (int(m),)
+    return options_of(plan) if plan and not providers_of(plan) and str(plan[0]) == name else ()
+
+
 def encode(plan) -> str | None:
-    """'name|months', plus '|6,12,18' when there are other lengths and '|CIB:18;بنك مصر:18' per provider."""
+    """'name|months', plus '|6,12,18' when there are other lengths and '|CIB:6+12+18;بنك مصر:18' per provider."""
     if not plan:
         return None
     opts, per = options_of(plan), providers_of(plan)
@@ -141,7 +174,7 @@ def encode(plan) -> str | None:
     if len(opts) > 1 or per:
         out += "|" + ",".join(map(str, opts))
     if per:
-        out += "|" + ";".join(f"{n}:{m}" for n, m in per)
+        out += "|" + ";".join(f"{n}:" + "+".join(map(str, getattr(m, "all", ()) or (int(m),))) for n, m in per)
     return out
 
 
@@ -159,8 +192,8 @@ def decode(value: str | None) -> tuple | None:
     if len(rest) > 2 and rest[2]:
         for item in rest[2].split(";"):
             n, _, m = item.rpartition(":")
-            if n and m.isdigit():
-                per.append((n, int(m)))
+            if n and re.fullmatch(r"\d+(\+\d+)*", m):
+                per.append((n, Months(m.split("+"))))
     return (name, months, opts or (months,), tuple(per))
 
 
@@ -172,7 +205,17 @@ COMMON = (3, 6, 9, 12, 18, 24, 30, 36)
 
 
 BANKS = ("CIB", "بنك مصر", "البنك الأهلي", "الإمارات دبي الوطني", "QNB", "أبوظبي التجاري", "أبوظبي الإسلامي",
-         "بنك الكويت الوطني", "بنك قناة السويس")
+         "بنك الكويت الوطني", "بنك قناة السويس", "بنك نكست", "بيت التمويل الكويتي")
+OTHER_BANKS = ("المشرق", "بنك القاهرة", "HSBC", "أبوظبي الأول", "العربي الأفريقي", "SAIB", "الأهلي المتحد", "aiBANK")
+# an account of their own, not a card: never told to a bank card's holder as theirs
+COMPANIES = ("فاليو", "سهولة", "فرصة", "أمان", "حالًا", "مايلو", "كونتكت", "بريميم", "سيمبل", "ترو", "بلينك", "Seven",
+             "كليفر", "موجو", "تقسيط أورنج")
+
+
+def not_the_card(plan, bank: str) -> bool:
+    """Every name on the offer is known, and none is this bank."""
+    return bank_months(plan, bank) is None and (bool(providers_of(plan)) or all(
+        n in BANKS or n in OTHER_BANKS or n in COMPANIES for n in str(plan[0]).split("، ")))
 
 
 def bank_months(plan, bank: str | None) -> int | None:
@@ -202,11 +245,17 @@ def line(plan, price: float, short: bool = False, where: str | None = None, bank
             return f"💳 لحد {_months_word(months)} بدون فوايد بكارت {name} بس، مش {bank}"
         if bank and per:
             return f"💳 لحد {_months_word(months)} بدون فوايد بس مش بكارت {bank}"
-        return f"💳 لحد {_months_word(months)} بدون فوايد ({price / months:,.0f}/شهر)"
+        via = f" مع {name}" if bank and not_the_card(plan, bank) else ""
+        return f"💳 لحد {_months_word(months)} بدون فوايد{via} ({price / months:,.0f}/شهر)"
     place = f" في {where}" if where else ""
     text = (f"💳 تقسيط بدون فوايد ولا مصاريف لحد <b>{_months_word(months)}</b>{place} ({name}): "
             f"<b>{price / months:,.0f} ج.م</b> في الشهر")
-    others = [m for m in opts if m != months and m in COMMON][-4:]
+    if per or mine:                 # the lengths of one bank or company, never everybody's together
+        who = bank if mine else str(name).split("، ")[0]
+        top = mine or months
+        others = [m for m in lengths_of(plan, who) if m != top and m in COMMON][-4:]
+    else:
+        who, top, others = "", months, [m for m in opts if m != months and m in COMMON][-4:]
     if per:
         text += "\n    لحد كام شهر حسب البنك أو الشركة: " + " · ".join(f"{n} {m}" for n, m in per[:5])
     if mine:
@@ -214,5 +263,6 @@ def line(plan, price: float, short: bool = False, where: str | None = None, bank
     elif bank and per:
         text += f"\n    🏦 {bank} مش من البنوك اللي عليها العرض ده"
     if others:
-        text += "\n    المدد المتاحة: " + " · ".join(f"{_months_word(m)} = {price / m:,.0f}" for m in others + [months])
+        text += (f"\n    المدد المتاحة{' مع ' + who if who else ''}: "
+                 + " · ".join(f"{_months_word(m)} = {price / m:,.0f}" for m in others + [int(top)]))
     return text

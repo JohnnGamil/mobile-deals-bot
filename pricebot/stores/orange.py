@@ -42,7 +42,12 @@ def _plan(item: dict, price: float, lengths=()) -> tuple | None:
     except (TypeError, ValueError):
         return None
     if monthly and months and installments.adds_up(monthly, months, price):
-        per = tuple((n, min(m, months)) for n, m in getattr(lengths, "per", ()))
+        per = []
+        for n, m in getattr(lengths, "per", ()):
+            fits = [x for x in getattr(m, "all", ()) or (int(m),) if x <= months]
+            if fits:                               # a bank with 24 months only gives nothing on a 12-month item
+                per.append((n, installments.Months(fits)))
+        per = tuple(sorted(per, key=lambda x: (-x[1], x[0])))
         name = "، ".join([n for n, m in per if m == months][:3]) or "أورنج"
         return (name, months, tuple(sorted({m for m in lengths if m <= months} | {months})), per)
     return None
@@ -62,7 +67,7 @@ class Lengths(set):
 
 def zero_lengths(data: dict) -> Lengths:
     """Installments/GetProductDetailsInstallments: every length some provider offers with 0 fees and 0 interest."""
-    out, longest = Lengths(), {}
+    out, given = Lengths(), {}
     for group in (data or {}).values():
         for prov in group if isinstance(group, list) else []:
             title = (prov.get("Title") or "").strip()
@@ -72,10 +77,10 @@ def zero_lengths(data: dict) -> Lengths:
                     if float(d.get("AdminFees") or 0) == 0 and float(d.get("Interest") or 0) == 0:
                         m = int(d.get("Months"))
                         out.add(m)
-                        longest[name] = max(longest.get(name, 0), m)
+                        given.setdefault(name, set()).add(m)
                 except (TypeError, ValueError):
                     continue
-    out.per = tuple(sorted(longest.items(), key=lambda x: (-x[1], x[0])))
+    out.per = tuple(sorted(((n, installments.Months(ms)) for n, ms in given.items()), key=lambda x: (-x[1], x[0])))
     return out
 
 

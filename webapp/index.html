@@ -264,7 +264,7 @@ const $ = s => document.querySelector(s);
 const fmt = n => Math.round(n).toLocaleString("en-US");
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 const monthsWord = m => (m >= 3 && m <= 10) ? `${m} شهور` : `${m} شهر`;
-let D, LABEL = {}, BANKS = [];
+let D, LABEL = {}, BANKS = [], BANKS2 = [], COMPANIES = [];
 // Egyptian counting: دقيقة، دقيقتين، 3 دقايق، 11 دقيقة (same for ساعة and يوم)
 const UNITS = {m: ["دقيقة", "دقيقتين", "دقايق"], h: ["ساعة", "ساعتين", "ساعات"], d: ["يوم", "يومين", "أيام"]};
 function count(n, u) {
@@ -293,16 +293,21 @@ function openLink(u) { u = shopLink(u); if (tg && tg.openLink) tg.openLink(u); e
 function decode(v) {
   if (!v || !v.includes("|")) return null;
   const [name, m, opts, per] = v.split("|");
-  const perList = (per || "").split(";").filter(Boolean).map(x => { const i = x.lastIndexOf(":"); return [x.slice(0, i), +x.slice(i + 1)]; });
+  const perList = (per || "").split(";").filter(Boolean).map(x => { const i = x.lastIndexOf(":"); const all = x.slice(i + 1).split("+").map(Number); return [x.slice(0, i), Math.max(...all), all]; });
   return { name, months: +m, opts: (opts || m).split(",").map(Number), per: perList };
+}
+// the lengths one bank or company gives (never everybody's together: Banque Misr may give 24 only, CIB 6 to 24)
+function lengthsOf(plan, name) {
+  if (!plan.per.length) return plan.opts;
+  return (plan.per.find(r => r[0] === name) || [0, 0, []])[2];
 }
 function cardMonths(plan, bank) {
   if (!plan) return 0;
-  const per = Object.fromEntries(plan.per);
+  const per = Object.fromEntries(plan.per.map(r => [r[0], r[1]]));
   if (bank && plan.per.length) return per[bank] || 0;
   const names = plan.name.split("، ");
   if (bank && names.includes(bank)) return plan.months;
-  if (bank && names.every(n => BANKS.includes(n))) return 0;
+  if (bank && names.every(n => BANKS.includes(n) || BANKS2.includes(n) || COMPANIES.includes(n))) return 0;
   return plan.months;
 }
 
@@ -430,20 +435,20 @@ function planTable(plan, price, bank) {
   let rows = plan.per.length ? plan.per.slice() : plan.name.split("، ").map(n => [n, plan.months]);
   rows.sort((a, b) => (b[0] === bank) - (a[0] === bank) || b[1] - a[1]);
   const mineListed = !bank || rows.some(r => r[0] === bank);
-  return `<table class="plans">${rows.map(([n, mo]) =>
-      `<tr class="${n === bank ? "mine" : ""}"><td>${n === bank ? "✓ " : ""}${esc(n)}</td><td>${monthsWord(mo)}</td>
+  return `<table class="plans">${rows.map(([n, mo, all]) =>
+      `<tr class="${n === bank ? "mine" : ""}"><td>${n === bank ? "✓ " : ""}${esc(n)}</td><td>${monthsWord(mo)}${all && all.length > 1 ? `<br><small>أو ${all.slice(0, -1).reverse().join("، ")}</small>` : ""}</td>
        <td><b class="n">${fmt(price / mo)}</b> في الشهر</td></tr>`).join("")}
     ${mineListed ? "" : `<tr class="off"><td colspan="3">✗ ${esc(bank)} مش من اللي عليهم العرض ده هنا</td></tr>`}</table>
-    <div class="note">ده اللي المتجر كاتبه على صفحته بدون فوايد ولا مصاريف${plan.opts.length > 1 ? ` (المدد المتاحة: ${plan.opts.join("، ")} شهر)` : ""}. اتأكد في صفحة الدفع قبل ما تشتري.</div>`;
+    <div class="note">ده اللي المتجر كاتبه على صفحته بدون فوايد ولا مصاريف${!plan.per.length && plan.opts.length > 1 ? ` (المدد المتاحة: ${plan.opts.join("، ")} شهر)` : ""}. اتأكد في صفحة الدفع قبل ما تشتري.</div>`;
 }
 // who gives this plan: your bank when it's on the list, else the company (فرصة، فاليو...) with the longest one
 function planWho(plan, bank) {
   const rows = plan.per.length ? plan.per : plan.name.split("، ").map(n => [n, plan.months]);
   const mine = bank && rows.find(r => r[0] === bank);
-  if (mine) return {months: mine[1], who: `بكارتك ${bank}`};
-  const open = rows.filter(r => !bank || !BANKS.includes(r[0])).sort((a, b) => b[1] - a[1]);
+  if (mine) return {months: mine[1], who: `بكارتك ${bank}`, name: bank};
+  const open = rows.filter(r => !bank || !(BANKS.includes(r[0]) || BANKS2.includes(r[0]))).sort((a, b) => b[1] - a[1]);
   if (!open.length) return null;
-  return {months: open[0][1], who: open.length === 1 || !bank ? `مع ${open[0][0]}` : `مع ${open[0][0]} وغيرها`};
+  return {months: open[0][1], name: open[0][0], who: open.length === 1 || !bank ? `مع ${open[0][0]}` : `مع ${open[0][0]} وغيرها`};
 }
 function offerRow(o, bank) {
   const plan = decode(o.i), m = cardMonths(plan, bank);
@@ -1121,7 +1126,7 @@ function instCard(m, bank) {
   const title = `<b>${esc(m.t)}</b>`;
   if (mine.length) {
     const b = mine[0], more = [];
-    const shorter = b.plan.opts.filter(n => n < b.mo && n % 6 === 0).sort((x, y) => y - x).slice(0, 2);
+    const shorter = lengthsOf(b.plan, planWho(b.plan, bank)?.name).filter(n => n < b.mo && n % 6 === 0).sort((x, y) => y - x).slice(0, 2);
     if (shorter.length) more.push("أو " + shorter.map(n => `${monthsWord(n)} بـ ${fmt(b.o.p / n)}`).join(" · "));
     const small = mine.reduce((a, x) => x.o.p / x.mo < a.o.p / a.mo - 1 ? x : a, b);
     if (small !== b) more.push(`أو قسط أقل: <bdi class="nw">${fmt(small.o.p / small.mo)} × ${small.mo}</bdi> في ${esc(LABEL[small.o.s] || small.o.s)}، بس الإجمالي أغلى بـ ${fmt(small.o.p - b.o.p)}`);
@@ -1307,7 +1312,7 @@ fetch("data.json", {cache: "no-cache"}).then(r => { if (!r.ok) throw new Error(r
   .then(t => { try { localStorage.lastData = t; } catch (e) {} return [JSON.parse(t), false]; })
   .catch(e => { if (!localStorage.lastData) throw e; return [JSON.parse(localStorage.lastData), true]; })
   .then(([d, offline]) => {
-  D = d; LABEL = d.labels; BANKS = d.banks;
+  D = d; LABEL = d.labels; BANKS = d.banks; BANKS2 = d.banks2 || []; COMPANIES = d.companies || [];
   const ago = Math.max(1, Math.round((Date.now() / 1000 - d.at) / 60));
   const agoText = agoWords(ago);
   $("#stamp").textContent = offline ? `📵 مفيش نت دلوقتي: دي آخر أسعار اتحملت عندك (من ${agoText})`
