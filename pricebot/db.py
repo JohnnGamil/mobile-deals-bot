@@ -1371,7 +1371,11 @@ class DB:
             return own
         if row["category"] != "mobiles":
             return None
-        pol = self._inst_policy().get(row["store"])
+        known = self._inst_policy()
+        page = f"page:{row['store']}:{self.page_ref(row)}"
+        if page in known and not known[page]:
+            return None                            # its own page was read: nothing without interest there
+        pol = known.get(page) or known.get(row["store"])
         if not pol:
             return None
         return (pol[0], int(pol[1]), tuple(pol[2]) if len(pol) > 2 and pol[2] else (int(pol[1]),),
@@ -1388,10 +1392,36 @@ class DB:
                 d = json.loads(v)
             except ValueError:
                 continue
-            if d.get("plan") and now - d.get("at", 0) < 3 * 86400:
+            if (d.get("plan") or k.startswith("inst:page:")) and now - d.get("at", 0) < 3 * 86400:
                 pol[k[5:]] = d["plan"]
         self._inst_cache = (now, pol)
         return pol
+
+    @staticmethod
+    def page_ref(row) -> str:
+        """Colours of one phone share their plans; a phone whose size is unknown goes by its own page."""
+        mk = row["model_key"] or ""
+        return row["key"] if not mk or re.search(r"\|0(\||$)", mk) else mk
+
+    def pages_to_read(self, store: str, older_than: int = 20 * 3600, limit: int = 20) -> list:
+        """Phones of this store whose plans were not read lately: never read first, then those most stores sell."""
+        now, read, out = time.time(), {}, {}
+        for k, v in self.con.execute("SELECT key, value FROM meta WHERE key LIKE ?", (f"inst:page:{store}:%",)):
+            try:
+                read[k.split(":", 3)[3]] = json.loads(v).get("at", 0)
+            except ValueError:
+                continue
+        for r in self.con.execute(
+                "SELECT p.*, (SELECT COUNT(DISTINCT o.store) FROM products o WHERE o.model_key=p.model_key AND o.last_seen>=?) n "
+                "FROM products p WHERE p.store=? AND p.category='mobiles' AND p.oos_at IS NULL AND p.last_seen>=? "
+                "ORDER BY p.last_seen DESC", (int(now) - 2 * 86400, store, int(now) - 2 * 86400)):
+            ref = self.page_ref(r)
+            if now - read.get(ref, 0) > older_than:
+                out.setdefault(ref, r)
+        return sorted(out.values(), key=lambda r: (read.get(self.page_ref(r), 0), -r["n"], -r["last_price"]))[:limit]
+
+    def set_page_installment(self, row, plan) -> None:
+        self.set_store_installment(f"page:{row['store']}:{self.page_ref(row)}", plan)
 
     def set_store_installment(self, store: str, plan) -> None:
         self.meta_set(f"inst:{store}", json.dumps({"at": int(time.time()), "plan": list(plan) if plan else None},

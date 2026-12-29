@@ -1108,7 +1108,7 @@ def test_vodafone_checked_plans():
     p.installment = I.encode(("فودافون", 12))
     v.apply_plans([p], now=CHECKED_AT + 86400)
     plan = I.decode(p.installment)
-    assert plan[1] == 24 and dict(plan[3])["CIB"] == 18 and dict(plan[3])["بنك مصر"] == 18
+    assert plan[1] == 18 and dict(plan[3])["الإمارات دبي الوطني"] == 12 and dict(plan[3])["CIB"] == 18 and dict(plan[3])["بنك مصر"] == 18
     old = _prod("vodafone", "2", "Samsung Galaxy S26 FE 512GB", 50999, category="mobiles")
     old.installment = I.encode(("فودافون", 12))
     v.apply_plans([old], now=CHECKED_AT + 30 * 86400)          # a month later: back to the product page's 12
@@ -4224,6 +4224,47 @@ def test_the_public_channel_gets_only_clear_deals():
     b.db, b.cfg, b.stores = db, cfg, {"amazon": type("S", (), {"affiliate_url": lambda self, p: "https://www.amazon.eg/dp/X?tag=t-21"})()}
     buttons = [x for row in b.channel_keyboard(store._p()).inline_keyboard for x in row]
     assert all(x.url and not x.callback_data for x in buttons) and any(x.url.endswith("?start=search") for x in buttons)
+
+
+def test_each_phone_has_its_own_plans():
+    """2B gives CIB 18 months on one phone and nothing on the next: what three phones had in common was told of all."""
+    import json
+    from pricebot import installments as I
+    from pricebot.stores.twob import TwoB
+    from pricebot.stores.vodafone import Vodafone
+    plan = lambda name, *months: {"name": name, "plans": [{"months": m, "deposit": "0%", "fees": "0%", "interest": "0% فوائد",
+                                                          "monthly": str(round(54000 / m))} for m in months]}
+    page = lambda *banks: ('<h1 class="page-title">x</h1><div class="product-info-main"><span data-price-type="finalPrice" '
+                           'data-price-amount="54000"></span></div><script type="application/json" data-bnpl-data>'
+                           + json.dumps({"fintech": [plan("valu", 1, 12)], "banks": list(banks)}) + "</script>")
+    db, cfg = DB(":memory:"), Config()
+    for sku, title in (("1", "Xiaomi 17T Pro 512GB"), ("2", "Samsung Galaxy A57 256GB"), ("3", "Oppo Reno 15 256GB")):
+        db.record(_prod("twob", sku, title, 54000, category="mobiles"))
+    store, asked = TwoB(None, "x"), []
+
+    async def get(url, extra_headers=None):
+        asked.append(url)
+        return page(plan("CIB", 6, 12, 18)) if len(asked) == 1 else page() if len(asked) == 2 else "<html>busy</html>"
+    store._get = get
+    sc = Scanner(cfg, db, {"twob": store}, None)
+    first = [r["key"] for r in db.pages_to_read("twob")]
+    asyncio.run(sc.refresh_twob_plans())
+    rows = {r["key"]: r for r in db.con.execute("SELECT * FROM products")}
+    assert I.bank_months(db.installment(rows[first[0]]), "CIB") == 18
+    assert db.installment(rows[first[1]])[0] == "فاليو" and I.options_of(db.installment(rows[first[1]])) == (12,)
+    assert db.installment(rows[first[2]]) is None                       # a page without the table says nothing
+    assert [r["key"] for r in db.pages_to_read("twob")] == [first[2]]   # the two read today wait for tomorrow
+    db.set_store_installment("twob", ("فرصة", 6))
+    db.set_page_installment(rows[first[1]], None)
+    assert db.installment(rows[first[1]]) is None                       # its own page beats the shop's plan
+    js = """var rawData = { banks: [plan('CIB', LOGO.cib, 12, 0), plan('Banque Misr', LOGO.misr, 24, 20)],
+      bnpl: [{ name: 'Forsa', l: LOGO.forsa, m: 9, admin: 0, down: 0 }, { name: 'Seven', l: LOGO.seven, m: 12, admin: 0, storeOnly: true },
+      { name: 'Souhoola', l: LOGO.s, m: 9, admin: 0, down: 0, exp: 1797372000000 }, { name: 'Halan', l: LOGO.h, range: '6–30' }] };"""
+    assert I.xprs_plans(js, 1798000000) == [("CIB", 12), ("فرصة", 9)] and I.xprs_plans("<html>", 0) == []
+    vf = ('<script type="application/ld+json">{"@type":"Product","name":"Redmi Note 17 256GB","sku":"9","offers":{"price": 15999,'
+          '"availability":"InStock"}}</script><p><!----> %s <!----><!----> جنيه <!--ngtns--> شهريًا لمدة 12 شهرًا </p>')
+    read = lambda monthly: Vodafone(None, "x").parse_products(vf % monthly, "u")[0].installment
+    assert read("1,333") == "فودافون|12" and read("1,533") is None      # the second one has interest
 
 
 def test_what_a_title_begins_with_is_what_it_is():

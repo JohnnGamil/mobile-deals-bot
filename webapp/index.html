@@ -673,7 +673,7 @@ function renderList() {
       <div class="top"><h3><button class="star" data-fav="${esc(m.id)}" aria-label="احفظ">${favs()[m.id] ? "⭐" : "☆"}</button>${esc(m.t)}</h3>
         <span class="price">${fmt(best.p)} <small>ج.م</small></span></div>
       ${verdict(m)}${sinceSaved(m)}${myStoreLine(m, mine)}
-      <div class="sub">${plan ? `💳 ${monthsWord(plan)} بدون فوايد${where}` : (bank && m.o.some(o => o.i) ? `💳 مفيش تقسيط بدون فوايد بكارت ${esc(bank)}` : "")}</div>
+      <div class="sub">${plan ? `💳 ${monthsWord(plan)} بدون فوايد${where}` : (bank && m.o.some(o => o.i) ? `💳 ملقيناش تقسيط بدون فوايد بكارت ${esc(bank)}` : "")}</div>
       ${m.o.length > 1 ? ladder(m.o) : ""}<div class="more"></div></article>`;
   }).join("") : `<p class="empty">مفيش موبايل بالاسم ده في آخر يومين. جرّب اسم أقصر، زي A57 أو S26.</p>`;
 }
@@ -1138,8 +1138,8 @@ function instCard(m, bank) {
   }
   // nothing with your card: say who does give it, or that nobody does
   const alt = rows.map(x => ({x, w: planWho(x.plan, bank)})).filter(y => y.w).sort((a, b) => b.w.months - a.w.months)[0];
-  const why = alt ? `مفيش بدون فوايد بكارت ${esc(bank)}، بس فيه ${esc(alt.w.who)}: ${monthsWord(alt.w.months)} بـ ${fmt(alt.x.o.p / alt.w.months)} في الشهر (${esc(LABEL[alt.x.o.s] || alt.x.o.s)})`
-    : rows.length ? `مفيش بدون فوايد بكارت ${esc(bank)} في أي متجر` : "مفيش تقسيط بدون فوايد عليه في أي متجر دلوقتي";
+  const why = alt ? `ملقيناش بدون فوايد بكارت ${esc(bank)}، بس فيه ${esc(alt.w.who)}: ${monthsWord(alt.w.months)} بـ ${fmt(alt.x.o.p / alt.w.months)} في الشهر (${esc(LABEL[alt.x.o.s] || alt.x.o.s)})`
+    : rows.length ? `ملقيناش بدون فوايد بكارت ${esc(bank)}. اسأل المتجر قبل ما تشتري` : "ملقيناش تقسيط بدون فوايد عليه دلوقتي. اسأل المتجر قبل ما تشتري";
   return `<div class="card fit"><div>${title}
     <div class="sub">أرخص كاش: ${esc(LABEL[cash.s] || cash.s)} · ${fmt(cash.p)}</div>
     <div class="more">💳 ${why}</div></div>

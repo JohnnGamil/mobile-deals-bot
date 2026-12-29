@@ -388,10 +388,11 @@ class Scanner:
         return new if had_codes else []   # first run: just remember them, no flood
 
     async def refresh_installments(self) -> None:
-        """2B and Dream 2000 show their interest-free plans on product pages only: every 6 hours, read 3 recent
-        phone pages of each and keep the plans all of them offer (with the sums checked for 2B)."""
+        """Dream 2000 and XPRS have one offer for the whole shop, shown on product pages only: every 6 hours, read a
+        few recent phone pages and keep the plans all of them show. 2B's differ by phone: see refresh_twob_plans."""
         from . import installments
-        for name, parse in (("twob", "twob"), ("dream2000", "dream")):
+        await self.refresh_twob_plans()
+        for name, pages in (("dream2000", 3), ("xprs", 1)):
             store = self.stores.get(name)
             last = max(float(self.db.meta_get(f"{k}:inst:{name}", "0") or 0) for k in ("crawled", "asked"))
             if store is None or store.blocked or time.time() - last < 6 * 3600:
@@ -399,25 +400,48 @@ class Scanner:
             self.db.meta_set(f"asked:inst:{name}", time.time())
             rows = self.db.con.execute(
                 "SELECT url, last_price FROM products WHERE store=? AND category='mobiles' AND last_seen>=? "
-                "ORDER BY last_seen DESC, last_price DESC LIMIT 3", (name, int(time.time()) - 2 * 86400)).fetchall()
+                "ORDER BY last_seen DESC, last_price DESC LIMIT ?", (name, int(time.time()) - 2 * 86400, pages)).fetchall()
             common = None
             for r in rows:
                 try:
-                    page = await store._get(r["url"].split("?", 1)[0] if name == "twob" else r["url"])
+                    page = await store._get(r["url"].split("?", 1)[0] if name == "xprs" else r["url"])
                 except Exception as e:
                     log.info("installments %s: %s", name, e)
                     continue
-                if parse == "twob":
-                    p = store.parse_product(page, r["url"])
-                    plans = installments.twob_plans(page, p.price if p else r["last_price"])
-                else:
-                    plans = installments.dream_plans(page)
+                plans = installments.xprs_plans(page, time.time()) if name == "xprs" else installments.dream_plans(page)
                 common = set(plans) if common is None else common & set(plans)
             if common is not None:
                 self.db.meta_set(f"crawled:inst:{name}", time.time())      # known to the other copies too
                 plan = installments.best(common)
                 self.db.set_store_installment(name, plan)
                 log.info("installments %s: %s", name, plan)
+
+    TWOB_PAGES = 20           # about two minutes a crawl: every phone (some 95) once a day
+
+    async def refresh_twob_plans(self) -> None:
+        """The plans on each 2B phone's own page. Taking what three phones had in common hid CIB's 18 months from a
+        phone that has them, because one of the three had no CIB."""
+        from . import installments
+        store = self.stores.get("twob")
+        if store is None or store.blocked or not hasattr(store, "parse_product"):
+            return
+        done = 0
+        for r in self.db.pages_to_read("twob", limit=self.TWOB_PAGES):
+            url = r["url"].split("?", 1)[0]
+            try:
+                page = await store._get(url)
+            except Exception as e:
+                log.info("installments twob: %s", type(e).__name__)
+                if store.blocked:
+                    break
+                continue
+            p = store.parse_product(page, url)
+            if p is None or "data-bnpl-data" not in page:
+                continue                           # not the page we know: no verdict from it
+            self.db.set_page_installment(r, installments.best(installments.twob_plans(page, p.price)))
+            done += 1
+        if done:
+            log.info("installments twob: %d phone pages read", done)
 
     def code_info(self, store: str, coupon_text: str):
         """-> (code, max discount in EGP or None) for the current code matching this coupon."""

@@ -4,8 +4,10 @@ Where it comes from:
   Orange     each product in the shop's catalog list has monthly x months: it counts when that is the price
   Mobilaty   each product in the listing names its payment plans ("تقسيط بنك مصر (0% رسوم شراء، 0% فوائد) — 12 شهر")
   Vodafone   each version on a product page has its monthly amount: monthly x months = price means 0%
-  2B         product pages carry every provider's plans (months, fees, interest, monthly): read from a few
-             phone pages every 6 hours, a plan counts only if it has no fees and monthly x months = price
+  2B         product pages carry every provider's plans (months, fees, interest, monthly), and they differ from
+             phone to phone (CIB 18 months on one, no CIB on the next): each phone's page is read once a day, a plan
+             counts only if it has no fees and monthly x months = price
+  XPRS       product pages carry one table for the whole shop (months and fee percent)
   Dream 2000 product pages show "6 شهر • 0% فوائد • 0% مصاريف • 0% مقدم"
 A plan is never taken on the store's word alone where the numbers are given: the sums must add up.
 """
@@ -17,7 +19,8 @@ import re
 NAMES = {"valu": "فاليو", "souhoola": "سهولة", "forsa": "فرصة", "aman": "أمان", "halan": "حالًا", "mylo": "مايلو",
          "contact": "كونتكت", "premium": "بريميم", "sympl": "سيمبل", "nbe": "البنك الأهلي", "cib": "CIB",
          "misr": "بنك مصر", "banque misr": "بنك مصر", "qnb": "QNB", "nbd": "الإمارات دبي الوطني", "nbk": "بنك الكويت الوطني",
-         "mashreq": "المشرق", "banque du caire": "بنك القاهرة", "adcb": "أبوظبي التجاري", "hsbc": "HSBC",
+         "mashreq": "المشرق", "banque du caire": "بنك القاهرة", "adib bank": "أبوظبي الإسلامي", "adib": "أبوظبي الإسلامي",
+         "seven": "Seven", "klivvr": "كليفر", "adcb": "أبوظبي التجاري", "hsbc": "HSBC",
          "fab": "أبوظبي الأول", "aaib": "العربي الأفريقي", "saib": "SAIB", "tru": "ترو", "blnk": "بلينك"}
 STANDARD_MONTHS = (3, 4, 6, 9, 10, 12, 15, 18, 24, 30, 36)
 
@@ -34,7 +37,7 @@ def adds_up(monthly: float, months: int, price: float) -> bool:
 
 
 def _pct_is_zero(v) -> bool:
-    return v in (None, "", "0%", "0", 0) or (isinstance(v, str) and re.fullmatch(r"0+(\.0+)?\s*%?", v.strip()) is not None)
+    return v in (None, "", "0%", "0", 0) or (isinstance(v, str) and re.fullmatch(r"0+(\.0+)?\s*%?\s*(فوائد|فائدة|مصاريف|مقدم|interest)?", v.strip()) is not None)
 
 
 def twob_plans(html: str, price: float) -> list[tuple[str, int]]:
@@ -54,9 +57,27 @@ def twob_plans(html: str, price: float) -> list[tuple[str, int]]:
                     months, monthly = int(plan.get("months")), float(plan.get("monthly"))
                 except (TypeError, ValueError):
                     continue
-                if (_pct_is_zero(plan.get("fees")) and _pct_is_zero(plan.get("interest"))
+                if (months > 1 and _pct_is_zero(plan.get("fees")) and _pct_is_zero(plan.get("interest"))
                         and _pct_is_zero(plan.get("deposit")) and adds_up(monthly, months, price)):
                     out.append((arabic_name(prov.get("name", "")), months))
+    return out
+
+
+_XPRS_CALL = re.compile(r"plan\(\s*'([^']+)'\s*,\s*[\w.]+\s*,\s*(\d+)\s*,\s*([\d.]+)\s*(,[^)]*)?\)")
+_XPRS_OBJ = re.compile(r"\{\s*name:[^{}]*\}")
+
+
+def xprs_plans(html: str, now: float) -> list[tuple[str, int]]:
+    """XPRS product page: the shop's own table. Kept: no fee, no interest, buyable online, not past its last day."""
+    m = re.search(r"var rawData\s*=\s*\{(.*?)\n?\s*\};", html, re.S)
+    if not m:
+        return []
+    out = [(arabic_name(n), int(mo)) for n, mo, fee, until in _XPRS_CALL.findall(m.group(1)) if float(fee) == 0 and not until]
+    for o in _XPRS_OBJ.findall(m.group(1)):
+        f = {k: v.strip() for k, v in re.findall(r"(\w+):\s*'?([^',}]+)", o)}
+        if (f.get("m", "").isdigit() and f.get("admin") == "0" and f.get("down", "0") == "0"
+                and not {"storeOnly", "until", "onInterest"} & set(f) and float(f.get("exp", "inf")) / 1000 > now):
+            out.append((arabic_name(f["name"]), int(f["m"])))
     return out
 
 

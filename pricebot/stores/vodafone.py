@@ -30,14 +30,14 @@ def is_phone_page(path: str) -> bool:
     return bool(_PHONE_PAGE.search(path)) and not _NOT_PHONE.search(path.rsplit("/", 1)[-1])
 
 
-# The installment table the product page opens ("خطط التقسيط"), read from Vodafone on 16/12/2026 (the same at every
-# price; minimum price per plan). Offers end (the 24-month Black Friday one did), so it counts for 7 days only;
+# The installment table the product page opens ("خطط التقسيط"), read from Vodafone on 29/12/2026 (the same on a
+# 7,999 and a 50,999 phone; minimum price per plan). Offers end (the 24-month ones did), so it counts for 7 days only;
 # after that the product page's own monthly amount (12 months) is used until the table is checked again.
 CHECKED_PLANS = [("بنك مصر", 6, 500), ("بنك مصر", 9, 1000), ("بنك مصر", 12, 1000), ("بنك مصر", 18, 1500),
                  ("CIB", 6, 500), ("CIB", 12, 500), ("CIB", 18, 500),
                  ("الإمارات دبي الوطني", 6, 1000), ("الإمارات دبي الوطني", 12, 1000),
-                 ("الإمارات دبي الوطني", 18, 1000), ("الإمارات دبي الوطني", 24, 1000)]
-CHECKED_AT = 1797379200          # 16/12/2026
+                 ("كونتكت", 6, 5000), ("كونتكت", 9, 5000), ("كونتكت", 12, 5000)]
+CHECKED_AT = 1798495200          # 29/12/2026
 CHECKED_FOR = 7 * 86400
 SAMPLE_PRICE = 50000
 _PROVIDER = {"misr": "بنك مصر", "banq-misr": "بنك مصر", "cib": "CIB", "nbd": "الإمارات دبي الوطني",
@@ -182,6 +182,14 @@ class Vodafone(Store):
             if per and float(per.group(1)) > 0:
                 monthly.setdefault(m.group(1), float(per.group(1)))
 
+        # the shop dropped that field in December: the payment it prints ("1,333 جنيه شهريًا لمدة 12 شهرًا") says the
+        # length, and it is without interest when it divides the price of a version on the page
+        text = re.sub(r"<!--.*?-->", "", html, flags=re.S)
+        shown = [(float(a.replace(",", "")), int(n)) for a, n in
+                 re.findall(r"([\d,]+(?:\.\d+)?)\s*جنيه\s*شهري\S*\s*لمدة\s*(\d+)\s*شهر", text)]
+        prices = [float(x) for x in re.findall(r'"price"\s*:\s*"?([\d.]+)', html)]
+        length = max((n for a, n in shown if any(installments.adds_up(a, n, x) for x in prices)), default=None)
+
         def make(node: dict, title: str, sku: str, list_price: float | None) -> Product | None:
             offer = node.get("offers") if isinstance(node.get("offers"), dict) else (node.get("offers") or [{}])[0]
             if not isinstance(offer, dict) or "InStock" not in str(offer.get("availability", "InStock")):
@@ -193,7 +201,7 @@ class Vodafone(Store):
             if price <= 0:
                 return None
             title = clean_title(title)
-            n = installments.months_for(monthly[sku], price) if sku in monthly else None
+            n = installments.months_for(monthly[sku], price) if sku in monthly else length
             return Product(
                 installment=installments.encode(("فودافون", n)) if n else None,
                 store=self.name, sku=sku, title=title, price=price, url=page_url,
