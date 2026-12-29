@@ -1309,7 +1309,7 @@ class PriceBot:
                     parse_mode=ParseMode.HTML, reply_markup=self.stores_kb(u.effective_chat.id))
                 return
             await u.message.reply_text(
-                head + "التقسيط بدون فوايد بنعرفه من أورنج وفودافون وموبايلاتي و2B وXPRS وجوميا ودريم 2000. جرب مبلغ أكبر شوية.",
+                head + "التقسيط بدون فوايد بنعرفه من أورنج وفودافون وموبايلاتي و2B وXPRS وراية وجوميا وتريد لاين ودريم 2000. جرب مبلغ أكبر شوية.",
                 parse_mode=ParseMode.HTML)
             return
         qid = str(abs(hash(query or words)) % 10**8)
@@ -1482,7 +1482,7 @@ class PriceBot:
             if not with_plan:
                 await u.message.reply_text(
                     f"💳 لقيت \"{html.escape(query)}\" بس مفيش عرض تقسيط بدون فوايد عليه دلوقتي في المتاجر اللي بنتابعها.\n"
-                    "التقسيط بدون فوايد بنعرفه من أورنج وفودافون وموبايلاتي و2B وXPRS وجوميا ودريم 2000.", parse_mode=ParseMode.HTML)
+                    "التقسيط بدون فوايد بنعرفه من أورنج وفودافون وموبايلاتي و2B وXPRS وراية وجوميا وتريد لاين ودريم 2000.", parse_mode=ParseMode.HTML)
                 return
             rows = with_plan
         if not rows and budget.any:

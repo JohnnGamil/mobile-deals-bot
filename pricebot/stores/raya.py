@@ -3,17 +3,18 @@
 robots.txt keeps category pages open (only account, cart, checkout, /api/ and payments are closed), so the bot
 reads the same category pages a visitor opens: /ar/<category>?page=N, 20 products each. The page carries its
 data in Nuxt's __NUXT_DATA__ block (a flat list whose items point at each other by index): every product has
-its name, final price, stock status and Raya's own installment plans ("تقسيطي").
+its name, final price and stock status.
 
 Two things the bot deliberately ignores:
   * the "regular" price: it is always the final price x 1.25, not a price the product was ever sold at, so a
     "-20%" from it would be a fake discount;
-  * installment plans that carry interest: only a 0% plan is a "بدون فوايد" offer.
+  * the installment plans in that data ("تقسيطي"): they leave out a fee the product page adds (see CHECKED_PLANS).
 """
 from __future__ import annotations
 
 import json
 import re
+import time
 
 from .. import installments
 from .amazon import guess_brand
@@ -88,19 +89,25 @@ def _walk(o, hit, seen=None):
             yield from _walk(v, hit, seen)
 
 
-def zero_interest_plan(inst) -> tuple | None:
-    """Raya's own plans ("تقسيطي"): only those with no interest and no down payment count."""
-    months = []
-    for method in (inst or {}).get("installment_data") or []:
-        for p in method.get("plans") or []:
-            try:
-                if float(p.get("interest") or 0) == 0 and float(p.get("down_payment") or 0) == 0 and int(p["months"]) > 0:
-                    months.append(int(p["months"]))
-            except (KeyError, TypeError, ValueError):
-                continue
-    if not months:
+# Raya's product page ("خطط الدفع"), read on 29/12/2026 on four products from 7,299 to 126,666, the same on all: of 14
+# banks only the National Bank gives the cash price split with no interest and no fee, for 6 months. CIB's "12 شهر 0%" is
+# on a price 25% above the cash one, and Raya's own plans ("تقسيطي") may carry a fee that the category page doesn't show,
+# so neither counts. The category pages the bot reads don't carry the banks: checked by hand, good for 7 days.
+CHECKED_PLANS = [("البنك الأهلي", 6, 7000)]
+CHECKED_AT = 1798495200          # 29/12/2026
+CHECKED_FOR = 7 * 86400
+
+
+def checked_plan(price: float, now: float | None = None) -> tuple | None:
+    if (now or time.time()) - CHECKED_AT >= CHECKED_FOR:
         return None
-    return ("تقسيطي من راية", max(months), tuple(sorted(set(months))), ())
+    return installments.best([(name, months) for name, months, least in CHECKED_PLANS if price >= least])
+
+
+def sold_by_raya(it: dict) -> bool:
+    """The plans were read on what Raya itself sells ("Rayashop Mobile"), not on its marketplace's sellers."""
+    seller = it.get("seller")
+    return isinstance(seller, dict) and str(seller.get("firstname") or "").lower().startswith("raya")
 
 
 class Raya(Store):
@@ -185,7 +192,7 @@ class Raya(Store):
             image=img if isinstance(img, str) and img.startswith("http") else None, brand=guess_brand(title),
             category="mobiles" if is_phone else cat_name,
             in_stock=str(it.get("stock_status") or "IN_STOCK").upper() == "IN_STOCK",
-            installment=installments.encode(zero_interest_plan(it.get("installments"))),
+            installment=installments.encode(checked_plan(price) if sold_by_raya(it) else None),
         )
 
     async def fetch(self, url: str) -> Product | None:

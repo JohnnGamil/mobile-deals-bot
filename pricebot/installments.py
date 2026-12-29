@@ -197,6 +197,17 @@ def decode(value: str | None) -> tuple | None:
     return (name, months, opts or (months,), tuple(per))
 
 
+# Read by hand where the bot can't read them (Tradeline refuses it on product pages), good for 7 days. Tradeline,
+# 29/12/2026: 24 months with no interest, deposit or fees for "QNB Private" cards only: ordinary QNB is switched off there
+# and CIB wants 25% down.
+CHECKED = {"tradeline": [("QNB Private", 24)]}
+CHECKED_AT = 1798495200          # 29/12/2026
+
+
+def checked(store: str, now: float) -> tuple | None:
+    return best(CHECKED.get(store)) if 0 <= now - CHECKED_AT < 7 * 86400 else None
+
+
 def _months_word(n: int) -> str:
     return f"{n} شهور" if 3 <= n <= 10 else f"{n} شهر"
 
@@ -206,7 +217,7 @@ COMMON = (3, 6, 9, 12, 18, 24, 30, 36)
 
 BANKS = ("CIB", "بنك مصر", "البنك الأهلي", "الإمارات دبي الوطني", "QNB", "أبوظبي التجاري", "أبوظبي الإسلامي",
          "بنك الكويت الوطني", "بنك قناة السويس", "بنك نكست", "بيت التمويل الكويتي")
-OTHER_BANKS = ("المشرق", "بنك القاهرة", "HSBC", "أبوظبي الأول", "العربي الأفريقي", "SAIB", "الأهلي المتحد", "aiBANK")
+OTHER_BANKS = ("المشرق", "بنك القاهرة", "HSBC", "أبوظبي الأول", "العربي الأفريقي", "SAIB", "الأهلي المتحد", "aiBANK", "QNB Private")
 # an account of their own, not a card: never told to a bank card's holder as theirs
 COMPANIES = ("فاليو", "سهولة", "فرصة", "أمان", "حالًا", "مايلو", "كونتكت", "بريميم", "سيمبل", "ترو", "بلينك", "Seven",
              "كليفر", "موجو", "تقسيط أورنج")

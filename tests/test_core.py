@@ -1601,7 +1601,7 @@ def test_new_stores_raya_tradeline_kimo():
     c85, a57 = got
     assert c85.price == 15999 and c85.list_price is None            # "regular" = final x 1.25: no fake discount
     assert c85.category == "mobiles" and c85.in_stock and c85.url.endswith("/ar/realme-c85-256")
-    assert c85.installment and c85.installment.startswith("تقسيطي من راية|6")   # only the 0% plan counts
+    assert c85.installment is None                          # its own plans leave out a fee: never told as 0%
     assert not a57.in_stock
     # Shopify stores: used items skipped, sold-out versions kept as "out of stock", own types mapped
     feed = {"products": [
@@ -4261,6 +4261,30 @@ def test_a_company_is_not_a_bank_card():
     assert got("QNB") == {"dream2000": None, "vodafone": 12, "mobilaty": None, "orange": None}
     assert got(None)["dream2000"] == 3 and not set(I.BANKS) & (set(I.COMPANIES) | set(I.OTHER_BANKS))
     assert set(I.NAMES.values()) <= set(I.BANKS) | set(I.OTHER_BANKS) | set(I.COMPANIES)
+
+
+def test_raya_banks_and_old_plans():
+    """CIB's "12 months 0%" at Raya is on a price 25% dearer, so only the National Bank's 6 months count, for a week."""
+    from pricebot.stores import raya as R
+    assert R.checked_plan(29999, now=R.CHECKED_AT + 86400) == ("البنك الأهلي", 6, (6,), ())
+    assert R.checked_plan(3000, now=R.CHECKED_AT + 86400) is None and R.checked_plan(29999, now=R.CHECKED_AT + 8 * 86400) is None
+    assert R.sold_by_raya({"seller": {"firstname": "Rayashop", "lastname": "Mobile"}})
+    assert not R.sold_by_raya({"seller": {"firstname": "Other"}}) and not R.sold_by_raya({})
+    db = DB(":memory:")
+    p = _prod("vodafone", "1", "Samsung Galaxy A57 256GB", 30000, category="mobiles")
+    p.installment = "الإمارات دبي الوطني|24"
+    db.record(p)
+    row = lambda: db.con.execute("SELECT * FROM products").fetchone()
+    assert db.installment(row())[1] == 24
+    db.con.execute("UPDATE products SET last_seen=last_seen-4*86400")
+    assert db.installment(row()) is None                    # an offer nobody read for 3 days may have ended
+
+
+def test_tradeline_plan_is_for_private_cards():
+    from pricebot import installments as I
+    plan = I.checked("tradeline", I.CHECKED_AT + 86400)
+    assert plan == ("QNB Private", 24, (24,), ()) and I.not_the_card(plan, "QNB") and I.not_the_card(plan, "CIB")
+    assert I.checked("tradeline", I.CHECKED_AT + 8 * 86400) is None and I.checked("kimo", I.CHECKED_AT + 60) is None
 
 
 def test_jumia_terms():

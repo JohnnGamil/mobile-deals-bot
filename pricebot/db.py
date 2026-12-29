@@ -1366,8 +1366,8 @@ class DB:
         read from the store's product pages in the last 3 days."""
         from . import installments
         own = installments.decode(row["inst"] if "inst" in row.keys() else None)
-        if own:
-            return own
+        if own:                                    # an offer nobody read for 3 days may have ended
+            return own if time.time() - row["last_seen"] < 3 * 86400 else None
         if row["category"] != "mobiles":
             return None
         known = self._inst_policy()
@@ -1378,7 +1378,7 @@ class DB:
             return None                            # its own page was read: nothing without interest there
         pol = known.get(page) or known.get(row["store"])
         if not pol:
-            return None
+            return installments.checked(row["store"], time.time())
         if isinstance(pol, str):
             return installments.decode(pol)
         return (pol[0], int(pol[1]), tuple(pol[2]) if len(pol) > 2 and pol[2] else (int(pol[1]),),
