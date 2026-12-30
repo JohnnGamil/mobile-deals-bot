@@ -22,6 +22,9 @@ NAMES = {"valu": "فاليو", "souhoola": "سهولة", "forsa": "فرصة", "a
          "misr": "بنك مصر", "banque misr": "بنك مصر", "qnb": "QNB", "nbd": "الإمارات دبي الوطني", "nbk": "بنك الكويت الوطني",
          "mashreq": "المشرق", "banque du caire": "بنك القاهرة", "adib bank": "أبوظبي الإسلامي", "adib": "أبوظبي الإسلامي",
          "seven": "Seven", "klivvr": "كليفر", "mogo": "موجو", "aub bank": "الأهلي المتحد", "ai bank": "aiBANK",
+         "national bank of kuwait": "بنك الكويت الوطني", "kfh": "بيت التمويل الكويتي", "nxt": "بنك نكست",
+         "emirates nbd": "الإمارات دبي الوطني", "ahli united bank": "الأهلي المتحد", "arab investment bank": "aiBANK",
+         "attijariwafa": "التجاري وفا",
          "adcb": "أبوظبي التجاري", "hsbc": "HSBC",
          "fab": "أبوظبي الأول", "aaib": "العربي الأفريقي", "saib": "SAIB", "tru": "ترو", "blnk": "بلينك"}
 STANDARD_MONTHS = (3, 4, 6, 9, 10, 12, 15, 18, 24, 30, 36)
@@ -197,9 +200,24 @@ def decode(value: str | None) -> tuple | None:
     return (name, months, opts or (months,), tuple(per))
 
 
-# Read by hand where the bot can't read them (Tradeline refuses it on product pages), good for 7 days. Tradeline,
-# 29/12/2026: 24 months with no interest, deposit or fees for "QNB Private" cards only: ordinary QNB is switched off there
-# and CIB wants 25% down.
+def tradeline_plans(html: str) -> list[tuple[str, int]] | None:
+    """Tradeline's product page carries the shop's own list of plans. Kept: switched on, and "triple zero" (no interest,
+    no deposit, no fees). None when the list isn't on the page: no verdict from it."""
+    parts = re.split(r"\bid:\s*'([\w-]+)',\s*index:", html or "")
+    if len(parts) < 3:
+        return None
+    out = []
+    for body in parts[2::2]:
+        f = dict(re.findall(r"\b(name|enabled|type|months|downPayment|multiplier|tripleZero):\s*'?([^',\n}]+)", body)[::-1])
+        if (f.get("enabled") == "true" and f.get("type") == "installment" and f.get("tripleZero") == "true"
+                and f.get("downPayment") == "0" and f.get("multiplier") == "1" and f.get("months", "").isdigit()):
+            out.append((arabic_name(f.get("name", "")), int(f["months"])))
+    return list(dict.fromkeys(out))                # the page carries the list twice
+
+
+# What was read by hand, used until the bot's own reading (every 6 hours) and for 7 days at most. Tradeline, 29/12/2026:
+# 24 months with no interest, deposit or fees for "QNB Private" cards only: ordinary QNB is switched off there and CIB
+# wants 25% down.
 CHECKED = {"tradeline": [("QNB Private", 24)]}
 CHECKED_AT = 1798495200          # 29/12/2026
 
@@ -217,7 +235,7 @@ COMMON = (3, 6, 9, 12, 18, 24, 30, 36)
 
 BANKS = ("CIB", "بنك مصر", "البنك الأهلي", "الإمارات دبي الوطني", "QNB", "أبوظبي التجاري", "أبوظبي الإسلامي",
          "بنك الكويت الوطني", "بنك قناة السويس", "بنك نكست", "بيت التمويل الكويتي")
-OTHER_BANKS = ("المشرق", "بنك القاهرة", "HSBC", "أبوظبي الأول", "العربي الأفريقي", "SAIB", "الأهلي المتحد", "aiBANK", "QNB Private")
+OTHER_BANKS = ("المشرق", "بنك القاهرة", "HSBC", "أبوظبي الأول", "العربي الأفريقي", "SAIB", "الأهلي المتحد", "aiBANK", "QNB Private", "التجاري وفا")
 # an account of their own, not a card: never told to a bank card's holder as theirs
 COMPANIES = ("فاليو", "سهولة", "فرصة", "أمان", "حالًا", "مايلو", "كونتكت", "بريميم", "سيمبل", "ترو", "بلينك", "Seven",
              "كليفر", "موجو", "تقسيط أورنج")

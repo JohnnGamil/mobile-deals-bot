@@ -92,13 +92,48 @@ def _walk(o, hit, seen=None):
 # Raya's product page ("خطط الدفع"), read on 29/12/2026 on four products from 7,299 to 126,666, the same on all: of 14
 # banks only the National Bank gives the cash price split with no interest and no fee, for 6 months. CIB's "12 شهر 0%" is
 # on a price 25% above the cash one, and Raya's own plans ("تقسيطي") may carry a fee that the category page doesn't show,
-# so neither counts. The category pages the bot reads don't carry the banks: checked by hand, good for 7 days.
+# so neither counts. The bot reads the banks itself every 6 hours (PLAN_STEPS); this is for before that, for 7 days at most.
 CHECKED_PLANS = [("البنك الأهلي", 6, 7000)]
 CHECKED_AT = 1798495200          # 29/12/2026
 CHECKED_FOR = 7 * 86400
 
 
-def checked_plan(price: float, now: float | None = None) -> tuple | None:
+LEAST = 7000                     # the cheapest phone whose plans were read
+TABLE_FOR = 3 * 86400            # a table nobody could read again for 3 days no longer counts
+# Pressed on an ordinary product page, as a visitor does: "استكشف كل خطط الدفع", "تقسيط البنوك", then each bank.
+PLAN_STEPS = ["""(async()=>{const w=ms=>new Promise(r=>setTimeout(r,ms));const vis=e=>e.getClientRects().length;
+const T=e=>(e.innerText||'').replace(/\\s+/g,' ').trim();
+const leaf=t=>[...document.querySelectorAll('*')].filter(e=>vis(e)&&T(e)===t).pop();
+let b;for(let i=0;i<20&&!b;i++){await w(1500);const p=document.querySelector('.installment-plans-section');
+if(p)p.scrollIntoView({block:'center'});b=leaf('استكشف كل خطط الدفع')}
+if(!b)return null;const seller=T(document.body).match(/بيع بواسطة (\\S+)/)?.[1]||'';b.click();await w(3000);
+let box=leaf('خطط الدفع');while(box&&box.parentElement&&!/تقسيط البنوك/.test(T(box)))box=box.parentElement;
+if(!box)return null;box=box.parentElement||box;const tab=leaf('تقسيط البنوك');if(!tab)return null;tab.click();await w(2500);
+const out=[];for(const i of [...box.querySelectorAll('img')].filter(vis)){(i.closest('button,label,[role=button]')||i).click();
+await w(700);out.push([i.alt.trim(),T(box).split('متاح أثناء').pop().split('كيف')[0].slice(0,900)])}
+return {seller,banks:out}})()"""]
+_PLAN = re.compile(r"(\d+) (?:شهر|شهور) (\d+)% فائدة (\d+)% رسوم ([\d,]+(?:\.\d+)?) ج م /شهر")
+
+
+def shown_plans(read, price: float) -> list[tuple[str, int, float]] | None:
+    """The banks' plans as the product page shows them for a phone at `price` (cash): no interest, no fees, and the
+    monthly amount times the months is that price. None when no table was shown, or the phone isn't Raya's own."""
+    if not read or not str(read.get("seller")).lower().startswith("raya"):
+        return None
+    out, seen = [], 0
+    for bank, text in read.get("banks") or []:
+        if not bank or not re.match(rf"\s*(?:الشراء\s+)?{re.escape(bank)}\b", text):
+            continue                               # the table shown is another bank's
+        for months, interest, fees, amount in _PLAN.findall(text):
+            seen += 1
+            if interest == fees == "0" and installments.adds_up(float(amount.replace(",", "")), int(months), price):
+                out.append((installments.arabic_name(bank), int(months), LEAST))
+    return out if seen else None
+
+
+def checked_plan(price: float, now: float | None = None, read: tuple | None = None) -> tuple | None:
+    if read and 0 <= (now or time.time()) - read[0] < TABLE_FOR:
+        return installments.best([(name, months) for name, months, least in read[1] if price >= least])
     if (now or time.time()) - CHECKED_AT >= CHECKED_FOR:
         return None
     return installments.best([(name, months) for name, months, least in CHECKED_PLANS if price >= least])
@@ -120,6 +155,7 @@ class Raya(Store):
     def __init__(self, client, contact: str):
         super().__init__(client)
         self.user_agent = f"PriceBotEG/1.0 (personal price-alert bot; +{contact})"
+        self.plans_read: tuple | None = None  # (when, table): the scanner puts here what the bot read itself
         self._pages: dict[str, int] = {}     # section -> pages it has, learnt from the page itself
 
     def owns(self, url: str) -> bool:
@@ -192,7 +228,7 @@ class Raya(Store):
             image=img if isinstance(img, str) and img.startswith("http") else None, brand=guess_brand(title),
             category="mobiles" if is_phone else cat_name,
             in_stock=str(it.get("stock_status") or "IN_STOCK").upper() == "IN_STOCK",
-            installment=installments.encode(checked_plan(price) if sold_by_raya(it) else None),
+            installment=installments.encode(checked_plan(price, read=self.plans_read) if sold_by_raya(it) else None),
         )
 
     async def fetch(self, url: str) -> Product | None:

@@ -31,8 +31,8 @@ def is_phone_page(path: str) -> bool:
 
 
 # The installment table the product page opens ("خطط التقسيط"), read from Vodafone on 29/12/2026 (the same on a
-# 7,999 and a 50,999 phone; minimum price per plan). Offers end (the 24-month ones did), so it counts for 7 days only;
-# after that the product page's own monthly amount (12 months) is used until the table is checked again.
+# 7,999 and a 50,999 phone; minimum price per plan). The bot reads the table itself every 6 hours (PLAN_STEPS); this one
+# is only for before that, and for 7 days at most. With neither, the product page's own monthly amount (12 months) stays.
 CHECKED_PLANS = [("بنك مصر", 6, 500), ("بنك مصر", 9, 1000), ("بنك مصر", 12, 1000), ("بنك مصر", 18, 1500),
                  ("CIB", 6, 500), ("CIB", 12, 500), ("CIB", 18, 500),
                  ("الإمارات دبي الوطني", 6, 1000), ("الإمارات دبي الوطني", 12, 1000),
@@ -46,12 +46,49 @@ _PROVIDER = {"misr": "بنك مصر", "banq-misr": "بنك مصر", "cib": "CIB"
              "premium": "بريميم", "seven": "Seven", "klivvr": "كليفر", "tru": "ترو"}
 
 
+TABLE_FOR = 3 * 86400            # a table nobody could read again for 3 days no longer counts
+# Pressed on an ordinary product page, as a visitor does: "خطط التقسيط الشهرى", then each bank and each company.
+PLAN_STEPS = ["""(async()=>{const w=ms=>new Promise(r=>setTimeout(r,ms));
+for(let i=0;i<60&&!document.querySelector('.payment-methods-header');i++)await w(500);
+const h=document.querySelector('.payment-methods-header');if(!h)return null;await w(3000);h.click();
+for(let i=0;i<30&&!document.querySelector('.payments-info .plans .plan');i++)await w(500);
+const box=document.querySelector('.payments-info');if(!box)return null;const out=[];
+for(const kind of ['banks','bnpl']){const t=box.querySelector('.installment-type.'+kind);if(!t)continue;t.click();await w(1500);
+const n=box.querySelectorAll('.installments .installment').length;
+for(let i=0;i<n;i++){box.querySelectorAll('.installments .installment')[i].click();await w(900);
+const on=box.querySelector('.installments .installment.active');if(!on||on!==box.querySelectorAll('.installments .installment')[i])continue;
+out.push({kind,logo:on.querySelector('img')?.src||'',name:on.innerText.trim(),plans:[...box.querySelectorAll('.plans .plan')].map(p=>
+['.months','.interest','.amount'].map(c=>(p.querySelector(c)?.innerText||'').replace(/\\s+/g,' ').trim()))})}}
+return out})()"""]
+
+
+def shown_plans(groups, price: float) -> list[tuple[str, int, float]] | None:
+    """The table as the page shows it for a phone at `price`: the plans with 0% interest and 0% fees whose monthly
+    amount times its months is the price. None when no table was shown. The page doesn't tell a plan's smallest
+    price: the one known from before, or 5,000."""
+    if not groups or not any(g.get("plans") for g in groups):
+        return None
+    least = {(name, months): m for name, months, m in CHECKED_PLANS}
+    out = []
+    for g in groups:
+        name = provider_name({"bankName": g.get("name"), "logo": g.get("logo")})
+        if name not in _PROVIDER.values():
+            continue                               # a logo we can't put a name to
+        for months, terms, amount in g.get("plans") or []:
+            n, a = re.match(r"\d+", months), re.search(r"[\d,]+(?:\.\d+)?", amount)
+            rates = [float(x) for x in re.findall(r"([\d.]+)\s*%", terms)]
+            if (n and a and len(rates) == 2 and not any(rates) and "فائدة" in terms and "مصاريف" in terms
+                    and installments.adds_up(float(a.group().replace(",", "")), int(n.group()), price)):
+                out.append((name, int(n.group()), least.get((name, int(n.group())), 5000)))
+    return out
+
+
 def provider_name(entry: dict) -> str:
     """Banque Misr comes with no name: its logo (MISR-2.png) and link (installments-info/banq-misr) say it."""
     raw = (entry.get("bankName") or entry.get("name") or entry.get("partnerName") or "").strip()
     keys = [raw.lower().replace(" bank", "").strip(), (entry.get("redirectionUrl") or "").rsplit("/", 1)[-1].lower()]
     logo = (entry.get("logo") or "").split("?", 1)[0].rsplit("/", 1)[-1].lower()
-    keys.append(re.sub(r"[-_.].*$", "", logo))
+    keys.append(re.sub(r"\d*(?:[-_.\s]|%20).*$", "", logo))         # MISR-2.png, NBD2-2.png, contact%20now-1.png
     for k in keys:
         if k in _PROVIDER:
             return _PROVIDER[k]
@@ -88,6 +125,7 @@ class Vodafone(Store):
         self.user_agent = f"PriceBotEG/1.0 (personal price-alert bot; +{contact})"
         self._pages: list[str] | None = None
         self._phone_cursor = 0
+        self.plans_read: tuple | None = None       # (when, table): the scanner puts here what the bot read itself
 
     def owns(self, url: str) -> bool:
         return "vodafone.com.eg" in url
@@ -120,6 +158,8 @@ class Vodafone(Store):
     def apply_plans(self, products: list[Product], table=None, now: float | None = None) -> list[Product]:
         """Each product gets the checked plans its price qualifies for, while the check is recent; otherwise the
         product page's own monthly amount stays."""
+        if table is None and self.plans_read and 0 <= (now or time.time()) - self.plans_read[0] < TABLE_FOR:
+            table = self.plans_read[1]
         if table is None:
             table = CHECKED_PLANS if (now or time.time()) - CHECKED_AT < CHECKED_FOR else []
         for p in products:

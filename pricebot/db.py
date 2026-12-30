@@ -1377,8 +1377,8 @@ class DB:
         if page in known and not known[page]:
             return None                            # its own page was read: nothing without interest there
         pol = known.get(page) or known.get(row["store"])
-        if not pol:
-            return installments.checked(row["store"], time.time())
+        if not pol:                                # read, and nothing there without interest: not the older hand-read plan
+            return None if row["store"] in known else installments.checked(row["store"], time.time())
         if isinstance(pol, str):
             return installments.decode(pol)
         return (pol[0], int(pol[1]), tuple(pol[2]) if len(pol) > 2 and pol[2] else (int(pol[1]),),
@@ -1395,7 +1395,7 @@ class DB:
                 d = json.loads(v)
             except ValueError:
                 continue
-            if (d.get("plan") or k.startswith("inst:page:")) and now - d.get("at", 0) < 3 * 86400:
+            if "plan" in d and now - d.get("at", 0) < 3 * 86400:
                 pol[k[5:]] = d.get("text") or d["plan"]
         self._inst_cache = (now, pol)
         return pol
@@ -1431,6 +1431,18 @@ class DB:
         self.meta_set(f"inst:{store}", json.dumps({"at": int(time.time()), "plan": list(plan) if plan else None,
                                                    "text": installments.encode(plan)}, ensure_ascii=False))
         self._inst_cache = None
+
+    def set_plan_table(self, store: str, table: list) -> None:
+        """A store's own table of plans without interest: (provider, months, smallest price). Every copy gets it."""
+        self.meta_set(f"inst:table:{store}", json.dumps({"at": int(time.time()), "table": table}, ensure_ascii=False))
+
+    def plan_table(self, store: str) -> tuple | None:
+        """(when it was read, the table), or None when nobody read it."""
+        try:
+            d = json.loads(self.meta_get(f"inst:table:{store}", "") or "{}")
+            return (d["at"], [(str(n), int(m), float(least)) for n, m, least in d["table"]]) if d else None
+        except (ValueError, KeyError, TypeError):
+            return None
 
     def model_keys(self, row) -> list[str]:
         """Every listing of the same model (any store) when its model is known, else just this one."""

@@ -4280,6 +4280,95 @@ def test_raya_banks_and_old_plans():
     assert db.installment(row()) is None                    # an offer nobody read for 3 days may have ended
 
 
+def test_plans_the_bot_reads_itself():
+    """Vodafone's and Raya's tables as their pages show them, and Tradeline's list: every 6 hours, no hand-read copy."""
+    import json
+    from pricebot import installments as I
+    from pricebot.stores import raya as R, vodafone as V
+    zero, a = "0.0% فائدة -0.0% مصاريف إدارية لمرة واحدة", "https://x/api/asset/content/"
+    groups = [{"kind": "banks", "logo": a + "MISR-2.png?c=1", "name": "", "plans": [
+                  ["6 أشهر", zero, "7,150 جنيه"], ["18 أشهر", zero, "2,383.33 جنيه"],
+                  ["24 أشهر", "0.0% فائدة -21.5% مصاريف إدارية لمرة واحدة", "1,787.5 جنيه"]]},
+              {"kind": "banks", "logo": a + "NBD2-2.png?c=1", "name": "", "plans": [["12 أشهر", zero, "3,575 جنيه"]]},
+              {"kind": "banks", "logo": a + "NBE_logo.png", "name": "", "plans": [["6 أشهر", "7.0% فائدة -0.0% مصاريف إدارية", "7,650.5 جنيه"]]},
+              {"kind": "bnpl", "logo": a + "contact%20now-1.png", "name": "", "plans": [["9 أشهر", zero, "4,766.67 جنيه"]]},
+              {"kind": "bnpl", "logo": a + "image%20(7)-1.png", "name": "", "plans": [["6 أشهر", zero, "7,150 جنيه"]]}]
+    table = V.shown_plans(groups, 42900)
+    assert [(n, m) for n, m, _ in table] == [("بنك مصر", 6), ("بنك مصر", 18), ("الإمارات دبي الوطني", 12), ("كونتكت", 9)]
+    assert V.shown_plans(groups, 49900) == [] and V.shown_plans(None, 1) is None and V.shown_plans([], 1) is None
+    cib = "الشراء CIB سعر الكاش 6 شهور 10% فائدة 0% رسوم 5,500 ج م /شهر 12 شهر 0% فائدة 0% رسوم 3,125 ج م /شهر"
+    nbe = "الشراء NBE سعر الكاش 6 شهور 0% فائدة 0% رسوم 5,000 ج م /شهر سعر الكاش 9 شهور 0% فائدة 13% رسوم 3,767 ج م /شهر"
+    read = {"seller": "Rayashop", "banks": [["CIB", cib], ["NBE", nbe], ["HSBC", nbe]]}
+    assert R.shown_plans(read, 29999) == [("البنك الأهلي", 6, R.LEAST)]      # CIB's 12 are on a dearer price; HSBC's tab never opened
+    assert R.shown_plans({**read, "seller": "Other"}, 29999) is None and R.shown_plans({"seller": "Rayashop", "banks": []}, 1) is None
+    one = lambda i, name, on, down, triple: (f"{{ id: '{i}',\n index: 1,\n name: '{name}',\n enabled: {on},\n type: 'installment',\n months: 24,\n"
+                                             f" downPayment: {down},\n multiplier: 1,\n {triple} title: {{ ar: 'x' }} }},")
+    page = one("qnb", "QNB", "false", 0, "tripleZero: true,") + one("qnb-private", "QNB Private", "true", 0, "tripleZero: true,") \
+        + one("cib", "CIB", "true", 25, "") + one("misr", "Banque Misr", "true", 0, "")
+    assert I.tradeline_plans(page) == [("QNB Private", 24)] and I.tradeline_plans("<html>") is None
+    # what was read is shared, replaces the hand-read tables, and stops counting after 3 days
+    db = DB(":memory:")
+    assert db.plan_table("vodafone") is None
+    db.set_plan_table("vodafone", table)
+    v = V.Vodafone(None, "x")
+    v.plans_read = db.plan_table("vodafone")
+    at = v.plans_read[0]
+    p = _prod("vodafone", "1", "Samsung Galaxy S26 FE 512GB", 42900, category="mobiles")
+    v.apply_plans([p], now=at + 86400)
+    assert dict(I.decode(p.installment)[3]) == {"بنك مصر": 18, "الإمارات دبي الوطني": 12, "كونتكت": 9}
+    assert R.checked_plan(29999, read=(at, []), now=at + 60) is None         # read again, and the plan is gone
+    assert R.checked_plan(29999, read=(at, [("CIB", 12, 7000.0)]), now=at + 60)[:2] == ("CIB", 12)
+    assert R.checked_plan(29999, read=(at, [("CIB", 12, 7000.0)]), now=R.CHECKED_AT + 90 * 86400) is None
+    t = _prod("tradeline", "9", "iPhone 16e 128GB", 49500, category="mobiles")
+    db.record(t)
+    db.set_store_installment("tradeline", None)
+    assert db.installment(db.con.execute("SELECT * FROM products").fetchone()) is None
+    db.set_store_installment("tradeline", I.best([("QNB Private", 24)]))
+    assert db.installment(db.con.execute("SELECT * FROM products").fetchone())[:2] == ("QNB Private", 24)
+
+
+def test_shown_plans_step():
+    """The scanner's step: a table on both Vodafone pages is kept, a page without one changes nothing."""
+    import asyncio
+    from types import SimpleNamespace as NS
+    from pricebot import pageview
+    from pricebot.scanner import Scanner
+    db = DB(":memory:")
+    for i, price in enumerate((9000, 42900)):
+        p = _prod("vodafone", str(i), f"Samsung Galaxy S2{i} 256GB", price, category="mobiles")
+        p.installment, p.url = "بنك مصر|6", f"https://eshop.vodafone.com.eg/ar/prod/p{price}"
+        db.record(p)
+
+    async def fetch(url):
+        return NS(price=float(url.rsplit("p", 1)[1]))
+    zero = "0.0% فائدة -0.0% مصاريف إدارية"
+    seen = []
+
+    async def read_page(url, ua, steps):
+        seen.append(url)
+        price = float(url.rsplit("p", 1)[1])
+        plans = [["6 أشهر", zero, f"{price / 6:.2f} جنيه"]] + ([["12 أشهر", zero, f"{price / 12:.2f} جنيه"]] if price > 9000 else [])
+        return [[{"logo": "x/Cib_Logo.png", "name": "", "plans": plans}]]
+    store = NS(blocked=False, fetch=fetch, user_agent="PriceBotEG", plans_read=None)
+    s = NS(db=db, stores={"vodafone": store}, SHOWN_PLANS=Scanner.SHOWN_PLANS)
+    was = pageview.read_page, pageview.browser_path
+    try:
+        pageview.read_page, pageview.browser_path = read_page, lambda: "edge"
+        asyncio.run(Scanner.refresh_shown_plans(s))
+        assert store.plans_read[1] == [("CIB", 6, 500.0)] and len(seen) == 2     # 12 months only on the dear one: left out
+        asyncio.run(Scanner.refresh_shown_plans(s))
+        assert len(seen) == 2                                                    # not again within 6 hours
+
+        async def nothing(url, ua, steps):
+            return [None]
+        pageview.read_page = nothing
+        db.con.execute("UPDATE meta SET value='0' WHERE key LIKE '%:inst:vodafone'")
+        asyncio.run(Scanner.refresh_shown_plans(s))
+        assert store.plans_read[1] == [("CIB", 6, 500.0)]
+    finally:
+        pageview.read_page, pageview.browser_path = was
+
+
 def test_tradeline_plan_is_for_private_cards():
     from pricebot import installments as I
     plan = I.checked("tradeline", I.CHECKED_AT + 86400)

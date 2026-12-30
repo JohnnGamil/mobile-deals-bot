@@ -5,3 +5,4 @@ lxml
 tzdata
 cryptography
 matplotlib>=3.9
+websockets

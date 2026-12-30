@@ -388,12 +388,13 @@ class Scanner:
         return new if had_codes else []   # first run: just remember them, no flood
 
     async def refresh_installments(self) -> None:
-        """Dream 2000 and XPRS have one offer for the whole shop, shown on product pages only: every 6 hours, read a
+        """Dream 2000, XPRS and Tradeline have one offer for the whole shop, shown on product pages only: every 6 hours, read a
         few recent phone pages and keep the plans all of them show. 2B's differ by phone: see refresh_twob_plans."""
         from . import installments
         await self.refresh_twob_plans()
         await self.refresh_jumia_plans()
-        for name, pages in (("dream2000", 3), ("xprs", 1)):
+        await self.refresh_shown_plans()
+        for name, pages in (("dream2000", 3), ("xprs", 1), ("tradeline", 1)):
             store = self.stores.get(name)
             last = max(float(self.db.meta_get(f"{k}:inst:{name}", "0") or 0) for k in ("crawled", "asked"))
             if store is None or store.blocked or time.time() - last < 6 * 3600:
@@ -405,17 +406,60 @@ class Scanner:
             common = None
             for r in rows:
                 try:
-                    page = await store._get(r["url"].split("?", 1)[0] if name == "xprs" else r["url"])
+                    page = await store._get(r["url"].split("?", 1)[0] if name != "dream2000" else r["url"])
                 except Exception as e:
                     log.info("installments %s: %s", name, e)
                     continue
-                plans = installments.xprs_plans(page, time.time()) if name == "xprs" else installments.dream_plans(page)
+                plans = (installments.xprs_plans(page, time.time()) if name == "xprs" else
+                         installments.tradeline_plans(page) if name == "tradeline" else installments.dream_plans(page))
+                if plans is None:
+                    log.info("installments %s: no list on the page", name)
+                    continue
                 common = set(plans) if common is None else common & set(plans)
             if common is not None:
                 self.db.meta_set(f"crawled:inst:{name}", time.time())      # known to the other copies too
                 plan = installments.best(common)
                 self.db.set_store_installment(name, plan)
                 log.info("installments %s: %s", name, plan)
+
+    SHOWN_PLANS = (("vodafone", 5000, 2), ("raya", 7000, 1))      # (store, cheapest phone to open, pages)
+
+    async def refresh_shown_plans(self) -> None:
+        """Vodafone and Raya draw their plans in the browser only: every 6 hours an ordinary phone page is opened in the
+        laptop's own browser and read as shown (pageview). Vodafone's cheapest and dearest phones: what both give. A
+        page that doesn't show its table leaves the last reading, which counts for 3 days."""
+        from . import pageview
+        from .stores import raya, vodafone
+        for name, least, pages in self.SHOWN_PLANS:
+            store, reader = self.stores.get(name), {"vodafone": vodafone, "raya": raya}[name]
+            if store is None:
+                continue
+            last = max(float(self.db.meta_get(f"{k}:inst:{name}", "0") or 0) for k in ("crawled", "asked"))
+            if not store.blocked and pageview.browser_path() and time.time() - last >= 6 * 3600:
+                self.db.meta_set(f"asked:inst:{name}", time.time())
+                rows = self.db.con.execute(
+                    "SELECT url, last_price FROM products WHERE store=? AND category='mobiles' AND oos_at IS NULL AND inst IS NOT NULL "
+                    "AND last_price>=? AND last_seen>=? ORDER BY last_price", (name, least, int(time.time()) - 86400)).fetchall()
+                common = None
+                for r in ([rows[0], rows[-1]] if pages > 1 and len(rows) > 1 else rows[:1]):
+                    try:
+                        fresh = await store.fetch(r["url"])      # today's price of the page's main version
+                        got = await pageview.read_page(r["url"].split("?", 1)[0], store.user_agent, reader.PLAN_STEPS)
+                        table = reader.shown_plans(got[0] if got else None, fresh.price) if fresh else None
+                    except Exception as e:
+                        log.info("installments %s: %s", name, type(e).__name__)
+                        table = None
+                    if table is None:
+                        common = None
+                        break                                    # not read in full: no verdict
+                    common = set(table) if common is None else common & set(table)
+                if common is None:
+                    log.info("installments %s: table not shown", name)
+                else:
+                    self.db.set_plan_table(name, sorted(common))
+                    self.db.meta_set(f"crawled:inst:{name}", time.time())
+                    log.info("installments %s: %s", name, sorted(common))
+            store.plans_read = self.db.plan_table(name)
 
     JUMIA_TERMS = (("sp-valu-installments", "فاليو"), ("sp-halan", "حالًا"))     # the others there have interest or fees
 
