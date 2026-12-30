@@ -4342,7 +4342,7 @@ def test_shown_plans_step():
         db.record(p)
 
     async def fetch(url):
-        return [NS(price=float(url.rsplit("p", 1)[1])), NS(price=1.0)]
+        return [NS(price=float(url.rsplit("p", 1)[1]), in_stock=True), NS(price=1.0, in_stock=True)]
     zero = "0.0% فائدة -0.0% مصاريف إدارية"
     seen = []
 
@@ -4458,3 +4458,28 @@ def test_what_people_say_finds_what_stores_write():
     for said, i in (("ازازة مية", 0), ("مخدة", 1), ("كورة قدم", 2), ("طاسة", 3), ("ترابيزة", 4), ("شاحن عربية", 5)):
         assert i in ask(said), said
     assert ask("جوارب") == [7]                                    # not the cough syrup, though "شراب" is said for both
+
+
+def test_a_version_vodafone_sold_out_of_is_taken_off():
+    """Its page says OutOfStock for each version: the old price goes at once, not after two days."""
+    import asyncio, json
+    from pricebot.stores.vodafone import Vodafone
+    v = lambda sku, name, price, state: {"sku": sku, "name": name, "offers": {"price": price, "availability": "https://schema.org/" + state}}
+    page = lambda *vs: '<script type="application/ld+json">%s</script>' % json.dumps(
+        {"@type": "ProductGroup", "name": "x", "offers": {"price": 1, "availability": "https://schema.org/OutOfStock"}, "hasVariant": list(vs)})
+    store = Vodafone(None, "x")
+
+    async def get(url):
+        return store.page
+    store._get = get
+    store.page = page(v("1", "iPhone 18 Pro Max 256GB Black", 115799, "OutOfStock"), v("2", "iPhone 18 Pro Max 1TB Glacier", 180199, "InStock"))
+    got = {p.sku: p.in_stock for p in asyncio.run(store.crawl("/ar/prod/iphone-18-pro-max", 1))}
+    assert got == {"1": False, "2": True}
+    from pricebot.scanner import Scanner
+    row = {"url": "u", "key": "vodafone:1", "brand": "apple", "model_key": None, "category": "mobiles", "title": "iPhone 18 Pro Max 256GB Black"}
+    same = asyncio.run(Scanner.fetch_same(store, row))                    # an old price looked at again: sold out
+    assert same.sku == "1" and not same.in_stock
+    assert asyncio.run(store.fetch("u")).sku == "2"                       # the cheaper one can't be bought
+    store.page = page(v("1", "Samsung Galaxy A17 256GB Black", 14999, "OutOfStock"))
+    p = asyncio.run(store.fetch("u"))
+    assert p.sku == "1" and not p.in_stock

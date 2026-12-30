@@ -445,7 +445,7 @@ class Scanner:
                     try:
                         page = r["url"].split("?", 1)[0]         # today's prices: every version on the page
                         fresh = await (store.fetch_versions(page) if hasattr(store, "fetch_versions") else store.fetch(page))
-                        prices = [p.price for p in (fresh if isinstance(fresh, list) else [fresh]) if p]
+                        prices = [p.price for p in (fresh if isinstance(fresh, list) else [fresh]) if p and p.in_stock]
                         got = await pageview.read_page(page, store.user_agent, reader.PLAN_STEPS)
                         table = reader.shown_plans(got[0] if got else None, prices) if prices else None
                     except Exception as e:

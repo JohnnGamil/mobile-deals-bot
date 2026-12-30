@@ -175,23 +175,25 @@ class Vodafone(Store):
 
     async def crawl(self, target: str, pages: int) -> list[Product]:
         url = BASE + target.split("|")[0]
-        return self.apply_plans(self.parse_products(await self._get(url), url))
+        return self.apply_plans(self.parse_products(await self._get(url), url, sold_out_too=True))
 
     async def fetch(self, url: str) -> Product | None:
         found = await self.fetch_versions(url)
-        return min(found, key=lambda p: p.price) if found else None
+        return min(found, key=lambda p: (not p.in_stock, p.price)) if found else None
 
     async def fetch_versions(self, url: str) -> list[Product]:
+        """Every version on the page, the sold-out ones marked so."""
         if "?" in url:
             url = url.split("?", 1)[0]   # colour/storage pages are disallowed: read the main page
-        return self.apply_plans(self.parse_products(await self._get(url), url))
+        return self.apply_plans(self.parse_products(await self._get(url), url, sold_out_too=True))
 
     def parse_product(self, html: str, url: str) -> Product | None:
         found = self.parse_products(html, url)
         return min(found, key=lambda p: p.price) if found else None
 
-    def parse_products(self, html: str, url: str) -> list[Product]:
-        """Every version on the page that is in stock.
+    def parse_products(self, html: str, url: str, sold_out_too: bool = False) -> list[Product]:
+        """Every version on the page that is in stock (sold_out_too: the others as well, marked so, for the scanner to
+        take their old price off).
 
         The page's product data lists each version (storage + colour) with its own price
         (hasVariant), so the versions are read here without opening their own pages.
@@ -237,7 +239,10 @@ class Vodafone(Store):
 
         def make(node: dict, title: str, sku: str, list_price: float | None) -> Product | None:
             offer = node.get("offers") if isinstance(node.get("offers"), dict) else (node.get("offers") or [{}])[0]
-            if not isinstance(offer, dict) or "InStock" not in str(offer.get("availability", "InStock")):
+            if not isinstance(offer, dict):
+                return None
+            in_stock = "InStock" in str(offer.get("availability", "InStock"))
+            if not in_stock and not sold_out_too:
                 return None
             try:
                 price = float(offer.get("price") or 0)
@@ -253,7 +258,7 @@ class Vodafone(Store):
                 list_price=list_price if list_price and list_price > price else None,
                 image=node.get("image") if isinstance(node.get("image"), str) else image,
                 brand=guess_brand(title) or (brand_name.lower() if brand_name else None),
-                category="mobiles" if looks_like_phone(title, price) else None,
+                category="mobiles" if looks_like_phone(title, price) else None, in_stock=in_stock,
             )
 
         out = []
