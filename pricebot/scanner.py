@@ -434,18 +434,20 @@ class Scanner:
             store, reader = self.stores.get(name), {"vodafone": vodafone, "raya": raya}[name]
             if store is None:
                 continue
-            last = max(float(self.db.meta_get(f"{k}:inst:{name}", "0") or 0) for k in ("crawled", "asked"))
+            last = max(float(self.db.meta_get(f"{k}:plans:{name}", "0") or 0) for k in ("crawled", "asked"))
             if not store.blocked and pageview.browser_path() and time.time() - last >= 6 * 3600:
-                self.db.meta_set(f"asked:inst:{name}", time.time())
+                self.db.meta_set(f"asked:plans:{name}", time.time())
                 rows = self.db.con.execute(
                     "SELECT url, last_price FROM products WHERE store=? AND category='mobiles' AND oos_at IS NULL AND inst IS NOT NULL "
                     "AND last_price>=? AND last_seen>=? ORDER BY last_price", (name, least, int(time.time()) - 86400)).fetchall()
                 common = None
                 for r in ([rows[0], rows[-1]] if pages > 1 and len(rows) > 1 else rows[:1]):
                     try:
-                        fresh = await store.fetch(r["url"])      # today's price of the page's main version
-                        got = await pageview.read_page(r["url"].split("?", 1)[0], store.user_agent, reader.PLAN_STEPS)
-                        table = reader.shown_plans(got[0] if got else None, fresh.price) if fresh else None
+                        page = r["url"].split("?", 1)[0]         # today's prices: every version on the page
+                        fresh = await (store.fetch_versions(page) if hasattr(store, "fetch_versions") else store.fetch(page))
+                        prices = [p.price for p in (fresh if isinstance(fresh, list) else [fresh]) if p]
+                        got = await pageview.read_page(page, store.user_agent, reader.PLAN_STEPS)
+                        table = reader.shown_plans(got[0] if got else None, prices) if prices else None
                     except Exception as e:
                         log.info("installments %s: %s", name, type(e).__name__)
                         table = None
@@ -457,7 +459,7 @@ class Scanner:
                     log.info("installments %s: table not shown", name)
                 else:
                     self.db.set_plan_table(name, sorted(common))
-                    self.db.meta_set(f"crawled:inst:{name}", time.time())
+                    self.db.meta_set(f"crawled:plans:{name}", time.time())
                     log.info("installments %s: %s", name, sorted(common))
             store.plans_read = self.db.plan_table(name)
 

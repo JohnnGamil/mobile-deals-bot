@@ -115,12 +115,12 @@ return {seller,banks:out}})()"""]
 _PLAN = re.compile(r"(\d+) (?:شهر|شهور) (\d+)% فائدة (\d+)% رسوم ([\d,]+(?:\.\d+)?) ج م /شهر")
 
 
-def shown_plans(read, price: float) -> list[tuple[str, int, float]] | None:
-    """The banks' plans as the product page shows them for a phone at `price` (cash): no interest, no fees, and the
+def shown_plans(read, prices) -> list[tuple[str, int, float]] | None:
+    """The banks' plans as the product page shows them for a phone at this (cash) price: no interest, no fees, and the
     monthly amount times the months is that price. None when no table was shown, or the phone isn't Raya's own."""
     if not read or not str(read.get("seller")).lower().startswith("raya"):
         return None
-    out, seen = [], 0
+    out, seen, price = [], 0, min(prices)
     for bank, text in read.get("banks") or []:
         if not bank or not re.match(rf"\s*(?:الشراء\s+)?{re.escape(bank)}\b", text):
             continue                               # the table shown is another bank's

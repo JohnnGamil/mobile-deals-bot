@@ -1434,12 +1434,12 @@ class DB:
 
     def set_plan_table(self, store: str, table: list) -> None:
         """A store's own table of plans without interest: (provider, months, smallest price). Every copy gets it."""
-        self.meta_set(f"inst:table:{store}", json.dumps({"at": int(time.time()), "table": table}, ensure_ascii=False))
+        self.meta_set(f"inst:plans:{store}", json.dumps({"at": int(time.time()), "table": table}, ensure_ascii=False))
 
     def plan_table(self, store: str) -> tuple | None:
         """(when it was read, the table), or None when nobody read it."""
         try:
-            d = json.loads(self.meta_get(f"inst:table:{store}", "") or "{}")
+            d = json.loads(self.meta_get(f"inst:plans:{store}", "") or "{}")
             return (d["at"], [(str(n), int(m), float(least)) for n, m, least in d["table"]]) if d else None
         except (ValueError, KeyError, TypeError):
             return None

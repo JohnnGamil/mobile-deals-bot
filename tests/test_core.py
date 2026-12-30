@@ -4293,14 +4293,16 @@ def test_plans_the_bot_reads_itself():
               {"kind": "banks", "logo": a + "NBE_logo.png", "name": "", "plans": [["6 أشهر", "7.0% فائدة -0.0% مصاريف إدارية", "7,650.5 جنيه"]]},
               {"kind": "bnpl", "logo": a + "contact%20now-1.png", "name": "", "plans": [["9 أشهر", zero, "4,766.67 جنيه"]]},
               {"kind": "bnpl", "logo": a + "image%20(7)-1.png", "name": "", "plans": [["6 أشهر", zero, "7,150 جنيه"]]}]
-    table = V.shown_plans(groups, 42900)
+    table = V.shown_plans({"cash": "42,900", "groups": groups}, [39900, 42900])
     assert [(n, m) for n, m, _ in table] == [("بنك مصر", 6), ("بنك مصر", 18), ("الإمارات دبي الوطني", 12), ("كونتكت", 9)]
-    assert V.shown_plans(groups, 49900) == [] and V.shown_plans(None, 1) is None and V.shown_plans([], 1) is None
+    # the page opened on another version: no verdict (it once wiped every Vodafone plan)
+    assert V.shown_plans({"cash": "49,900", "groups": groups}, [49900]) is None and V.shown_plans({"cash": "42,900", "groups": groups}, [39900]) is None
+    assert V.shown_plans(None, [1]) is None and V.shown_plans({"cash": "", "groups": []}, [1]) is None
     cib = "الشراء CIB سعر الكاش 6 شهور 10% فائدة 0% رسوم 5,500 ج م /شهر 12 شهر 0% فائدة 0% رسوم 3,125 ج م /شهر"
     nbe = "الشراء NBE سعر الكاش 6 شهور 0% فائدة 0% رسوم 5,000 ج م /شهر سعر الكاش 9 شهور 0% فائدة 13% رسوم 3,767 ج م /شهر"
     read = {"seller": "Rayashop", "banks": [["CIB", cib], ["NBE", nbe], ["HSBC", nbe]]}
-    assert R.shown_plans(read, 29999) == [("البنك الأهلي", 6, R.LEAST)]      # CIB's 12 are on a dearer price; HSBC's tab never opened
-    assert R.shown_plans({**read, "seller": "Other"}, 29999) is None and R.shown_plans({"seller": "Rayashop", "banks": []}, 1) is None
+    assert R.shown_plans(read, [29999]) == [("البنك الأهلي", 6, R.LEAST)]      # CIB's 12 are on a dearer price; HSBC's tab never opened
+    assert R.shown_plans({**read, "seller": "Other"}, [29999]) is None and R.shown_plans({"seller": "Rayashop", "banks": []}, [1]) is None
     one = lambda i, name, on, down, triple: (f"{{ id: '{i}',\n index: 1,\n name: '{name}',\n enabled: {on},\n type: 'installment',\n months: 24,\n"
                                              f" downPayment: {down},\n multiplier: 1,\n {triple} title: {{ ar: 'x' }} }},")
     page = one("qnb", "QNB", "false", 0, "tripleZero: true,") + one("qnb-private", "QNB Private", "true", 0, "tripleZero: true,") \
@@ -4340,7 +4342,7 @@ def test_shown_plans_step():
         db.record(p)
 
     async def fetch(url):
-        return NS(price=float(url.rsplit("p", 1)[1]))
+        return [NS(price=float(url.rsplit("p", 1)[1])), NS(price=1.0)]
     zero = "0.0% فائدة -0.0% مصاريف إدارية"
     seen = []
 
@@ -4348,8 +4350,8 @@ def test_shown_plans_step():
         seen.append(url)
         price = float(url.rsplit("p", 1)[1])
         plans = [["6 أشهر", zero, f"{price / 6:.2f} جنيه"]] + ([["12 أشهر", zero, f"{price / 12:.2f} جنيه"]] if price > 9000 else [])
-        return [[{"logo": "x/Cib_Logo.png", "name": "", "plans": plans}]]
-    store = NS(blocked=False, fetch=fetch, user_agent="PriceBotEG", plans_read=None)
+        return [{"cash": f"{price:,.0f}", "groups": [{"logo": "x/Cib_Logo.png", "name": "", "plans": plans}]}]
+    store = NS(blocked=False, fetch_versions=fetch, user_agent="PriceBotEG", plans_read=None)
     s = NS(db=db, stores={"vodafone": store}, SHOWN_PLANS=Scanner.SHOWN_PLANS)
     was = pageview.read_page, pageview.browser_path
     try:
@@ -4362,7 +4364,7 @@ def test_shown_plans_step():
         async def nothing(url, ua, steps):
             return [None]
         pageview.read_page = nothing
-        db.con.execute("UPDATE meta SET value='0' WHERE key LIKE '%:inst:vodafone'")
+        db.con.execute("UPDATE meta SET value='0' WHERE key LIKE '%:plans:vodafone' AND key NOT LIKE 'inst:%'")
         asyncio.run(Scanner.refresh_shown_plans(s))
         assert store.plans_read[1] == [("CIB", 6, 500.0)]
     finally:

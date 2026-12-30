@@ -51,6 +51,7 @@ TABLE_FOR = 3 * 86400            # a table nobody could read again for 3 days no
 PLAN_STEPS = ["""(async()=>{const w=ms=>new Promise(r=>setTimeout(r,ms));
 for(let i=0;i<60&&!document.querySelector('.payment-methods-header');i++)await w(500);
 const h=document.querySelector('.payment-methods-header');if(!h)return null;await w(3000);h.click();
+const cash=(document.querySelector('.price-installment-container')?.innerText||'').match(/الإجمالي\\s*([\\d,.]+)\\s*جنيه/)?.[1]||'';
 for(let i=0;i<30&&!document.querySelector('.payments-info .plans .plan');i++)await w(500);
 const box=document.querySelector('.payments-info');if(!box)return null;const out=[];
 for(const kind of ['banks','bnpl']){const t=box.querySelector('.installment-type.'+kind);if(!t)continue;t.click();await w(1500);
@@ -59,14 +60,17 @@ for(let i=0;i<n;i++){box.querySelectorAll('.installments .installment')[i].click
 const on=box.querySelector('.installments .installment.active');if(!on||on!==box.querySelectorAll('.installments .installment')[i])continue;
 out.push({kind,logo:on.querySelector('img')?.src||'',name:on.innerText.trim(),plans:[...box.querySelectorAll('.plans .plan')].map(p=>
 ['.months','.interest','.amount'].map(c=>(p.querySelector(c)?.innerText||'').replace(/\\s+/g,' ').trim()))})}}
-return out})()"""]
+return {cash,groups:out}})()"""]
 
 
-def shown_plans(groups, price: float) -> list[tuple[str, int, float]] | None:
-    """The table as the page shows it for a phone at `price`: the plans with 0% interest and 0% fees whose monthly
-    amount times its months is the price. None when no table was shown. The page doesn't tell a plan's smallest
-    price: the one known from before, or 5,000."""
-    if not groups or not any(g.get("plans") for g in groups):
+def shown_plans(read, prices) -> list[tuple[str, int, float]] | None:
+    """The table as the page shows it: the plans with 0% interest and 0% fees whose monthly amount times its months is
+    the cash price on the same page (it opens on one version of the phone, not always the cheapest; `prices` are its
+    versions'). None when no table was shown, or it is for another price: no verdict. The page doesn't tell a plan's
+    smallest price: the one known from before, or 5,000."""
+    groups = (read or {}).get("groups")
+    price = float(re.sub(r"[^\d.]", "", (read or {}).get("cash") or "") or 0)
+    if not groups or not any(g.get("plans") for g in groups) or price not in {float(p) for p in prices}:
         return None
     least = {(name, months): m for name, months, m in CHECKED_PLANS}
     out = []
@@ -77,8 +81,9 @@ def shown_plans(groups, price: float) -> list[tuple[str, int, float]] | None:
         for months, terms, amount in g.get("plans") or []:
             n, a = re.match(r"\d+", months), re.search(r"[\d,]+(?:\.\d+)?", amount)
             rates = [float(x) for x in re.findall(r"([\d.]+)\s*%", terms)]
-            if (n and a and len(rates) == 2 and not any(rates) and "فائدة" in terms and "مصاريف" in terms
-                    and installments.adds_up(float(a.group().replace(",", "")), int(n.group()), price)):
+            if n and a and len(rates) == 2 and not any(rates) and "فائدة" in terms and "مصاريف" in terms:
+                if not installments.adds_up(float(a.group().replace(",", "")), int(n.group()), price):
+                    return None                    # drawn for another version's price
                 out.append((name, int(n.group()), least.get((name, int(n.group())), 5000)))
     return out
 
